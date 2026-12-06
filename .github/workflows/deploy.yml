@@ -1,0 +1,61 @@
+name: Build and deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # actions/setup-node v7
+        with:
+          node-version: 22
+      - name: Install dependencies (lockfile)
+        if: hashFiles('package-lock.json') != ''
+        run: npm ci --no-audit --no-fund
+      - name: Install dependencies (first setup, before lockfile is committed)
+        if: hashFiles('package-lock.json') == ''
+        run: npm install --no-audit --no-fund
+      - name: Check source
+        run: npm run check
+      - name: Build
+        run: npm run build
+      - name: Verify Pages output
+        run: |
+          test -s dist/index.html
+          test -s dist/manifest.json
+          test -s dist/service-worker.js
+          test -s dist/icons/icon-192.png
+          test -s dist/icons/icon-512.png
+          touch dist/.nojekyll
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # actions/configure-pages v6
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68af52ff2a11cc49c9 # actions/upload-pages-artifact v5
+        with:
+          path: dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # actions/deploy-pages v5
