@@ -1,9 +1,39 @@
-import { parseMetadata, writeMetadata } from '@colorhythm/exiftool-wasm';
-// O Vite não detecta o .wasm dentro da biblioteca (caminho dinâmico), então ele não
-// vai para o dist. Importamos com ?url para que seja copiado e usamos um fetch próprio.
-import wasmUrl from '@colorhythm/exiftool-wasm/dist/esm/zeroperl-nrhse5vr.wasm?url';
+// Todas as chamadas ao ExifTool passam por uma fila (uma por vez) e rodam em um Worker novo.
+const TIMEOUT_MS = 120000;
+let queue = Promise.resolve();
 
-const wasmFetch = () => fetch(wasmUrl);
+function runInWorker(payload) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./exif.worker.js', import.meta.url), { type: 'module' });
+    const timer = setTimeout(() => {
+      worker.terminate();
+      reject(new Error('Tempo esgotado ao processar o arquivo.'));
+    }, TIMEOUT_MS);
+    const done = fn => value => {
+      clearTimeout(timer);
+      worker.terminate();
+      fn(value);
+    };
+    worker.onmessage = e => (e.data.ok ? done(resolve)(e.data.result) : done(reject)(new Error(e.data.error)));
+    worker.onerror = e => done(reject)(new Error(e.message || 'Falha no worker do ExifTool.'));
+    worker.postMessage(payload);
+  });
+}
+
+function runExif(payload) {
+  const job = queue.then(async () => {
+    try {
+      return await runInWorker(payload);
+    } catch (first) {
+      // Uma nova tentativa, já com instância limpa.
+      return await runInWorker(payload).catch(() => {
+        throw first;
+      });
+    }
+  });
+  queue = job.catch(() => {});
+  return job;
+}
 
 const SUPPORTED = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp']);
 
@@ -49,8 +79,9 @@ export async function readPhotoMetadata(file) {
     throw new Error(`Formato não suportado: ${file.name}`);
   }
   try {
-    const result = await parseMetadata(file, {
-      fetch: wasmFetch,
+    const result = await runExif({
+      op: 'parse',
+      file,
       args: [
         '-json',
         '-G1',
@@ -64,14 +95,7 @@ export async function readPhotoMetadata(file) {
         '-FileType',
         '-ImageWidth',
         '-ImageHeight'
-      ],
-      transform: data => {
-        const text = typeof data === 'string' ? data.trim() : '';
-        if (text.startsWith('<!DOCTYPE') || text.startsWith('<html')) {
-          throw normalizeWasmError(new Error('Resposta HTML recebida ao carregar recurso WASM.'));
-        }
-        return JSON.parse(data);
-      }
+      ]
     });
     const tags = parseJsonResult(result);
     const date =
@@ -106,12 +130,16 @@ export async function writePhotoDate(file, date) {
   const xmpStamp = `${stamp.slice(0, 10).replaceAll(':', '-')}T${stamp.slice(11)}`;
 
   try {
-    const result = await writeMetadata(file, {
-      AllDates: stamp,
-      'XMP:DateCreated': xmpStamp,
-      'XMP:CreateDate': xmpStamp,
-      'XMP:ModifyDate': xmpStamp
-    }, { fetch: wasmFetch });
+    const result = await runExif({
+      op: 'write',
+      file,
+      tags: {
+        AllDates: stamp,
+        'XMP:DateCreated': xmpStamp,
+        'XMP:CreateDate': xmpStamp,
+        'XMP:ModifyDate': xmpStamp
+      }
+    });
     if (!result?.success || !result.data) {
       throw new Error(result?.error || `Não foi possível gravar metadados em ${file.name}`);
     }
