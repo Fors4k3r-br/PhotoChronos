@@ -13,6 +13,33 @@ function status(t) {
   $('#status').textContent = t;
 }
 
+// ---- Barras de progresso (carregamento e processamento) ----
+const bars = {
+  load: { box: '#loadProgress', label: '#loadLabel', pct: '#loadPct', bar: '#loadBar' },
+  proc: { box: '#procProgress', label: '#procLabel', pct: '#procPct', bar: '#procBar' }
+};
+function refreshDock() {
+  const any = !$(bars.load.box).hidden || !$(bars.proc.box).hidden;
+  $('#progressDock').hidden = !any;
+  document.body.classList.toggle('has-progress', any);
+}
+function setProgress(kind, fraction, label) {
+  const b = bars[kind];
+  const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+  $(b.box).hidden = false;
+  $(b.label).textContent = label;
+  $(b.pct).textContent = `${pct}%`;
+  $(b.bar).style.width = `${pct}%`;
+  $(b.bar).classList.toggle('done', pct >= 100);
+  refreshDock();
+}
+function hideProgress(kind, delay = 0) {
+  setTimeout(() => {
+    $(bars[kind].box).hidden = true;
+    refreshDock();
+  }, delay);
+}
+
 function render() {
   const g = $('#gallery');
   g.replaceChildren();
@@ -145,14 +172,20 @@ async function addFiles(entries, handlesByKey = new Map()) {
     render();
   }
 
-  for (const item of newlyAdded) {
+  for (let n = 0; n < newlyAdded.length; n++) {
+    const item = newlyAdded[n];
     status(`Lendo metadados: ${item.relativePath}`);
+    setProgress('load', n / newlyAdded.length, `Carregando ${n + 1}/${newlyAdded.length} · ${item.file.name}`);
     try {
       const meta = await readPhotoMetadata(item.file);
       item.metadataDate = meta.date;
     } catch (err) {
       item.metadataError = err.message;
     }
+  }
+  if (newlyAdded.length) {
+    setProgress('load', 1, `Carregamento concluído (${newlyAdded.length})`);
+    hideProgress('load', 1500);
   }
 
   render();
@@ -393,7 +426,7 @@ async function outputDirectoryFor(item) {
   return { directory, relativeFolder: parts.join('/') };
 }
 
-async function saveCopyToDirectory(item, date, index) {
+async function saveCopyToDirectory(item, date, index, onStage = () => {}) {
   if (!destinationHandle) {
     throw new Error('Escolha uma pasta de destino antes de salvar.');
   }
@@ -404,7 +437,8 @@ async function saveCopyToDirectory(item, date, index) {
       throw new Error('Permissão de gravação revogada ou negada.');
     }
   }
-  const result = await writePhotoDate(item.file, date);
+  const result = await writePhotoDate(item.file, date, onStage);
+  onStage('save');
   const { directory, relativeFolder } = await outputDirectoryFor(item);
   const base = uniqueOutputName(item.file.name, index);
   const name = await unusedNameInDirectory(directory, base);
@@ -421,6 +455,7 @@ async function saveCopyToDirectory(item, date, index) {
     if (saved.size !== result.file.size) {
       throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
     }
+    onStage('check');
     const check = await readPhotoMetadata(saved);
     const pad = n => String(n).padStart(2, '0');
     const expected = `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -453,8 +488,9 @@ async function saveCopyToDirectory(item, date, index) {
   }
 }
 
-async function downloadCopy(item, date, index) {
-  const result = await writePhotoDate(item.file, date);
+async function downloadCopy(item, date, index, onStage = () => {}) {
+  const result = await writePhotoDate(item.file, date, onStage);
+  onStage('save');
   const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');
   a.href = url;
@@ -464,8 +500,49 @@ async function downloadCopy(item, date, index) {
   return result;
 }
 
-$('#exportBtn').onclick = async () => {
-  if (!state.preview.length) return;
+let confirmTimer = null;
+let exporting = false;
+const exportBtn = $('#exportBtn');
+const exportLabel = () => ($('input[name=mode]:checked').value === 'copy' ? 'Salvar cópias modificadas' : 'Substituir originais');
+
+// Confirmação dentro da página (o confirm() nativo é bloqueado/ignorado em alguns navegadores móveis).
+function needsConfirmation(message) {
+  if (exportBtn.dataset.confirming === '1') {
+    clearTimeout(confirmTimer);
+    delete exportBtn.dataset.confirming;
+    exportBtn.textContent = exportLabel();
+    return false;
+  }
+  exportBtn.dataset.confirming = '1';
+  exportBtn.textContent = 'Toque novamente para confirmar';
+  status(message);
+  confirmTimer = setTimeout(() => {
+    delete exportBtn.dataset.confirming;
+    exportBtn.textContent = exportLabel();
+    status('Confirmação expirada. Toque no botão para tentar de novo.');
+  }, 10000);
+  return true;
+}
+
+exportBtn.onclick = async () => {
+  if (exporting) return;
+  if (!state.preview.length) {
+    status('Calcule a sequência antes de salvar.');
+    return;
+  }
+  try {
+    await runExport();
+  } catch (err) {
+    status(`Erro inesperado: ${err.message}`);
+    hideProgress('proc');
+  } finally {
+    exporting = false;
+    exportBtn.disabled = false;
+  }
+};
+
+async function runExport() {
+
   const mode = document.querySelector('input[name=mode]:checked').value;
 
   if (mode === 'replace') {
@@ -477,12 +554,14 @@ $('#exportBtn').onclick = async () => {
       return;
     }
     if (
-      !confirm(
-        `ATENÇÃO: ${state.items.length} arquivo(s) original(is) serão substituídos. Cada original será mantido temporariamente em memória para permitir restauração em caso de falha. Deseja continuar?`
+      needsConfirmation(
+        `ATENÇÃO: ${state.items.length} arquivo(s) original(is) serão substituídos. Cada original fica temporariamente em memória para restauração em caso de falha. Toque novamente no botão para confirmar.`
       )
     ) {
       return;
     }
+    exporting = true;
+    exportBtn.disabled = true;
 
     let ok = 0;
     const errors = [];
@@ -498,7 +577,9 @@ $('#exportBtn').onclick = async () => {
           if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
         }
         backup = await item.file.arrayBuffer();
-        const result = await writePhotoDate(item.file, state.preview[i].date);
+        const result = await writePhotoDate(item.file, state.preview[i].date, stage =>
+          setProgress('proc', (i + (stage === 'write' ? 0 : 0.5)) / state.items.length, `Foto ${i + 1}/${state.items.length} · ${item.file.name} — ${stage === 'write' ? 'gravando metadados' : 'verificando'}`)
+        );
         const writable = await item.handle.createWritable();
         await writable.write(result.file);
         await writable.close();
@@ -527,8 +608,10 @@ $('#exportBtn').onclick = async () => {
         }
         errors.push(`${item.file.name}: ${err.message} (original restaurado)`);
       }
+      setProgress('proc', (i + 1) / state.items.length, `Foto ${i + 1}/${state.items.length} · ${item.file.name} — concluída`);
       status(`Substituições verificadas ${ok}/${state.items.length}…`);
     }
+    hideProgress('proc', 4000);
     render();
     status(
       `Substituição concluída: ${ok} arquivo(s) verificado(s); ${errors.length} erro(s). ${errors.slice(0, 3).join(' | ')}`
@@ -544,34 +627,41 @@ $('#exportBtn').onclick = async () => {
     }
   }
 
-  const destinationText = destinationHandle
-    ? `Pasta escolhida: ${destinationHandle.name}.`
-    : 'Nenhuma pasta escolhida: o navegador fará downloads individuais para o destino configurado nas preferências de download.';
-  if (
-    !confirm(
-      `Serão criadas ${state.items.length} cópias com metadados atualizados e verificadas. ${destinationText} Deseja continuar?`
-    )
-  ) {
-    return;
-  }
+  exporting = true;
+  exportBtn.disabled = true;
+  $('#savedFiles').replaceChildren();
+  status('Iniciando…');
 
   let ok = 0;
   const errors = [];
   const savedNames = [];
-  for (let i = 0; i < state.items.length; i++) {
+  const total = state.items.length;
+  const stageInfo = destinationHandle
+    ? { write: [0, 'gravando data nos metadados'], verify: [0.4, 'verificando metadados'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
+    : { write: [0, 'gravando data nos metadados'], verify: [0.5, 'verificando metadados'], save: [0.9, 'enviando para download'] };
+  for (let i = 0; i < total; i++) {
+    const name = state.items[i].file.name;
+    const onStage = stage => {
+      const [frac, text] = stageInfo[stage] || [0, stage];
+      setProgress('proc', (i + frac) / total, `Foto ${i + 1}/${total} · ${name} — ${text}`);
+    };
+    onStage('write');
     try {
       if (destinationHandle) {
-        const saved = await saveCopyToDirectory(state.items[i], state.preview[i].date, i);
+        const saved = await saveCopyToDirectory(state.items[i], state.preview[i].date, i, onStage);
         savedNames.push(saved.path);
       } else {
-        await downloadCopy(state.items[i], state.preview[i].date, i);
+        await downloadCopy(state.items[i], state.preview[i].date, i, onStage);
       }
       ok++;
     } catch (err) {
-      errors.push(`${state.items[i].file.name}: ${err.message}`);
+      errors.push(`${name}: ${err.message}`);
     }
-    status(`Salvando e verificando ${i + 1}/${state.items.length}…`);
+    setProgress('proc', (i + 1) / total, `Foto ${i + 1}/${total} · ${name} — concluída`);
+    status(`Salvando e verificando ${i + 1}/${total}…`);
   }
+  setProgress('proc', 1, `Processamento concluído: ${ok}/${total}`);
+  hideProgress('proc', 4000);
 
   const destinationSummary = destinationHandle
     ? ` em “${destinationHandle.name}”`
@@ -591,7 +681,7 @@ $('#exportBtn').onclick = async () => {
     li.textContent = `ERRO: ${message}`;
     report.append(li);
   }
-};
+}
 
 $('#themeBtn').onclick = () => document.body.classList.toggle('dark');
 
