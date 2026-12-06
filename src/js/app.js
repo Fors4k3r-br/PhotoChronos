@@ -443,6 +443,11 @@ async function outputDirectoryFor(item) {
   return { directory, relativeFolder: parts.join('/') };
 }
 
+function formatExifDate(value) {
+  const m = String(value || '').replaceAll('-', ':').match(/^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : String(value || '—');
+}
+
 async function saveCopyToDirectory(item, date, index, onStage = () => {}) {
   if (!destinationHandle) {
     throw new Error('Escolha uma pasta de destino antes de salvar.');
@@ -666,7 +671,7 @@ async function runExport() {
     try {
       if (destinationHandle) {
         const saved = await saveCopyToDirectory(state.items[i], state.preview[i].date, i, onStage);
-        savedNames.push(saved.path);
+        savedNames.push(`${saved.path} — data EXIF gravada: ${formatExifDate(saved.date)}`);
       } else {
         await downloadCopy(state.items[i], state.preview[i].date, i, onStage);
       }
