@@ -1,33 +1,90 @@
 import { readPhotoMetadata, writePhotoDate } from './metadata/engine.js';
-const $=s=>document.querySelector(s);
-const state={items:[],preview:[],dragId:null};
-const allowed=new Set(['jpg','jpeg','png','heic','heif','tif','tiff','webp']);
-const ext=n=>(n.split('.').pop()||'').toLowerCase();
-const dateText=d=>d?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(d):'Data não identificada';
-function status(t){$('#status').textContent=t}
-function render(){
- const g=$('#gallery');g.replaceChildren();
- $('#count').textContent=`${state.items.length} fotografia(s)`;
- if(!state.items.length){g.innerHTML='<div class="empty">Adicione fotografias para começar.</div>';return}
- for(const item of state.items){
-  const card=document.createElement('article');card.className='photo';card.draggable=true;card.dataset.id=item.id;
-  const top=document.createElement('div');top.className='photo-top photo-info';
-  const check=document.createElement('input');check.type='checkbox';check.checked=item.selected;check.setAttribute('aria-label','Selecionar '+item.file.name);check.onchange=()=>item.selected=check.checked;
-  const order=document.createElement('span');order.className='muted';order.textContent='#'+(state.items.indexOf(item)+1);top.append(check,order);
-  if(item.url){const img=document.createElement('img');img.src=item.url;img.alt=item.file.name;card.append(img)}
-  else{const no=document.createElement('div');no.className='no-preview';no.textContent='Prévia indisponível';card.append(no)}
-  const info=document.createElement('div');info.className='photo-info';
-  const name=document.createElement('div');name.className='photo-name';name.textContent=item.relativePath||item.file.name;
-  const meta=document.createElement('div');meta.className='photo-date';meta.textContent=`${item.format.toUpperCase()} · ${item.metadataDate||'Data EXIF não encontrada'}${item.metadataError?' · leitura parcial':''}`;
-  info.append(top,name,meta);card.append(info);
-  card.addEventListener('dragstart',()=>{state.dragId=item.id;card.classList.add('dragging')});
-  card.addEventListener('dragend',()=>card.classList.remove('dragging'));
-  card.addEventListener('dragover',e=>e.preventDefault());
-  card.addEventListener('drop',e=>{e.preventDefault();const from=state.items.findIndex(x=>x.id===state.dragId),to=state.items.findIndex(x=>x.id===item.id);if(from<0||to<0||from===to)return;const [m]=state.items.splice(from,1);state.items.splice(to,0,m);$('#sort').value='manual';render();});
-  g.append(card);
- }
+
+const $ = s => document.querySelector(s);
+const state = { items: [], preview: [], dragId: null };
+const allowed = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp']);
+const ext = n => (n.split('.').pop() || '').toLowerCase();
+const dateText = d =>
+  d
+    ? new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(d)
+    : 'Data não identificada';
+
+function status(t) {
+  $('#status').textContent = t;
 }
-async function addFiles(entries, handlesByKey=new Map()){
+
+function render() {
+  const g = $('#gallery');
+  g.replaceChildren();
+  $('#count').textContent = `${state.items.length} fotografia(s)`;
+  if (!state.items.length) {
+    g.innerHTML = '<div class="empty">Adicione fotografias para começar.</div>';
+    return;
+  }
+  for (const item of state.items) {
+    const card = document.createElement('article');
+    card.className = 'photo';
+    card.draggable = true;
+    card.dataset.id = item.id;
+
+    const top = document.createElement('div');
+    top.className = 'photo-top photo-info';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = item.selected;
+    check.setAttribute('aria-label', 'Selecionar ' + item.file.name);
+    check.onchange = () => {
+      item.selected = check.checked;
+    };
+    const order = document.createElement('span');
+    order.className = 'muted';
+    order.textContent = '#' + (state.items.indexOf(item) + 1);
+    top.append(check, order);
+
+    if (item.url) {
+      const img = document.createElement('img');
+      img.src = item.url;
+      img.alt = item.file.name;
+      card.append(img);
+    } else {
+      const no = document.createElement('div');
+      no.className = 'no-preview';
+      no.textContent = 'Prévia indisponível';
+      card.append(no);
+    }
+
+    const info = document.createElement('div');
+    info.className = 'photo-info';
+    const name = document.createElement('div');
+    name.className = 'photo-name';
+    name.textContent = item.relativePath || item.file.name;
+    const meta = document.createElement('div');
+    meta.className = 'photo-date';
+    meta.textContent = `${item.format.toUpperCase()} · ${item.metadataDate || 'Data EXIF não encontrada'}${item.metadataError ? ' · leitura parcial' : ''}`;
+    info.append(top, name, meta);
+    card.append(info);
+
+    card.addEventListener('dragstart', () => {
+      state.dragId = item.id;
+      card.classList.add('dragging');
+    });
+    card.addEventListener('dragend', () => card.classList.remove('dragging'));
+    card.addEventListener('dragover', e => e.preventDefault());
+    card.addEventListener('drop', e => {
+      e.preventDefault();
+      const from = state.items.findIndex(x => x.id === state.dragId);
+      const to = state.items.findIndex(x => x.id === item.id);
+      if (from < 0 || to < 0 || from === to) return;
+      const [m] = state.items.splice(from, 1);
+      state.items.splice(to, 0, m);
+      $('#sort').value = 'manual';
+      render();
+    });
+
+    g.append(card);
+  }
+}
+
 async function addFiles(entries, handlesByKey = new Map()) {
   let added = 0;
   const newlyAdded = [];
@@ -67,6 +124,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
       entry instanceof File
         ? handlesByKey.get(`${file.name}|${file.size}|${file.lastModified}`)
         : entry.handle;
+
     const item = {
       id,
       file,
@@ -108,168 +166,443 @@ async function addFiles(entries, handlesByKey = new Map()) {
   );
 }
 
-function handleKey(file){return `${file.name}|${file.size}|${file.lastModified}`}
 // O seletor nativo <input type=file> é o caminho mais confiável no Chrome Android.
 // O label associado ao input abre o diálogo diretamente, mesmo se a inicialização
 // JavaScript sofrer algum atraso. Não chamamos showOpenFilePicker no Android, pois
 // algumas versões encaminham a chamada ao seletor de fotos em vez do navegador de arquivos.
 const isAndroid = /Android/i.test(navigator.userAgent);
 if (!isAndroid && 'showOpenFilePicker' in window) {
-  $('#pickFilesBtn').addEventListener('contextmenu', async (event) => {
+  $('#pickFilesBtn').addEventListener('contextmenu', async event => {
     event.preventDefault();
     try {
-      const handles = await window.showOpenFilePicker({multiple:true, types:[{description:'Imagens', accept:{'image/*':['.jpg','.jpeg','.png','.heic','.heif','.tif','.tiff','.webp']}}]});
-      const entries=[];
-      for (const handle of handles) entries.push({file:await handle.getFile(),handle,relativePath:handle.name});
+      const handles = await window.showOpenFilePicker({
+        multiple: true,
+        types: [
+          {
+            description: 'Imagens',
+            accept: { 'image/*': ['.jpg', '.jpeg', '.png', '.heic', '.heif', '.tif', '.tiff', '.webp'] }
+          }
+        ]
+      });
+      const entries = [];
+      for (const handle of handles) {
+        entries.push({ file: await handle.getFile(), handle, relativePath: handle.name });
+      }
       await addFiles(entries);
-    } catch (err) { if(err.name!=='AbortError') status(`Não foi possível abrir o seletor avançado: ${err.message}`); }
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        status(`Não foi possível abrir o seletor avançado: ${err.message}`);
+      }
+    }
   });
 }
-$('#files').addEventListener('change',e=>{addFiles([...e.target.files]);e.target.value=''});
-async function importDirectoryHandle(dirHandle){
- const files=[];
- async function walk(dir,prefix=''){for await(const [name,handle] of dir.entries()){const relativePath=prefix?`${prefix}/${name}`:name;if(handle.kind==='directory'){await walk(handle,relativePath);continue}if(handle.kind==='file'&&allowed.has(ext(name))){const file=await handle.getFile();files.push({file,handle,relativePath})}}}
- await walk(dirHandle);await addFiles(files);return files.length;
-}
-$('#pickFolderBtn').onclick=async()=>{
- try{
-  if('showDirectoryPicker'in window){const dir=await window.showDirectoryPicker({mode:'read'});const count=await importDirectoryHandle(dir);status(`${count} fotografia(s) importada(s) da pasta e subpastas.`)}
-  else if($('#folderFiles').files?.length){await addFiles([...$('#folderFiles').files]);$('#folderFiles').value=''}
-  else $('#folderFiles').click();
- }catch(err){if(err.name!=='AbortError')status(`Não foi possível importar a pasta: ${err.message}`)}
-};
-$('#folderFiles').addEventListener('change',e=>{addFiles([...e.target.files]);e.target.value=''});
-let destinationHandle=null;
-let destinationPermission='prompt';
-$('#chooseDestinationBtn').onclick=async()=>{
- try{
-  if(!('showDirectoryPicker' in window)){
-   destinationHandle=null;
-   $('#destinationLabel').textContent='Este navegador não permite selecionar uma pasta diretamente. As cópias serão exportadas pelo mecanismo de download do navegador.';
-   status('Seleção direta de pasta indisponível neste navegador.');
-   return;
+
+$('#files').addEventListener('change', e => {
+  addFiles([...e.target.files]);
+  e.target.value = '';
+});
+
+async function importDirectoryHandle(dirHandle) {
+  const files = [];
+  async function walk(dir, prefix = '') {
+    for await (const [name, handle] of dir.entries()) {
+      const relativePath = prefix ? `${prefix}/${name}` : name;
+      if (handle.kind === 'directory') {
+        await walk(handle, relativePath);
+        continue;
+      }
+      if (handle.kind === 'file' && allowed.has(ext(name))) {
+        const file = await handle.getFile();
+        files.push({ file, handle, relativePath });
+      }
+    }
   }
-  // O seletor precisa ser chamado diretamente durante o clique do usuário.
-  const selected=await window.showDirectoryPicker({id:'photo-organizer-output',mode:'readwrite'});
-  const permission=await selected.requestPermission({mode:'readwrite'});
-  if(permission!=='granted')throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
-  destinationHandle=selected;
-  destinationPermission=permission;
-  $('#destinationLabel').textContent=`Destino escolhido: ${destinationHandle.name}. As cópias serão gravadas nesta pasta, sem sobrescrever arquivos existentes.`;
-  status(`Pasta de destino pronta para gravação: ${destinationHandle.name}`);
- }catch(err){if(err.name!=='AbortError')status(`Não foi possível escolher o destino: ${err.message}`)}
-};
-document.querySelectorAll('input[name="mode"]').forEach(r=>r.addEventListener('change',()=>{
- const copy=document.querySelector('input[name="mode"]:checked').value==='copy';
- $('#copyDestination').hidden=!copy;$('#exportBtn').textContent=copy?'Salvar cópias modificadas':'Substituir originais';
-}));
-$('#clearBtn').onclick=()=>{state.items.forEach(x=>x.url&&URL.revokeObjectURL(x.url));state.items=[];state.preview=[];render();$('#preview').textContent='Aguardando cálculo.';$('#exportBtn').disabled=true;$('#savedFiles').replaceChildren();status('Lista limpa.')};
-$('#selectAll').onchange=e=>{state.items.forEach(x=>x.selected=e.target.checked);render()};
-$('#sort').onchange=e=>{const v=e.target.value;if(v==='name-asc')state.items.sort((a,b)=>a.file.name.localeCompare(b.file.name,'pt-BR',{numeric:true}));if(v==='name-desc')state.items.sort((a,b)=>b.file.name.localeCompare(a.file.name,'pt-BR',{numeric:true}));if(v==='date-asc')state.items.sort((a,b)=>(a.metadataDate||'').localeCompare(b.metadataDate||''));if(v==='date-desc')state.items.sort((a,b)=>(b.metadataDate||'').localeCompare(a.metadataDate||''));render()};
-$('#previewBtn').onclick=()=>{
- if(!state.items.length){status('Adicione fotografias primeiro.');return}
- const d=$('#startDate').value,t=$('#startTime').value,mins=Number($('#interval').value);
- if(!d||!t||!Number.isFinite(mins)||mins<0){status('Informe data, hora e intervalo válidos.');return}
- const start=new Date(`${d}T${t}:00`);if(Number.isNaN(start.getTime())){status('Data ou hora inválida.');return}
- state.preview=state.items.map((item,i)=>({id:item.id,date:new Date(start.getTime()+i*mins*60000)}));
- const p=$('#preview');p.replaceChildren();
- state.preview.forEach((v,i)=>{const row=document.createElement('div');row.className='preview-row';const a=document.createElement('span');a.textContent=`${i+1}. ${state.items[i].file.name}`;const b=document.createElement('strong');b.textContent=dateText(v.date);row.append(a,b);p.append(row)});
- $('#exportBtn').disabled=false;status('Sequência calculada. As datas serão gravadas nos metadados das cópias durante a exportação.');
-};
-function uniqueOutputName(name,index){
- const dot=name.lastIndexOf('.');const stem=dot>0?name.slice(0,dot):name;const suffix=dot>0?name.slice(dot):'';
- return `${stem}_datada${suffix}`;
+  await walk(dirHandle);
+  await addFiles(files);
+  return files.length;
 }
-async function unusedNameInDirectory(directory, requestedName){
- const dot=requestedName.lastIndexOf('.');
- const stem=dot>0?requestedName.slice(0,dot):requestedName;
- const suffix=dot>0?requestedName.slice(dot):'';
- let candidate=requestedName;
- for(let number=2;number<10000;number++){
-  try{
-   await directory.getFileHandle(candidate,{create:false});
-   candidate=`${stem}_${number}${suffix}`;
-  }catch(err){
-   if(err?.name==='NotFoundError')return candidate;
-   throw err;
+
+$('#pickFolderBtn').onclick = async () => {
+  try {
+    if ('showDirectoryPicker' in window) {
+      const dir = await window.showDirectoryPicker({ mode: 'read' });
+      const count = await importDirectoryHandle(dir);
+      status(`${count} fotografia(s) importada(s) da pasta e subpastas.`);
+    } else if ($('#folderFiles').files?.length) {
+      await addFiles([...$('#folderFiles').files]);
+      $('#folderFiles').value = '';
+    } else {
+      $('#folderFiles').click();
+    }
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      status(`Não foi possível importar a pasta: ${err.message}`);
+    }
   }
- }
- throw new Error(`Não foi possível encontrar um nome livre para ${requestedName}.`);
-}
-async function outputDirectoryFor(item){
- const relative=item.relativePath||item.file.name;
- const parts=relative.split('/').filter(Boolean);
- parts.pop();
- let directory=destinationHandle;
- for(const part of parts)directory=await directory.getDirectoryHandle(part,{create:true});
- return {directory,relativeFolder:parts.join('/')};
-}
-async function saveCopyToDirectory(item,date,index){
- if(!destinationHandle)throw new Error('Escolha uma pasta de destino antes de salvar.');
- const permission=await destinationHandle.queryPermission({mode:'readwrite'});
- if(permission!=='granted'){
-  const requested=await destinationHandle.requestPermission({mode:'readwrite'});
-  if(requested!=='granted')throw new Error('Permissão de gravação revogada ou negada.');
- }
- const result=await writePhotoDate(item.file,date);
- const {directory,relativeFolder}=await outputDirectoryFor(item);
- const base=uniqueOutputName(item.file.name,index);
- const name=await unusedNameInDirectory(directory,base);
- let created=false,writable=null;
- try{
-  const handle=await directory.getFileHandle(name,{create:true});
-  created=true;
-  writable=await handle.createWritable({keepExistingData:false});
-  await writable.write(result.file);
-  await writable.close();
-  writable=null;
-  const saved=await handle.getFile();
-  if(saved.size!==result.file.size)throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
-  const check=await readPhotoMetadata(saved);
-  const pad=n=>String(n).padStart(2,'0');
-  const expected=`${date.getFullYear()}:${pad(date.getMonth()+1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  const actual=String(check.date||'').replaceAll('-',':');
-  if(!actual.startsWith(expected))throw new Error('A cópia gravada não passou na verificação da data EXIF/XMP.');
-  return {name,path:[relativeFolder,name].filter(Boolean).join('/'),size:saved.size,date:check.date};
- }catch(err){
-  if(writable){try{await writable.abort()}catch{}}
-  if(created){try{await directory.removeEntry(name)}catch(cleanupErr){throw new Error(`${err.message} Além disso, não foi possível remover a cópia incompleta (${name}): ${cleanupErr.message}`)}}
-  throw err;
- }
-}
-async function downloadCopy(item,date,index){
- const result=await writePhotoDate(item.file,date);const url=URL.createObjectURL(result.file);const a=document.createElement('a');a.href=url;a.download=uniqueOutputName(item.file.name,index);a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);return result;
-}
-$('#exportBtn').onclick=async()=>{
- if(!state.preview.length)return;
- const mode=document.querySelector('input[name=mode]:checked').value;
- if(mode==='replace'){const missing=state.items.filter(x=>!x.handle);if(missing.length){status(`Substituição cancelada: ${missing.length} arquivo(s) não foram selecionados com permissão de escrita. Use 'Selecionar com permissão de escrita' para todos os arquivos.`);return}if(!confirm(`ATENÇÃO: ${state.items.length} arquivo(s) original(is) serão substituídos. Cada original será mantido temporariamente em memória para permitir restauração em caso de falha. Deseja continuar?`))return;let ok=0,errors=[];for(let i=0;i<state.items.length;i++){const item=state.items[i];let backup=null;try{if(item.handle.queryPermission&&await item.handle.queryPermission({mode:'readwrite'})!=='granted'){const permission=await item.handle.requestPermission({mode:'readwrite'});if(permission!=='granted')throw new Error('Permissão de escrita não concedida.')}backup=await item.file.arrayBuffer();const result=await writePhotoDate(item.file,state.preview[i].date);const writable=await item.handle.createWritable();await writable.write(result.file);await writable.close();const reread=await item.handle.getFile();const check=await readPhotoMetadata(reread);const expected=state.preview[i].date;const expectedPrefix=`${expected.getFullYear()}:${String(expected.getMonth()+1).padStart(2,'0')}:${String(expected.getDate()).padStart(2,'0')} ${String(expected.getHours()).padStart(2,'0')}:${String(expected.getMinutes()).padStart(2,'0')}`;if(!check.date||!String(check.date).startsWith(expectedPrefix))throw new Error('A verificação após substituição não confirmou a data.');item.file=reread;item.metadataDate=check.date;ok++;}catch(err){try{if(backup){const rollback=await item.handle.createWritable();await rollback.write(backup);await rollback.close();}}catch(rollbackErr){errors.push(`${item.file.name}: FALHA CRÍTICA: ${err.message}; restauração também falhou: ${rollbackErr.message}`);continue}errors.push(`${item.file.name}: ${err.message} (original restaurado)`)}status(`Substituições verificadas ${ok}/${state.items.length}…`)}render();status(`Substituição concluída: ${ok} arquivo(s) verificado(s); ${errors.length} erro(s). ${errors.slice(0,3).join(' | ')}`);return}
- if(destinationHandle && destinationPermission!=='granted'){
-  const permission=await destinationHandle.requestPermission({mode:'readwrite'});
-  if(permission!=='granted'){status('Salvamento cancelado: a pasta não concedeu permissão de gravação.');return;}
- }
- const destinationText=destinationHandle?`Pasta escolhida: ${destinationHandle.name}.`:'Nenhuma pasta escolhida: o navegador fará downloads individuais para o destino configurado nas preferências de download.';
- if(!confirm(`Serão criadas ${state.items.length} cópias com metadados atualizados e verificadas. ${destinationText} Deseja continuar?`))return;
- let ok=0,errors=[],savedNames=[];
- for(let i=0;i<state.items.length;i++){
-  try{
-   if(destinationHandle){const saved=await saveCopyToDirectory(state.items[i],state.preview[i].date,i);savedNames.push(saved.path);}
-   else await downloadCopy(state.items[i],state.preview[i].date,i);
-   ok++;
-  }catch(err){errors.push(`${state.items[i].file.name}: ${err.message}`)}
-  status(`Salvando e verificando ${i+1}/${state.items.length}…`);
- }
- const destinationSummary=destinationHandle?` em “${destinationHandle.name}”`: ' pelo download do navegador';
- status(`Concluído: ${ok} cópia(s) salva(s)${destinationSummary} e ${errors.length} erro(s).`);
- const report=$('#savedFiles');report.replaceChildren();
- for(const path of savedNames){const li=document.createElement('li');li.textContent=`Salvo: ${path}`;report.append(li)}
- for(const message of errors){const li=document.createElement('li');li.textContent=`ERRO: ${message}`;report.append(li)}
 };
-$('#themeBtn').onclick=()=>document.body.classList.toggle('dark');
+
+$('#folderFiles').addEventListener('change', e => {
+  addFiles([...e.target.files]);
+  e.target.value = '';
+});
+
+let destinationHandle = null;
+let destinationPermission = 'prompt';
+
+$('#chooseDestinationBtn').onclick = async () => {
+  try {
+    if (!('showDirectoryPicker' in window)) {
+      destinationHandle = null;
+      $('#destinationLabel').textContent =
+        'Este navegador não permite selecionar uma pasta diretamente. As cópias serão exportadas pelo mecanismo de download do navegador.';
+      status('Seleção direta de pasta indisponível neste navegador.');
+      return;
+    }
+    // O seletor precisa ser chamado diretamente durante o clique do usuário.
+    const selected = await window.showDirectoryPicker({
+      id: 'photo-organizer-output',
+      mode: 'readwrite'
+    });
+    const permission = await selected.requestPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') {
+      throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
+    }
+    destinationHandle = selected;
+    destinationPermission = permission;
+    $('#destinationLabel').textContent = `Destino escolhido: ${destinationHandle.name}. As cópias serão gravadas nesta pasta, sem sobrescrever arquivos existentes.`;
+    status(`Pasta de destino pronta para gravação: ${destinationHandle.name}`);
+  } catch (err) {
+    if (err.name !== 'AbortError') {
+      status(`Não foi possível escolher o destino: ${err.message}`);
+    }
+  }
+};
+
+document.querySelectorAll('input[name="mode"]').forEach(r =>
+  r.addEventListener('change', () => {
+    const copy = document.querySelector('input[name="mode"]:checked').value === 'copy';
+    $('#copyDestination').hidden = !copy;
+    $('#exportBtn').textContent = copy ? 'Salvar cópias modificadas' : 'Substituir originais';
+  })
+);
+
+$('#clearBtn').onclick = () => {
+  state.items.forEach(x => x.url && URL.revokeObjectURL(x.url));
+  state.items = [];
+  state.preview = [];
+  render();
+  $('#preview').textContent = 'Aguardando cálculo.';
+  $('#exportBtn').disabled = true;
+  $('#savedFiles').replaceChildren();
+  status('Lista limpa.');
+};
+
+$('#selectAll').onchange = e => {
+  state.items.forEach(x => {
+    x.selected = e.target.checked;
+  });
+  render();
+};
+
+$('#sort').onchange = e => {
+  const v = e.target.value;
+  if (v === 'name-asc') {
+    state.items.sort((a, b) => a.file.name.localeCompare(b.file.name, 'pt-BR', { numeric: true }));
+  }
+  if (v === 'name-desc') {
+    state.items.sort((a, b) => b.file.name.localeCompare(a.file.name, 'pt-BR', { numeric: true }));
+  }
+  if (v === 'date-asc') {
+    state.items.sort((a, b) => (a.metadataDate || '').localeCompare(b.metadataDate || ''));
+  }
+  if (v === 'date-desc') {
+    state.items.sort((a, b) => (b.metadataDate || '').localeCompare(a.metadataDate || ''));
+  }
+  render();
+};
+
+$('#previewBtn').onclick = () => {
+  if (!state.items.length) {
+    status('Adicione fotografias primeiro.');
+    return;
+  }
+  const d = $('#startDate').value;
+  const t = $('#startTime').value;
+  const mins = Number($('#interval').value);
+  if (!d || !t || !Number.isFinite(mins) || mins < 0) {
+    status('Informe data, hora e intervalo válidos.');
+    return;
+  }
+  const start = new Date(`${d}T${t}:00`);
+  if (Number.isNaN(start.getTime())) {
+    status('Data ou hora inválida.');
+    return;
+  }
+  state.preview = state.items.map((item, i) => ({
+    id: item.id,
+    date: new Date(start.getTime() + i * mins * 60000)
+  }));
+  const p = $('#preview');
+  p.replaceChildren();
+  state.preview.forEach((v, i) => {
+    const row = document.createElement('div');
+    row.className = 'preview-row';
+    const a = document.createElement('span');
+    a.textContent = `${i + 1}. ${state.items[i].file.name}`;
+    const b = document.createElement('strong');
+    b.textContent = dateText(v.date);
+    row.append(a, b);
+    p.append(row);
+  });
+  $('#exportBtn').disabled = false;
+  status('Sequência calculada. As datas serão gravadas nos metadados das cópias durante a exportação.');
+};
+
+function uniqueOutputName(name, index) {
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const suffix = dot > 0 ? name.slice(dot) : '';
+  return `${stem}_datada${suffix}`;
+}
+
+async function unusedNameInDirectory(directory, requestedName) {
+  const dot = requestedName.lastIndexOf('.');
+  const stem = dot > 0 ? requestedName.slice(0, dot) : requestedName;
+  const suffix = dot > 0 ? requestedName.slice(dot) : '';
+  let candidate = requestedName;
+  for (let number = 2; number < 10000; number++) {
+    try {
+      await directory.getFileHandle(candidate, { create: false });
+      candidate = `${stem}_${number}${suffix}`;
+    } catch (err) {
+      if (err?.name === 'NotFoundError') return candidate;
+      throw err;
+    }
+  }
+  throw new Error(`Não foi possível encontrar um nome livre para ${requestedName}.`);
+}
+
+async function outputDirectoryFor(item) {
+  const relative = item.relativePath || item.file.name;
+  const parts = relative.split('/').filter(Boolean);
+  parts.pop();
+  let directory = destinationHandle;
+  for (const part of parts) {
+    directory = await directory.getDirectoryHandle(part, { create: true });
+  }
+  return { directory, relativeFolder: parts.join('/') };
+}
+
+async function saveCopyToDirectory(item, date, index) {
+  if (!destinationHandle) {
+    throw new Error('Escolha uma pasta de destino antes de salvar.');
+  }
+  const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
+  if (permission !== 'granted') {
+    const requested = await destinationHandle.requestPermission({ mode: 'readwrite' });
+    if (requested !== 'granted') {
+      throw new Error('Permissão de gravação revogada ou negada.');
+    }
+  }
+  const result = await writePhotoDate(item.file, date);
+  const { directory, relativeFolder } = await outputDirectoryFor(item);
+  const base = uniqueOutputName(item.file.name, index);
+  const name = await unusedNameInDirectory(directory, base);
+  let created = false;
+  let writable = null;
+  try {
+    const handle = await directory.getFileHandle(name, { create: true });
+    created = true;
+    writable = await handle.createWritable({ keepExistingData: false });
+    await writable.write(result.file);
+    await writable.close();
+    writable = null;
+    const saved = await handle.getFile();
+    if (saved.size !== result.file.size) {
+      throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
+    }
+    const check = await readPhotoMetadata(saved);
+    const pad = n => String(n).padStart(2, '0');
+    const expected = `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const actual = String(check.date || '').replaceAll('-', ':');
+    if (!actual.startsWith(expected)) {
+      throw new Error('A cópia gravada não passou na verificação da data EXIF/XMP.');
+    }
+    return {
+      name,
+      path: [relativeFolder, name].filter(Boolean).join('/'),
+      size: saved.size,
+      date: check.date
+    };
+  } catch (err) {
+    if (writable) {
+      try {
+        await writable.abort();
+      } catch {}
+    }
+    if (created) {
+      try {
+        await directory.removeEntry(name);
+      } catch (cleanupErr) {
+        throw new Error(
+          `${err.message} Além disso, não foi possível remover a cópia incompleta (${name}): ${cleanupErr.message}`
+        );
+      }
+    }
+    throw err;
+  }
+}
+
+async function downloadCopy(item, date, index) {
+  const result = await writePhotoDate(item.file, date);
+  const url = URL.createObjectURL(result.file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = uniqueOutputName(item.file.name, index);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  return result;
+}
+
+$('#exportBtn').onclick = async () => {
+  if (!state.preview.length) return;
+  const mode = document.querySelector('input[name=mode]:checked').value;
+
+  if (mode === 'replace') {
+    const missing = state.items.filter(x => !x.handle);
+    if (missing.length) {
+      status(
+        `Substituição cancelada: ${missing.length} arquivo(s) não foram selecionados com permissão de escrita. Use 'Selecionar com permissão de escrita' para todos os arquivos.`
+      );
+      return;
+    }
+    if (
+      !confirm(
+        `ATENÇÃO: ${state.items.length} arquivo(s) original(is) serão substituídos. Cada original será mantido temporariamente em memória para permitir restauração em caso de falha. Deseja continuar?`
+      )
+    ) {
+      return;
+    }
+
+    let ok = 0;
+    const errors = [];
+    for (let i = 0; i < state.items.length; i++) {
+      const item = state.items[i];
+      let backup = null;
+      try {
+        if (
+          item.handle.queryPermission &&
+          (await item.handle.queryPermission({ mode: 'readwrite' })) !== 'granted'
+        ) {
+          const permission = await item.handle.requestPermission({ mode: 'readwrite' });
+          if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
+        }
+        backup = await item.file.arrayBuffer();
+        const result = await writePhotoDate(item.file, state.preview[i].date);
+        const writable = await item.handle.createWritable();
+        await writable.write(result.file);
+        await writable.close();
+        const reread = await item.handle.getFile();
+        const check = await readPhotoMetadata(reread);
+        const expected = state.preview[i].date;
+        const expectedPrefix = `${expected.getFullYear()}:${String(expected.getMonth() + 1).padStart(2, '0')}:${String(expected.getDate()).padStart(2, '0')} ${String(expected.getHours()).padStart(2, '0')}:${String(expected.getMinutes()).padStart(2, '0')}`;
+        if (!check.date || !String(check.date).startsWith(expectedPrefix)) {
+          throw new Error('A verificação após substituição não confirmou a data.');
+        }
+        item.file = reread;
+        item.metadataDate = check.date;
+        ok++;
+      } catch (err) {
+        try {
+          if (backup) {
+            const rollback = await item.handle.createWritable();
+            await rollback.write(backup);
+            await rollback.close();
+          }
+        } catch (rollbackErr) {
+          errors.push(
+            `${item.file.name}: FALHA CRÍTICA: ${err.message}; restauração também falhou: ${rollbackErr.message}`
+          );
+          continue;
+        }
+        errors.push(`${item.file.name}: ${err.message} (original restaurado)`);
+      }
+      status(`Substituições verificadas ${ok}/${state.items.length}…`);
+    }
+    render();
+    status(
+      `Substituição concluída: ${ok} arquivo(s) verificado(s); ${errors.length} erro(s). ${errors.slice(0, 3).join(' | ')}`
+    );
+    return;
+  }
+
+  if (destinationHandle && destinationPermission !== 'granted') {
+    const permission = await destinationHandle.requestPermission({ mode: 'readwrite' });
+    if (permission !== 'granted') {
+      status('Salvamento cancelado: a pasta não concedeu permissão de gravação.');
+      return;
+    }
+  }
+
+  const destinationText = destinationHandle
+    ? `Pasta escolhida: ${destinationHandle.name}.`
+    : 'Nenhuma pasta escolhida: o navegador fará downloads individuais para o destino configurado nas preferências de download.';
+  if (
+    !confirm(
+      `Serão criadas ${state.items.length} cópias com metadados atualizados e verificadas. ${destinationText} Deseja continuar?`
+    )
+  ) {
+    return;
+  }
+
+  let ok = 0;
+  const errors = [];
+  const savedNames = [];
+  for (let i = 0; i < state.items.length; i++) {
+    try {
+      if (destinationHandle) {
+        const saved = await saveCopyToDirectory(state.items[i], state.preview[i].date, i);
+        savedNames.push(saved.path);
+      } else {
+        await downloadCopy(state.items[i], state.preview[i].date, i);
+      }
+      ok++;
+    } catch (err) {
+      errors.push(`${state.items[i].file.name}: ${err.message}`);
+    }
+    status(`Salvando e verificando ${i + 1}/${state.items.length}…`);
+  }
+
+  const destinationSummary = destinationHandle
+    ? ` em “${destinationHandle.name}”`
+    : ' pelo download do navegador';
+  status(
+    `Concluído: ${ok} cópia(s) salva(s)${destinationSummary} e ${errors.length} erro(s).`
+  );
+  const report = $('#savedFiles');
+  report.replaceChildren();
+  for (const path of savedNames) {
+    const li = document.createElement('li');
+    li.textContent = `Salvo: ${path}`;
+    report.append(li);
+  }
+  for (const message of errors) {
+    const li = document.createElement('li');
+    li.textContent = `ERRO: ${message}`;
+    report.append(li);
+  }
+};
+
+$('#themeBtn').onclick = () => document.body.classList.toggle('dark');
+
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}service-worker.js`, { scope: import.meta.env.BASE_URL })
-      .catch(err => status(`Aplicação disponível, mas o modo offline não foi ativado: ${err.message}`));
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}service-worker.js`, { scope: import.meta.env.BASE_URL })
+      .catch(err =>
+        status(`Aplicação disponível, mas o modo offline não foi ativado: ${err.message}`)
+      );
   });
 }
+
 render();
