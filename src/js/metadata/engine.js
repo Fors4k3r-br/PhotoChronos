@@ -1,4 +1,9 @@
 import { parseMetadata, writeMetadata } from '@colorhythm/exiftool-wasm';
+// O Vite não detecta o .wasm dentro da biblioteca (caminho dinâmico), então ele não
+// vai para o dist. Importamos com ?url para que seja copiado e usamos um fetch próprio.
+import wasmUrl from '@colorhythm/exiftool-wasm/dist/esm/zeroperl-nrhse5vr.wasm?url';
+
+const wasmFetch = () => fetch(wasmUrl);
 
 const SUPPORTED = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp']);
 
@@ -45,6 +50,7 @@ export async function readPhotoMetadata(file) {
   }
   try {
     const result = await parseMetadata(file, {
+      fetch: wasmFetch,
       args: [
         '-json',
         '-G1',
@@ -105,7 +111,7 @@ export async function writePhotoDate(file, date) {
       'XMP:DateCreated': xmpStamp,
       'XMP:CreateDate': xmpStamp,
       'XMP:ModifyDate': xmpStamp
-    });
+    }, { fetch: wasmFetch });
     if (!result?.success || !result.data) {
       throw new Error(result?.error || `Não foi possível gravar metadados em ${file.name}`);
     }
