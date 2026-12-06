@@ -119,7 +119,7 @@ function toExifDate(date) {
   return `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export async function writePhotoDate(file, date) {
+export async function writePhotoDate(file, date, onStage = () => {}) {
   if (!isSupportedImage(file)) {
     throw new Error(`Formato não suportado: ${file.name}`);
   }
@@ -130,6 +130,7 @@ export async function writePhotoDate(file, date) {
   const xmpStamp = `${stamp.slice(0, 10).replaceAll(':', '-')}T${stamp.slice(11)}`;
 
   try {
+    onStage('write');
     const result = await runExif({
       op: 'write',
       file,
@@ -148,6 +149,7 @@ export async function writePhotoDate(file, date) {
       type: file.type || mimeFor(file.name),
       lastModified: date.getTime()
     });
+    onStage('verify');
     const check = await readPhotoMetadata(modified);
     const verified =
       check.date && String(check.date).replaceAll('-', ':').startsWith(stamp.slice(0, 16));
