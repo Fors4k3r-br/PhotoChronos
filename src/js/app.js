@@ -46,15 +46,22 @@ async function addFiles(entries, handlesByKey=new Map()){
  status(added?`${added} fotografia(s) adicionada(s).`:'Nenhum formato compatível foi encontrado. São aceitos JPG/JPEG, PNG, HEIC/HEIF, TIFF e WEBP.');
 }
 function handleKey(file){return `${file.name}|${file.size}|${file.lastModified}`}
-$('#pickFilesBtn').onclick=async()=>{
- try{
-  if('showOpenFilePicker'in window){
-   const handles=await window.showOpenFilePicker({multiple:true});const map=new Map();
-   for(const handle of handles){const file=await handle.getFile();map.set(handleKey(file),handle);await addFiles([file],map);}
-   status(`${handles.length} arquivo(s) selecionado(s).`);
-  }else{$('#files').click();}
- }catch(err){if(err.name!=='AbortError')status(`Não foi possível abrir o seletor: ${err.message}`)}
-};
+// O seletor nativo <input type=file> é o caminho mais confiável no Chrome Android.
+// O label associado ao input abre o diálogo diretamente, mesmo se a inicialização
+// JavaScript sofrer algum atraso. Não chamamos showOpenFilePicker no Android, pois
+// algumas versões encaminham a chamada ao seletor de fotos em vez do navegador de arquivos.
+const isAndroid = /Android/i.test(navigator.userAgent);
+if (!isAndroid && 'showOpenFilePicker' in window) {
+  $('#pickFilesBtn').addEventListener('contextmenu', async (event) => {
+    event.preventDefault();
+    try {
+      const handles = await window.showOpenFilePicker({multiple:true, types:[{description:'Imagens', accept:{'image/*':['.jpg','.jpeg','.png','.heic','.heif','.tif','.tiff','.webp']}}]});
+      const entries=[];
+      for (const handle of handles) entries.push({file:await handle.getFile(),handle,relativePath:handle.name});
+      await addFiles(entries);
+    } catch (err) { if(err.name!=='AbortError') status(`Não foi possível abrir o seletor avançado: ${err.message}`); }
+  });
+}
 $('#files').addEventListener('change',e=>{addFiles([...e.target.files]);e.target.value=''});
 async function importDirectoryHandle(dirHandle){
  const files=[];

@@ -61,3 +61,7 @@ Inclua o `package-lock.json` no GitHub. Nas execuções seguintes, o workflow pa
 
 ### Compatibilidade
 A File System Access API está disponível no Chrome para Android a partir da versão 132 e no Chrome/Edge desktop em versões compatíveis. Firefox e Safari não oferecem os mesmos seletores de sistema; nesses casos a aplicação usa os controles de arquivo HTML e downloads. A disponibilidade real depende do navegador, HTTPS e permissões concedidas. Consulte [Chrome for Developers](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) e [compatibilidade da File System Access API](https://web-platform-dx.github.io/web-features-explorer/features/file-system-access/).
+
+
+## Correção do seletor no Chrome Android (v0.3.2)
+O botão **Selecionar arquivos** agora é um `label` associado diretamente ao `input[type=file]`, acionando o seletor nativo do Android sem depender da File System Access API. No Android, não usamos `showOpenFilePicker`, que em determinadas versões pode encaminhar para um seletor de fotos limitado ou falhar. O input não usa `display:none`/`hidden`, permanecendo acessível ao mecanismo de seleção. Os arquivos continuam filtrados pela aplicação após a seleção (JPG/JPEG, PNG, HEIC/HEIF, TIFF e WEBP).

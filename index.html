@@ -14,12 +14,12 @@
 <header><div><h1>Organizador de Fotos</h1><p>Organize a sequência e planeje datas e horários</p></div><button id="themeBtn" class="secondary">◐</button></header>
 <main>
 <section class="toolbar">
-  <button id="pickFilesBtn">Selecionar arquivos</button>
+  <label id="pickFilesBtn" class="button-like" for="files">Selecionar arquivos</label>
   <button id="pickFolderBtn" class="secondary">Selecionar pasta</button>
   <button id="clearBtn" class="secondary">Limpar lista</button>
   <span id="count" class="muted">Nenhuma fotografia</span>
-  <input id="files" type="file" multiple hidden>
-  <input id="folderFiles" type="file" multiple webkitdirectory directory hidden>
+  <input id="files" class="visually-hidden-input" type="file" multiple aria-label="Selecionar arquivos de imagem">
+  <input id="folderFiles" class="visually-hidden-input" type="file" multiple webkitdirectory directory aria-label="Selecionar pasta de imagens">
 </section>
 <p class="muted picker-help">Use “Selecionar arquivos” para navegar por qualquer local acessível no dispositivo. “Selecionar pasta” importa imagens da pasta escolhida e de suas subpastas.</p>
 <section class="panel controls">
