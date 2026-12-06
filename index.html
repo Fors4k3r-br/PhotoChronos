@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#172033"><meta name="description" content="Organize fotografias e planeje datas e horários localmente.">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="stylesheet" href="./src/css/style.css">
+<title>Organizador de Fotos</title>
+</head>
+<body>
+<header><div><h1>Organizador de Fotos</h1><p>Organize a sequência e planeje datas e horários</p></div><button id="themeBtn" class="secondary">◐</button></header>
+<main>
+<section class="toolbar">
+  <label class="file-btn">Adicionar fotografias (JPG/JPEG, PNG, HEIC, TIFF e WEBP)<input id="files" type="file" accept="image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp,.jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp" multiple></label>
+  <button id="handleFilesBtn" class="secondary">Selecionar com permissão de escrita</button>
+  <button id="clearBtn" class="secondary">Limpar lista</button>
+  <span id="count" class="muted">Nenhuma fotografia</span>
+</section>
+<section class="panel controls">
+  <div><label for="sort">Ordenar lista</label><select id="sort"><option value="manual">Ordem manual</option><option value="name-asc">Nome crescente</option><option value="name-desc">Nome decrescente</option><option value="date-asc">Data existente crescente</option><option value="date-desc">Data existente decrescente</option></select></div>
+  <div><label for="startDate">Data inicial</label><input id="startDate" type="date"></div>
+  <div><label for="startTime">Hora inicial</label><input id="startTime" type="time" value="12:00"></div>
+  <div><label for="interval">Intervalo entre fotos (minutos)</label><input id="interval" type="number" min="0" step="1" value="5"></div>
+  <div class="actions"><button id="previewBtn">Calcular sequência</button></div>
+</section>
+<section class="panel">
+  <div class="list-head"><div><h2>Fotografias</h2><p class="muted">Arraste os cartões para alterar a ordem. A ordem manual é usada no cálculo.</p></div><label class="check"><input type="checkbox" id="selectAll"> Selecionar todas</label></div>
+  <div id="gallery" class="gallery"><div class="empty">Adicione fotografias para começar.</div></div>
+</section>
+<section class="panel">
+  <h2>Prévia e salvamento</h2>
+  <p class="muted">A prévia abaixo mostra a sequência calculada. Nenhum arquivo é alterado nesta etapa.</p>
+  <div id="preview" class="preview muted">Aguardando cálculo.</div>
+  <div class="save-options">
+    <label><input type="radio" name="mode" value="copy" checked> Criar cópias com metadados atualizados</label>
+    <label><input type="radio" name="mode" value="replace"> Substituir originais (somente arquivos selecionados com permissão de escrita)</label>
+  </div>
+  <button id="exportBtn" disabled>Exportar cópias</button>
+  <p id="status" class="status" role="status">Importe fotografias para começar.</p>
+</section>
+<section class="notice">
+<strong>Limitação desta versão:</strong> esta entrega implementa a interface, importação, miniaturas, seleção, ordenação, movimentação manual, cálculo de datas e exportação de cópias sem alterar os originais. A leitura e gravação EXIF/XMP é realizada localmente pelo ExifTool em WebAssembly. A substituição direta só fica disponível para arquivos selecionados pelo seletor com permissão de escrita, em navegadores compatíveis; nos demais casos, use cópias.
+</section>
+</main>
+<script type="module" src="./src/js/app.js"></script>
+</body></html>
