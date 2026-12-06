@@ -46,6 +46,16 @@
     <button id="chooseDestinationBtn" class="secondary">Escolher pasta de destino</button>
   </div>
   <button id="exportBtn" disabled>Salvar cópias modificadas</button>
+  <div id="progressDock" class="progress-dock" hidden aria-live="polite">
+    <div id="loadProgress" class="progress-item" hidden>
+      <div class="progress-head"><span id="loadLabel">Carregando imagens…</span><strong id="loadPct">0%</strong></div>
+      <div class="progress-track"><div id="loadBar" class="progress-bar"></div></div>
+    </div>
+    <div id="procProgress" class="progress-item" hidden>
+      <div class="progress-head"><span id="procLabel">Processando…</span><strong id="procPct">0%</strong></div>
+      <div class="progress-track"><div id="procBar" class="progress-bar"></div></div>
+    </div>
+  </div>
   <p id="status" class="status" role="status">Importe fotografias para começar.</p>
   <ul id="savedFiles" class="saved-files" aria-live="polite"></ul>
 </section>
