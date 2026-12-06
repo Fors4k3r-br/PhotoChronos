@@ -1,3 +1,5 @@
+import { isJpegName, readJpegDates, patchJpegDates } from './jpegExif.js';
+
 // Todas as chamadas ao ExifTool passam por uma fila (uma por vez). O worker é reaproveitado
 // por algumas fotos (evita baixar/compilar o WASM de 27 MB a cada operação) e é recriado
 // após qualquer erro ou travamento, para nunca reutilizar uma instância corrompida.
@@ -129,6 +131,13 @@ export async function readPhotoMetadata(file) {
   if (!isSupportedImage(file)) {
     throw new Error(`Formato não suportado: ${file.name}`);
   }
+  if (isJpegName(file.name)) {
+    try {
+      return await readJpegDates(file); // rápido, sem WASM
+    } catch {
+      // JPEG fora do padrão: tenta o ExifTool abaixo
+    }
+  }
   try {
     const result = await runExif({
       op: 'parse',
@@ -161,7 +170,9 @@ export async function readPhotoMetadata(file) {
       null;
     return { tags, date: date ? String(date) : null };
   } catch (err) {
-    throw normalizeWasmError(err);
+    const error = normalizeWasmError(err);
+    if (fastError) error.message += ` (modo rápido: ${fastError})`;
+    throw error;
   }
 }
 
@@ -179,6 +190,27 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
   }
   const stamp = toExifDate(date);
   const xmpStamp = `${stamp.slice(0, 10).replaceAll(':', '-')}T${stamp.slice(11)}`;
+
+  let fastError = '';
+  if (isJpegName(file.name)) {
+    try {
+      onStage('write');
+      const patched = await patchJpegDates(file, stamp, xmpStamp, file.type || mimeFor(file.name));
+      if (patched) {
+        onStage('verify');
+        const check = await readJpegDates(patched);
+        if (check.date && String(check.date).startsWith(stamp.slice(0, 16))) {
+          const modified = new File([patched], file.name, { type: patched.type, lastModified: date.getTime() });
+          return { file: modified, date: stamp, warnings: '' };
+        }
+        fastError = 'a verificação da data gravada falhou';
+      } else {
+        fastError = 'bloco EXIF sem espaço para as datas';
+      }
+    } catch (err) {
+      fastError = err?.message || String(err);
+    }
+  }
 
   try {
     onStage('write');
