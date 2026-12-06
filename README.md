@@ -49,3 +49,15 @@ Inclua o `package-lock.json` no GitHub. Nas execuções seguintes, o workflow pa
 - O navegador pode limitar acesso a arquivos e substituição direta, especialmente no Android.
 - Alterar o arquivo local não atualiza automaticamente uma cópia já existente no Google Fotos; poderá ser necessário reenviar a foto.
 - A substituição direta só deve ser usada em navegadores que concedam permissão de escrita. O código tenta validar a gravação e restaurar o conteúdo anterior em caso de falha; para arquivos insubstituíveis, prefira exportar cópias.
+
+
+## Importação e destino de arquivos (v0.3.1)
+- **Selecionar arquivos** usa `showOpenFilePicker()` em navegadores compatíveis. O seletor não restringe o usuário à biblioteca de fotos; ele pode navegar pelos locais e diretórios apresentados pelo sistema. O fallback é um `<input type="file" multiple>` sem filtro `accept`, e a aplicação filtra as extensões após a seleção.
+- **Selecionar pasta** usa `showDirectoryPicker()` e percorre recursivamente as subpastas. O fallback usa `webkitdirectory` quando disponível.
+- **Destino das cópias** usa `showDirectoryPicker({mode:'readwrite'})` e grava cada cópia diretamente na pasta escolhida. Se a importação veio de uma pasta, a estrutura de subpastas é recriada no destino. Os arquivos recebem sufixo `_datada`; se já existir um nome igual, é acrescentado um número, sem sobrescrever o arquivo existente.
+- Antes de gravar, a aplicação solicita/confere permissão de escrita. Depois de gravar, relê o arquivo e confere tamanho e data EXIF/XMP. Se a validação falhar, tenta remover somente a cópia incompleta. A tela apresenta a lista dos caminhos gravados e os erros.
+- Se `showDirectoryPicker()` não existir, o fallback é o download do navegador (normalmente Downloads); nesse modo o navegador não permite que a aplicação imponha uma pasta arbitrária. No Chrome para Android 132 ou superior, a seleção de pasta é suportada.
+- JPG e JPEG, PNG, HEIC/HEIF, TIFF e WEBP continuam aceitos. Arquivos não suportados são ignorados com aviso.
+
+### Compatibilidade
+A File System Access API está disponível no Chrome para Android a partir da versão 132 e no Chrome/Edge desktop em versões compatíveis. Firefox e Safari não oferecem os mesmos seletores de sistema; nesses casos a aplicação usa os controles de arquivo HTML e downloads. A disponibilidade real depende do navegador, HTTPS e permissões concedidas. Consulte [Chrome for Developers](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access) e [compatibilidade da File System Access API](https://web-platform-dx.github.io/web-features-explorer/features/file-system-access/).

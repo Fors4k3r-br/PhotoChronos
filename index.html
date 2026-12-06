@@ -14,11 +14,14 @@
 <header><div><h1>Organizador de Fotos</h1><p>Organize a sequência e planeje datas e horários</p></div><button id="themeBtn" class="secondary">◐</button></header>
 <main>
 <section class="toolbar">
-  <label class="file-btn">Adicionar fotografias (JPG/JPEG, PNG, HEIC, TIFF e WEBP)<input id="files" type="file" accept="image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp,.jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp" multiple></label>
-  <button id="handleFilesBtn" class="secondary">Selecionar com permissão de escrita</button>
+  <button id="pickFilesBtn">Selecionar arquivos</button>
+  <button id="pickFolderBtn" class="secondary">Selecionar pasta</button>
   <button id="clearBtn" class="secondary">Limpar lista</button>
   <span id="count" class="muted">Nenhuma fotografia</span>
+  <input id="files" type="file" multiple hidden>
+  <input id="folderFiles" type="file" multiple webkitdirectory directory hidden>
 </section>
+<p class="muted picker-help">Use “Selecionar arquivos” para navegar por qualquer local acessível no dispositivo. “Selecionar pasta” importa imagens da pasta escolhida e de suas subpastas.</p>
 <section class="panel controls">
   <div><label for="sort">Ordenar lista</label><select id="sort"><option value="manual">Ordem manual</option><option value="name-asc">Nome crescente</option><option value="name-desc">Nome decrescente</option><option value="date-asc">Data existente crescente</option><option value="date-desc">Data existente decrescente</option></select></div>
   <div><label for="startDate">Data inicial</label><input id="startDate" type="date"></div>
@@ -36,13 +39,18 @@
   <div id="preview" class="preview muted">Aguardando cálculo.</div>
   <div class="save-options">
     <label><input type="radio" name="mode" value="copy" checked> Criar cópias com metadados atualizados</label>
-    <label><input type="radio" name="mode" value="replace"> Substituir originais (somente arquivos selecionados com permissão de escrita)</label>
+    <label><input type="radio" name="mode" value="replace"> Substituir originais (somente arquivos com permissão de escrita)</label>
   </div>
-  <button id="exportBtn" disabled>Exportar cópias</button>
+  <div id="copyDestination" class="destination-box">
+    <div><strong>Destino das cópias</strong><p id="destinationLabel" class="muted">Nenhuma pasta escolhida. Selecione uma pasta para salvar as cópias diretamente nela.</p></div>
+    <button id="chooseDestinationBtn" class="secondary">Escolher pasta de destino</button>
+  </div>
+  <button id="exportBtn" disabled>Salvar cópias modificadas</button>
   <p id="status" class="status" role="status">Importe fotografias para começar.</p>
+  <ul id="savedFiles" class="saved-files" aria-live="polite"></ul>
 </section>
 <section class="notice">
-<strong>Limitação desta versão:</strong> esta entrega implementa a interface, importação, miniaturas, seleção, ordenação, movimentação manual, cálculo de datas e exportação de cópias sem alterar os originais. A leitura e gravação EXIF/XMP é realizada localmente pelo ExifTool em WebAssembly. A substituição direta só fica disponível para arquivos selecionados pelo seletor com permissão de escrita, em navegadores compatíveis; nos demais casos, use cópias.
+<strong>Privacidade e compatibilidade:</strong> os arquivos são processados localmente. A escolha de pastas e a gravação direta dependem do navegador e das permissões concedidas. Quando a API de pastas não estiver disponível, a aplicação oferece seleção de arquivos convencional e exportação pelo mecanismo de downloads do navegador.
 </section>
 </main>
 <script type="module" src="./src/js/app.js"></script>
