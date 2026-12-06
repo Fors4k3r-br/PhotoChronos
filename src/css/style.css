@@ -6,3 +6,13 @@
 .button-like{border:0;border-radius:9px;padding:11px 15px;background:#2459bd;color:white;font-weight:650;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .visually-hidden-input{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
 .visually-hidden-input:focus-visible + label,.button-like:focus-visible{outline:3px solid #f59e0b;outline-offset:3px}
+
+.progress-dock{position:fixed;left:0;right:0;bottom:0;z-index:50;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));background:var(--panel,#fff);border-top:1px solid var(--line,#e1e6ee);box-shadow:0 -4px 16px #17203322;display:flex;flex-direction:column;gap:10px}
+.progress-dock[hidden],.progress-item[hidden]{display:none}
+.progress-head{display:flex;justify-content:space-between;gap:10px;font-size:.85rem;margin-bottom:5px}
+.progress-head span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.progress-track{height:12px;border-radius:99px;background:var(--line,#dbe2ea);overflow:hidden}
+.progress-bar{height:100%;width:0;border-radius:99px;transition:width .25s ease;background:repeating-linear-gradient(45deg,#2459bd 0 12px,#3b74d9 12px 24px);background-size:34px 34px;animation:progress-move 1s linear infinite}
+.progress-bar.done{animation:none;background:#1f9d55}
+@keyframes progress-move{to{background-position:34px 0}}
+body.has-progress{padding-bottom:130px}
