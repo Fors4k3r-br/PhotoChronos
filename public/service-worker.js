@@ -1,5 +1,5 @@
 /* Service worker scoped to the GitHub Pages repository path. */
-const VERSION = 'photo-organizer-shell-v8';
+const VERSION = 'photo-organizer-shell-v9';
 const SCOPE_URL = new URL('./', self.registration.scope);
 const SHELL = [new URL('./', SCOPE_URL).href, new URL('manifest.json', SCOPE_URL).href];
 
