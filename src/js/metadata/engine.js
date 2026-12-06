@@ -1,22 +1,73 @@
-// Todas as chamadas ao ExifTool passam por uma fila (uma por vez) e rodam em um Worker novo.
-const TIMEOUT_MS = 120000;
+// Todas as chamadas ao ExifTool passam por uma fila (uma por vez). O worker é reaproveitado
+// por algumas fotos (evita baixar/compilar o WASM de 27 MB a cada operação) e é recriado
+// após qualquer erro ou travamento, para nunca reutilizar uma instância corrompida.
+const STALL_MS = 90000; // sem nenhuma atividade do worker
+const MAX_OPS_PER_WORKER = 6;
 let queue = Promise.resolve();
+let worker = null;
+let opsInWorker = 0;
+let listener = () => {};
+
+export function setEngineListener(fn) {
+  listener = typeof fn === 'function' ? fn : () => {};
+}
+
+function killWorker() {
+  if (worker) {
+    worker.terminate();
+    worker = null;
+  }
+  opsInWorker = 0;
+}
+
+function getWorker() {
+  if (!worker || opsInWorker >= MAX_OPS_PER_WORKER) {
+    killWorker();
+    worker = new Worker(new URL('./exif.worker.js', import.meta.url), { type: 'module' });
+  }
+  opsInWorker++;
+  return worker;
+}
 
 function runInWorker(payload) {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./exif.worker.js', import.meta.url), { type: 'module' });
-    const timer = setTimeout(() => {
-      worker.terminate();
-      reject(new Error('Tempo esgotado ao processar o arquivo.'));
-    }, TIMEOUT_MS);
-    const done = fn => value => {
+    const w = getWorker();
+    let timer;
+    const cleanup = () => {
       clearTimeout(timer);
-      worker.terminate();
-      fn(value);
+      w.onmessage = null;
+      w.onerror = null;
     };
-    worker.onmessage = e => (e.data.ok ? done(resolve)(e.data.result) : done(reject)(new Error(e.data.error)));
-    worker.onerror = e => done(reject)(new Error(e.message || 'Falha no worker do ExifTool.'));
-    worker.postMessage(payload);
+    const fail = err => {
+      cleanup();
+      killWorker();
+      reject(err);
+    };
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => fail(new Error('O motor do ExifTool parou de responder (sem atividade por 90 s).')),
+        STALL_MS
+      );
+    };
+    w.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'progress') {
+        listener(m);
+        arm();
+        return;
+      }
+      cleanup();
+      if (m.ok) {
+        resolve(m.result);
+      } else {
+        killWorker();
+        reject(new Error(m.error));
+      }
+    };
+    w.onerror = e => fail(new Error(e.message || 'Falha ao iniciar o worker do ExifTool.'));
+    arm();
+    w.postMessage(payload);
   });
 }
 
@@ -25,7 +76,7 @@ function runExif(payload) {
     try {
       return await runInWorker(payload);
     } catch (first) {
-      // Uma nova tentativa, já com instância limpa.
+      // Uma nova tentativa, já com worker e instância limpos.
       return await runInWorker(payload).catch(() => {
         throw first;
       });
