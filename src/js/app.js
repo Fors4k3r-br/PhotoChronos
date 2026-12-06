@@ -28,23 +28,86 @@ function render(){
  }
 }
 async function addFiles(entries, handlesByKey=new Map()){
- let added=0;
- for(const entry of entries){
-  const file=entry instanceof File?entry:entry.file;
-  const relativePath=entry instanceof File?(file.webkitRelativePath||file.name):(entry.relativePath||file.name);
-  const format=ext(file.name);
-  if(!allowed.has(format))continue;
-  if(state.items.some(x=>x.relativePath===relativePath&&x.file.size===file.size&&x.file.lastModified===file.lastModified))continue;
-  const id=crypto.randomUUID();let url=null;
-  if(file.type.startsWith('image/')&&!['image/heic','image/heif','image/tiff'].includes(file.type))url=URL.createObjectURL(file);
-  const handle=entry instanceof File?handlesByKey.get(`${file.name}|${file.size}|${file.lastModified}`):entry.handle;
-  const item={id,file,format,url,relativePath,selected:false,metadataDate:null,metadataError:null,handle:handle||null};
-  state.items.push(item);added++;render();status(`Lendo metadados: ${relativePath}`);
-  try{const meta=await readPhotoMetadata(file);item.metadataDate=meta.date;}catch(err){item.metadataError=err.message;}
- }
- render();state.preview=[];$('#preview').textContent='Calcule novamente a sequência após alterar a lista.';$('#exportBtn').disabled=true;
- status(added?`${added} fotografia(s) adicionada(s).`:'Nenhum formato compatível foi encontrado. São aceitos JPG/JPEG, PNG, HEIC/HEIF, TIFF e WEBP.');
+async function addFiles(entries, handlesByKey = new Map()) {
+  let added = 0;
+  const newlyAdded = [];
+
+  for (const entry of entries) {
+    const file = entry instanceof File ? entry : entry.file;
+    const relativePath =
+      entry instanceof File
+        ? file.webkitRelativePath || file.name
+        : entry.relativePath || file.name;
+    const format = ext(file.name);
+    if (!allowed.has(format)) continue;
+    if (
+      state.items.some(
+        x =>
+          x.relativePath === relativePath &&
+          x.file.size === file.size &&
+          x.file.lastModified === file.lastModified
+      )
+    ) {
+      continue;
+    }
+
+    const id = crypto.randomUUID();
+    let url = null;
+    const isPreviewableRaster =
+      (file.type &&
+        file.type.startsWith('image/') &&
+        !['image/heic', 'image/heif', 'image/tiff'].includes(file.type)) ||
+      ['jpg', 'jpeg', 'png', 'webp'].includes(format);
+
+    if (isPreviewableRaster) {
+      url = URL.createObjectURL(file);
+    }
+
+    const handle =
+      entry instanceof File
+        ? handlesByKey.get(`${file.name}|${file.size}|${file.lastModified}`)
+        : entry.handle;
+    const item = {
+      id,
+      file,
+      format,
+      url,
+      relativePath,
+      selected: false,
+      metadataDate: null,
+      metadataError: null,
+      handle: handle || null
+    };
+    state.items.push(item);
+    newlyAdded.push(item);
+    added++;
+  }
+
+  if (added) {
+    render();
+  }
+
+  for (const item of newlyAdded) {
+    status(`Lendo metadados: ${item.relativePath}`);
+    try {
+      const meta = await readPhotoMetadata(item.file);
+      item.metadataDate = meta.date;
+    } catch (err) {
+      item.metadataError = err.message;
+    }
+  }
+
+  render();
+  state.preview = [];
+  $('#preview').textContent = 'Calcule novamente a sequência após alterar a lista.';
+  $('#exportBtn').disabled = true;
+  status(
+    added
+      ? `${added} fotografia(s) adicionada(s).`
+      : 'Nenhum formato compatível foi encontrado. São aceitos JPG/JPEG, PNG, HEIC/HEIF, TIFF e WEBP.'
+  );
 }
+
 function handleKey(file){return `${file.name}|${file.size}|${file.lastModified}`}
 // O seletor nativo <input type=file> é o caminho mais confiável no Chrome Android.
 // O label associado ao input abre o diálogo diretamente, mesmo se a inicialização
