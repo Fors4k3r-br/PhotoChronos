@@ -191,11 +191,14 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
   const stamp = toExifDate(date);
   const xmpStamp = `${stamp.slice(0, 10).replaceAll(':', '-')}T${stamp.slice(11)}`;
 
+  const tzMinutes = -date.getTimezoneOffset();
+  const tzAbs = Math.abs(tzMinutes);
+  const offsetText = `${tzMinutes < 0 ? '-' : '+'}${String(Math.floor(tzAbs / 60)).padStart(2, '0')}:${String(tzAbs % 60).padStart(2, '0')}`;
   let fastError = '';
   if (isJpegName(file.name)) {
     try {
       onStage('write');
-      const patched = await patchJpegDates(file, stamp, xmpStamp, file.type || mimeFor(file.name));
+      const patched = await patchJpegDates(file, stamp, xmpStamp, file.type || mimeFor(file.name), offsetText);
       if (patched) {
         onStage('verify');
         const check = await readJpegDates(patched);

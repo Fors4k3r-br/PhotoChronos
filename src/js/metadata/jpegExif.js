@@ -5,7 +5,17 @@
 
 const HEAD_BYTES = 196608; // 192 KB: EXIF e XMP ficam no início do arquivo
 const XMP_HEADER = 'http://ns.adobe.com/xap/1.0/\0';
-const TAG = { ModifyDate: 0x0132, ExifIFD: 0x8769, DateTimeOriginal: 0x9003, CreateDate: 0x9004 };
+const TAG = {
+  ModifyDate: 0x0132,
+  ExifIFD: 0x8769,
+  DateTimeOriginal: 0x9003,
+  CreateDate: 0x9004,
+  OffsetTime: 0x9010,
+  OffsetTimeOriginal: 0x9011,
+  OffsetTimeDigitized: 0x9012
+};
+const DATE_FIELDS = ['ModifyDate', 'DateTimeOriginal', 'CreateDate'];
+const OFFSET_FIELDS = ['OffsetTime', 'OffsetTimeOriginal', 'OffsetTimeDigitized'];
 
 export function isJpegName(name) {
   return /\.jpe?g$/i.test(name || '');
@@ -77,7 +87,7 @@ function parseTiff(bytes, tiff) {
       const items = u32(entry + 4);
       if (tag === TAG.ExifIFD) exifPointer = u32(entry + 8);
       const name = wanted[tag];
-      if (name && type === 2 && items === 20) {
+      if (name && type === 2 && items === (OFFSET_FIELDS.includes(name) ? 7 : 20)) {
         const offset = tiff + u32(entry + 8);
         if (offset + 20 <= bytes.length) fields[name] = offset;
       }
@@ -87,7 +97,13 @@ function parseTiff(bytes, tiff) {
 
   const exifPointer = readIfd(u32(tiff + 4), { [TAG.ModifyDate]: 'ModifyDate' });
   if (exifPointer) {
-    readIfd(exifPointer, { [TAG.DateTimeOriginal]: 'DateTimeOriginal', [TAG.CreateDate]: 'CreateDate' });
+    readIfd(exifPointer, {
+      [TAG.DateTimeOriginal]: 'DateTimeOriginal',
+      [TAG.CreateDate]: 'CreateDate',
+      [TAG.OffsetTime]: 'OffsetTime',
+      [TAG.OffsetTimeOriginal]: 'OffsetTimeOriginal',
+      [TAG.OffsetTimeDigitized]: 'OffsetTimeDigitized'
+    });
   }
   return fields;
 }
@@ -101,6 +117,7 @@ export async function readJpegDates(file) {
   if (tiff >= 0) {
     const fields = parseTiff(bytes, tiff);
     for (const [name, offset] of Object.entries(fields)) {
+      if (!DATE_FIELDS.includes(name)) continue;
       const text = latin1(bytes, offset, offset + 19);
       if (validExifDate(text)) tags[`EXIF:${name}`] = text;
     }
@@ -117,7 +134,7 @@ export async function readJpegDates(file) {
 
 // Reconstrói o bloco TIFF acrescentando (no fim) os campos de data. Os dados já existentes
 // ficam nos mesmos deslocamentos, então MakerNote e demais tags continuam válidos.
-function rebuildTiff(tiffIn, stamp) {
+function rebuildTiff(tiffIn, stamp, offsetText) {
   let base = tiffIn;
   if (!base) {
     base = new Uint8Array(14);
@@ -149,12 +166,12 @@ function rebuildTiff(tiffIn, stamp) {
     d.setUint32(8, value, le);
     return e;
   };
-  const writeString = () => {
+  const writeString = (text = stamp, size = 20) => {
     align();
     const off = end;
-    for (let k = 0; k < 19; k++) buf[off + k] = stamp.charCodeAt(k);
-    buf[off + 19] = 0;
-    end += 20;
+    for (let k = 0; k < size - 1; k++) buf[off + k] = text.charCodeAt(k);
+    buf[off + size - 1] = 0;
+    end += size;
     return off;
   };
   const writeIfd = (entries, next) => {
@@ -172,9 +189,13 @@ function rebuildTiff(tiffIn, stamp) {
   const pointer = ifd0.entries.find(e => tagOf(e) === TAG.ExifIFD);
   let exif = { entries: [], next: 0 };
   if (pointer) exif = readIfd(new DataView(pointer.buffer).getUint32(8, le));
-  exif.entries = exif.entries.filter(e => tagOf(e) !== TAG.DateTimeOriginal && tagOf(e) !== TAG.CreateDate);
+  const drop = [TAG.DateTimeOriginal, TAG.CreateDate, TAG.OffsetTime, TAG.OffsetTimeOriginal, TAG.OffsetTimeDigitized];
+  exif.entries = exif.entries.filter(e => !drop.includes(tagOf(e)));
   exif.entries.push(makeEntry(TAG.DateTimeOriginal, 2, 20, writeString()));
   exif.entries.push(makeEntry(TAG.CreateDate, 2, 20, writeString()));
+  for (const tag of [TAG.OffsetTime, TAG.OffsetTimeOriginal, TAG.OffsetTimeDigitized]) {
+    exif.entries.push(makeEntry(tag, 2, 7, writeString(offsetText, 7)));
+  }
   const exifOffset = writeIfd(exif.entries, exif.next);
 
   ifd0.entries = ifd0.entries.filter(e => tagOf(e) !== TAG.ExifIFD && tagOf(e) !== TAG.ModifyDate);
@@ -187,7 +208,7 @@ function rebuildTiff(tiffIn, stamp) {
 
 // Retorna um novo File com as datas gravadas (alterando no lugar ou criando os campos EXIF
 // que faltam), ou null se não for possível (o chamador usa o ExifTool).
-export async function patchJpegDates(file, stamp, xmpStamp, mime) {
+export async function patchJpegDates(file, stamp, xmpStamp, mime, offsetText = '+00:00') {
   const bytes = await readHead(file);
   const { tiff, xmp, exifSeg, insertAt } = scanSegments(bytes);
   const work = bytes.slice();
@@ -206,15 +227,21 @@ export async function patchJpegDates(file, stamp, xmpStamp, mime) {
   const fields = tiff >= 0 ? parseTiff(work, tiff) : {};
   if (fields.DateTimeOriginal) {
     // Alteração no próprio lugar
-    for (const offset of Object.values(fields)) {
-      for (let k = 0; k < 19; k++) work[offset + k] = stamp.charCodeAt(k);
-      work[offset + 19] = 0;
+    for (const [name, offset] of Object.entries(fields)) {
+      if (OFFSET_FIELDS.includes(name)) {
+        // O fuso do EXIF deve acompanhar o horário informado (senão a Galeria converte a hora)
+        for (let k = 0; k < 6; k++) work[offset + k] = offsetText.charCodeAt(k);
+        work[offset + 6] = 0;
+      } else {
+        for (let k = 0; k < 19; k++) work[offset + k] = stamp.charCodeAt(k);
+        work[offset + 19] = 0;
+      }
     }
     return new File([work, file.slice(bytes.length)], file.name, { type: mime });
   }
 
   // Sem data EXIF: cria/estende o bloco EXIF
-  const newTiff = rebuildTiff(tiff >= 0 ? work.slice(tiff, exifSeg.end) : null, stamp);
+  const newTiff = rebuildTiff(tiff >= 0 ? work.slice(tiff, exifSeg.end) : null, stamp, offsetText);
   const segmentLength = 2 + 6 + newTiff.length;
   if (segmentLength > 65535) return null;
   const segment = new Uint8Array(2 + segmentLength);
