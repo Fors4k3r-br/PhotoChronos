@@ -1,4 +1,4 @@
-import { readPhotoMetadata, writePhotoDate } from './metadata/engine.js';
+import { readPhotoMetadata, writePhotoDate, setEngineListener } from './metadata/engine.js';
 
 const $ = s => document.querySelector(s);
 const state = { items: [], preview: [], dragId: null };
@@ -25,6 +25,7 @@ function refreshDock() {
 }
 function setProgress(kind, fraction, label) {
   const b = bars[kind];
+  b.base = label;
   const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
   $(b.box).hidden = false;
   $(b.label).textContent = label;
@@ -33,6 +34,22 @@ function setProgress(kind, fraction, label) {
   $(b.bar).classList.toggle('done', pct >= 100);
   refreshDock();
 }
+// Detalhe do motor ExifTool (download/execução) ao lado do rótulo da barra ativa.
+setEngineListener(m => {
+  let extra = '';
+  if (m.phase === 'download' && m.loaded < m.total) {
+    extra = ` · baixando motor ${Math.round((m.loaded / m.total) * 100)}% (${(m.loaded / 1048576).toFixed(0)}/${(m.total / 1048576).toFixed(0)} MB)`;
+  } else if (m.phase === 'download') {
+    extra = ' · iniciando motor…';
+  } else if (m.phase === 'run') {
+    extra = ' · processando…';
+  }
+  for (const kind of ['load', 'proc']) {
+    const b = bars[kind];
+    if (!$(b.box).hidden && b.base) $(b.label).textContent = b.base + extra;
+  }
+});
+
 function hideProgress(kind, delay = 0) {
   setTimeout(() => {
     $(bars[kind].box).hidden = true;
