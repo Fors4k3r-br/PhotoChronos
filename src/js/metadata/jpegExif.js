@@ -1,7 +1,7 @@
 // Leitura e gravação rápida de datas em JPEG, em JavaScript puro (sem WASM).
 // Os campos de data do EXIF têm tamanho fixo (20 bytes), então são alterados no próprio
 // lugar: nada é recomprimido e o restante do arquivo (miniatura, MakerNote, pixels) fica
-// idêntico. Só os primeiros bytes do arquivo são lidos e regravados.
+// idêntico. A leitura rápida cobre 192 KB; se os segmentos não couberem, o ExifTool assume.
 
 const HEAD_BYTES = 196608; // 192 KB: EXIF e XMP ficam no início do arquivo
 const XMP_HEADER = 'http://ns.adobe.com/xap/1.0/\0';
@@ -33,19 +33,20 @@ function latin1(bytes, start, end) {
   return out;
 }
 
-function scanSegments(bytes) {
+function scanSegments(bytes, fileSize = bytes.length) {
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new Error('Arquivo não é um JPEG válido.');
   let tiff = -1;
   let exifSeg = null;
   let xmp = null;
   let insertAt = 2;
   let i = 2;
+  let reachedImageData = false;
   while (i + 4 <= bytes.length) {
     if (bytes[i] !== 0xff) break;
     const marker = bytes[i + 1];
     if (marker === 0xff) { i++; continue; }
     if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
-    if (marker === 0xda || marker === 0xd9) break;
+    if (marker === 0xda || marker === 0xd9) { reachedImageData = true; break; }
     const length = (bytes[i + 2] << 8) | bytes[i + 3];
     const start = i + 4;
     const end = i + 2 + length;
@@ -60,6 +61,10 @@ function scanSegments(bytes) {
       }
     }
     i = end;
+  }
+  if (!reachedImageData) {
+    if (bytes.length < fileSize) throw new Error('Os metadados JPEG ultrapassam o limite da leitura rápida; será usado o ExifTool.');
+    throw new Error('Estrutura JPEG incompleta ou inválida; será usado o ExifTool.');
   }
   return { tiff, xmp, exifSeg, insertAt };
 }
@@ -112,7 +117,7 @@ const validExifDate = s => /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/.test(s) && !s
 
 export async function readJpegDates(file) {
   const bytes = await readHead(file);
-  const { tiff, xmp } = scanSegments(bytes);
+  const { tiff, xmp } = scanSegments(bytes, file.size);
   const tags = {};
   if (tiff >= 0) {
     const fields = parseTiff(bytes, tiff);
@@ -210,7 +215,7 @@ function rebuildTiff(tiffIn, stamp, offsetText) {
 // que faltam), ou null se não for possível (o chamador usa o ExifTool).
 export async function patchJpegDates(file, stamp, xmpStamp, mime, offsetText = '+00:00') {
   const bytes = await readHead(file);
-  const { tiff, xmp, exifSeg, insertAt } = scanSegments(bytes);
+  const { tiff, xmp, exifSeg, insertAt } = scanSegments(bytes, file.size);
   const work = bytes.slice();
 
   if (xmp) {

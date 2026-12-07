@@ -371,3 +371,9 @@ code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-si
 .review-newname { margin-top: 4px; font-size: 0.84rem; font-weight: 650; overflow-wrap: anywhere; }
 .review-newname .arrow { color: var(--muted); margin-right: 4px; }
 .stat.skip { background: var(--surface-2); color: var(--muted); }
+
+/* Recuperação persistente de originais após interrupção inesperada */
+.recovery-panel { position: sticky; top: 0; z-index: 80; margin: 10px auto; width: min(100% - 24px, 760px); padding: 14px; border: 1px solid var(--danger); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.recovery-panel p { margin: 7px 0 12px; color: var(--muted); font-size: .9rem; }
+.recovery-panel button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--primary); color: white; font-weight: 700; cursor: pointer; }
+.recovery-panel button:disabled { opacity: .6; cursor: wait; }

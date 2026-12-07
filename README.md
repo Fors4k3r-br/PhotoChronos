@@ -1,4 +1,4 @@
-# Organizador de Fotos — PWA para GitHub Pages
+# PhotoChronos — PWA para GitHub Pages
 
 Aplicação estática para organizar fotografias e ajustar datas EXIF/XMP localmente no navegador.
 
@@ -65,3 +65,13 @@ A File System Access API está disponível no Chrome para Android a partir da ve
 
 ## Correção do seletor no Chrome Android (v0.3.2)
 O botão **Selecionar arquivos** agora é um `label` associado diretamente ao `input[type=file]`, acionando o seletor nativo do Android sem depender da File System Access API. No Android, não usamos `showOpenFilePicker`, que em determinadas versões pode encaminhar para um seletor de fotos limitado ou falhar. O input não usa `display:none`/`hidden`, permanecendo acessível ao mecanismo de seleção. Os arquivos continuam filtrados pela aplicação após a seleção (JPG/JPEG, PNG, HEIC/HEIF, TIFF e WEBP).
+
+
+## Atualizações da versão 0.6.2
+
+- Leitura JPEG em duas etapas: leitor leve primeiro e ExifTool como fallback quando os segmentos EXIF/XMP ultrapassam 192 KB, a estrutura está incompleta ou nenhuma data é encontrada.
+- Backup persistente em IndexedDB antes da substituição de cada original. A recuperação verifica o SHA-256 e pode ser retomada na próxima abertura quando houver uma interrupção.
+- Quando não há suporte à escolha de pasta, as cópias são reunidas em um ZIP com a estrutura de subpastas preservada. O ZIP é armazenado sem recomprimir as imagens.
+- `package.json`, `package-lock.json`, versão exibida e cache do Service Worker atualizados para 0.6.2.
+
+A proteção persistente depende do suporte do navegador a IndexedDB e à serialização de identificadores de arquivos (File System Access API). Se o armazenamento de backup não puder ser confirmado, a substituição daquele original é interrompida antes da gravação.

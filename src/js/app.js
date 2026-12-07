@@ -1,4 +1,6 @@
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './metadata/engine.js';
+import { savePendingBackup, markBackupCommitted, deleteBackup, listBackups } from './metadata/recoveryStore.js';
+import { createZipBlob } from './zip.js';
 import { enableReorder } from './reorder.js';
 import {
   TOKENS, PRESETS, normalizeSettings, detectPreset, validatePattern, planNames, stampToCompact
@@ -8,7 +10,7 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.1';
+const APP_VERSION = 'v0.6.2';
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -1232,20 +1234,28 @@ async function saveCopyToDirectory(item, date, onStage, planned) {
 async function downloadCopy(item, date, onStage, planned) {
   const result = await writePhotoDate(item.file, date, onStage);
   onStage('save');
-  const url = URL.createObjectURL(result.file);
+  return { file: result.file, savedAs: [planned.folder, planned.name].filter(Boolean).join('/'), confirmed: result.date };
+}
+
+
+async function downloadZip(entries) {
+  const zip = await createZipBlob(entries);
+  const url = URL.createObjectURL(zip);
   const a = document.createElement('a');
   a.href = url;
-  a.download = planned.name;
+  a.download = `fotos_datadas_${timestampForFile()}.zip`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 8000);
-  return { savedAs: a.download, confirmed: result.date };
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return a.download;
 }
 
 async function exportCopies(results) {
   const total = state.items.length;
-  const stages = destinationHandle
+  const useDirectory = Boolean(destinationHandle);
+  const zipEntries = [];
+  const stages = useDirectory
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
-    : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'enviando para download'] };
+    : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'preparando para o ZIP'] };
 
   for (let i = 0; i < total; i++) {
     const item = state.items[i];
@@ -1258,10 +1268,14 @@ async function exportCopies(results) {
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     try {
       const planned = state.plan[i];
-      const out = destinationHandle
-        ? await saveCopyToDirectory(item, date, onStage, planned)
-        : await downloadCopy(item, date, onStage, planned);
-      results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
+      if (useDirectory) {
+        const out = await saveCopyToDirectory(item, date, onStage, planned);
+        results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
+      } else {
+        const out = await downloadCopy(item, date, onStage, planned);
+        zipEntries.push({ path: out.savedAs, file: out.file });
+        results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
+      }
     } catch (err) {
       if (err instanceof SkipError) {
         results.push({ ...row, ok: true, skipped: true, savedAs: err.message, confirmed: '', error: '' });
@@ -1271,6 +1285,109 @@ async function exportCopies(results) {
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
   }
+
+  if (!useDirectory && zipEntries.length) {
+    saveProgress.set(0.99, `Compactando ${zipEntries.length} arquivo(s) em ZIP…`);
+    const archiveName = await downloadZip(zipEntries);
+    for (const result of results) {
+      if (result.ok && !result.skipped) result.savedAs = `${archiveName} → ${result.savedAs}`;
+    }
+  }
+}
+
+async function digestBlob(blob) {
+  const bytes = await blob.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+async function restorePersistentBackup(record, requestPermission = false) {
+  const handle = record.handle;
+  // No botão de recuperação, solicitar a permissão é a primeira operação assíncrona
+  // para preservar a ativação do gesto do usuário exigida pelo navegador.
+  const permission = requestPermission
+    ? await handle.requestPermission({ mode: 'readwrite' })
+    : await handle.queryPermission({ mode: 'readwrite' });
+  if (permission !== 'granted') return false;
+
+  const writable = await handle.createWritable();
+  try {
+    await writable.write(record.blob);
+    await writable.close();
+  } catch (err) {
+    try { await writable.abort(); } catch {}
+    throw err;
+  }
+  const restored = await handle.getFile();
+  if (restored.size !== record.size || await digestBlob(restored) !== record.sha256) {
+    throw new Error(`A restauração de ${record.name} não passou na conferência de integridade.`);
+  }
+  await deleteBackup(record.id);
+  return true;
+}
+
+function showRecoveryPanel(records) {
+  let panel = document.querySelector('#recoveryPanel');
+  if (!panel) {
+    panel = document.createElement('section');
+    panel.id = 'recoveryPanel';
+    panel.className = 'recovery-panel';
+    panel.setAttribute('role', 'alert');
+    document.body.prepend(panel);
+  }
+  panel.replaceChildren();
+  const title = document.createElement('strong');
+  title.textContent = 'Há originais aguardando recuperação';
+  const detail = document.createElement('p');
+  detail.textContent = `${records.length} backup(s) de segurança foram preservados. Conceda acesso à pasta original para restaurá-los.`;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Restaurar originais';
+  button.onclick = async () => {
+    button.disabled = true;
+    let restored = 0;
+    const errors = [];
+    for (const record of records) {
+      try {
+        if (await restorePersistentBackup(record, true)) restored++;
+        else errors.push(`${record.name}: permissão não concedida`);
+      } catch (err) { errors.push(`${record.name}: ${err.message}`); }
+    }
+    if (errors.length) {
+      detail.textContent = `Restaurados: ${restored}. Pendentes: ${errors.join(' · ')}`;
+      button.disabled = false;
+    } else {
+      panel.remove();
+      toast(`${restored} original(is) restaurado(s) com integridade confirmada.`, 'ok', 8000);
+    }
+  };
+  panel.append(title, detail, button);
+}
+
+async function initializeRecovery() {
+  try {
+    const records = await listBackups();
+    const pending = [];
+    for (const record of records) {
+      if (record.status === 'committed') {
+        await deleteBackup(record.id);
+        continue;
+      }
+      try {
+        if (await restorePersistentBackup(record, false)) {
+          toast(`O original “${record.name}” foi recuperado após uma interrupção.`, 'ok', 8000);
+          continue;
+        }
+      } catch (err) {
+        console.error('Falha na recuperação automática:', err);
+      }
+      pending.push(record);
+    }
+    if (pending.length) showRecoveryPanel(pending);
+  } catch (err) {
+    console.error('Não foi possível verificar backups de recuperação:', err);
+    toast(`Atenção: não foi possível verificar backups pendentes: ${err.message}`, 'error', 9000);
+  }
 }
 
 async function exportReplace(results) {
@@ -1279,7 +1396,7 @@ async function exportReplace(results) {
     const item = state.items[i];
     const date = state.preview[i].date;
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
-    let backup = null;
+    let backupRecord = null;
     try {
       if (
         item.handle.queryPermission &&
@@ -1288,7 +1405,19 @@ async function exportReplace(results) {
         const permission = await item.handle.requestPermission({ mode: 'readwrite' });
         if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
       }
-      backup = await item.file.arrayBuffer();
+
+      // O backup persistente é gravado e confirmado antes de tocar no original.
+      const sha256 = await digestBlob(item.file);
+      backupRecord = {
+        id: crypto.randomUUID(),
+        handle: item.handle,
+        blob: item.file,
+        name: item.file.name,
+        size: item.file.size,
+        sha256
+      };
+      await savePendingBackup(backupRecord);
+
       const result = await writePhotoDate(item.file, date, stage =>
         saveProgress.set(
           (i + (stage === 'write' ? 0 : 0.5)) / total,
@@ -1296,26 +1425,39 @@ async function exportReplace(results) {
         )
       );
       const writable = await item.handle.createWritable();
-      await writable.write(result.file);
-      await writable.close();
+      try {
+        await writable.write(result.file);
+        await writable.close();
+      } catch (err) {
+        try { await writable.abort(); } catch {}
+        throw err;
+      }
       const reread = await item.handle.getFile();
       const check = await readPhotoMetadata(reread);
       if (!confirmsDate(check.date, date)) {
         throw new Error('A verificação após substituição não confirmou a data.');
+      }
+
+      // Marca como concluído antes de excluir: se a aba fechar neste intervalo,
+      // a inicialização remove o backup sem reverter uma gravação já validada.
+      await markBackupCommitted(backupRecord.id);
+      try { await deleteBackup(backupRecord.id); } catch (cleanupErr) {
+        console.warn('Backup concluído aguardando limpeza:', cleanupErr);
       }
       item.file = reread;
       item.metadataDate = check.date;
       results.push({ ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
     } catch (err) {
       let message = `${err.message} (original restaurado)`;
-      try {
-        if (backup) {
-          const rollback = await item.handle.createWritable();
-          await rollback.write(backup);
-          await rollback.close();
+      if (backupRecord) {
+        try {
+          const restored = await restorePersistentBackup(backupRecord, false);
+          if (!restored) {
+            message = `${err.message} (backup persistente preservado; conceda acesso para restaurar o original)`;
+          }
+        } catch (rollbackErr) {
+          message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}. O backup permanece armazenado para recuperação.`;
         }
-      } catch (rollbackErr) {
-        message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}`;
       }
       results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: message });
     }
@@ -1336,7 +1478,7 @@ async function startExport() {
   if (state.mode === 'replace') {
     const ok = await confirmDialog({
       title: `Substituir ${plural(state.items.length, 'original', 'originais')}?`,
-      text: 'Os arquivos originais serão alterados. Cada um é mantido na memória e restaurado automaticamente se a gravação falhar.',
+      text: 'Antes de alterar cada original, o aplicativo cria um backup persistente no armazenamento do navegador. Se a operação falhar, tentará restaurá-lo; se o navegador fechar inesperadamente, a recuperação será oferecida na próxima abertura.',
       okLabel: 'Substituir originais'
     });
     if (!ok) return;
@@ -1401,7 +1543,7 @@ function renderResult() {
   where.className = 'where muted';
   if (mode === 'replace') where.textContent = 'As datas foram gravadas diretamente nos arquivos originais.';
   else if (destination) where.textContent = `As cópias estão na pasta “${destination}”.`;
-  else where.textContent = 'As cópias foram enviadas aos downloads do navegador.';
+  else where.textContent = 'As cópias foram reunidas em um arquivo ZIP nos downloads do navegador.';
 
   const stats = document.createElement('div');
   stats.className = 'stats';
@@ -1536,4 +1678,5 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 renderGallery();
 goTo(1, { scroll: false });
+initializeRecovery();
 window.__appReady = true;

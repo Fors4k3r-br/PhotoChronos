@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Organizador de Fotos",
-  "short_name": "Fotos",
+  "name": "PhotoChronos",
+  "short_name": "PhotoChronos",
   "description": "Organize fotografias e ajuste datas e horários localmente.",
   "start_url": "./",
   "scope": "./",

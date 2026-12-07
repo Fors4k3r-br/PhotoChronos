@@ -131,47 +131,43 @@ export async function readPhotoMetadata(file) {
   if (!isSupportedImage(file)) {
     throw new Error(`Formato não suportado: ${file.name}`);
   }
+
+  // JPEG usa primeiro o leitor leve. O ExifTool só entra quando o bloco está
+  // incompleto/fora do padrão ou quando a leitura rápida não encontra uma data.
+  let fastError = '';
   if (isJpegName(file.name)) {
     try {
-      return await readJpegDates(file); // rápido, sem WASM
-    } catch {
-      // JPEG fora do padrão: tenta o ExifTool abaixo
+      const fast = await readJpegDates(file);
+      if (fast.date) return fast;
+      fastError = 'nenhum campo de data foi encontrado na leitura rápida';
+    } catch (err) {
+      fastError = err?.message || String(err);
     }
   }
+
   try {
     const result = await runExif({
       op: 'parse',
       file,
       args: [
-        '-json',
-        '-G1',
-        '-s',
-        '-a',
-        '-DateTimeOriginal',
-        '-CreateDate',
-        '-ModifyDate',
-        '-SubSecTimeOriginal',
-        '-OffsetTimeOriginal',
-        '-FileType',
-        '-ImageWidth',
-        '-ImageHeight'
+        '-json', '-G1', '-s', '-a',
+        '-DateTimeOriginal', '-DateTimeDigitized', '-CreateDate', '-ModifyDate',
+        '-SubSecTimeOriginal', '-OffsetTimeOriginal', '-OffsetTimeDigitized',
+        '-XMP:DateCreated', '-XMP:CreateDate', '-XMP:ModifyDate',
+        '-FileType', '-ImageWidth', '-ImageHeight'
       ]
     });
     const tags = parseJsonResult(result);
     const date =
-      tags['EXIF:DateTimeOriginal'] ||
-      tags['DateTimeOriginal'] ||
-      tags['EXIF:CreateDate'] ||
-      tags['CreateDate'] ||
-      tags['XMP:DateCreated'] ||
-      tags['XMP:CreateDate'] ||
-      tags['IFD0:ModifyDate'] ||
-      tags['ModifyDate'] ||
-      null;
+      tags['EXIF:DateTimeOriginal'] || tags['DateTimeOriginal'] ||
+      tags['EXIF:DateTimeDigitized'] || tags['DateTimeDigitized'] ||
+      tags['EXIF:CreateDate'] || tags['CreateDate'] ||
+      tags['XMP:DateCreated'] || tags['XMP:CreateDate'] ||
+      tags['IFD0:ModifyDate'] || tags['ModifyDate'] || tags['XMP:ModifyDate'] || null;
     return { tags, date: date ? String(date) : null };
   } catch (err) {
     const error = normalizeWasmError(err);
-    if (fastError) error.message += ` (modo rápido: ${fastError})`;
+    if (fastError) error.message += ` (leitura rápida: ${fastError})`;
     throw error;
   }
 }
