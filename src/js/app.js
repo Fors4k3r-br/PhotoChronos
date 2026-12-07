@@ -10,7 +10,7 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.3';
+const APP_VERSION = 'v0.6.4';
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -1185,6 +1185,33 @@ class SkipError extends Error {}
 
 const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExifStamp(date));
 
+// File objects obtidos de FileSystemFileHandle podem ficar obsoletos quando o
+// navegador revoga/atualiza a referência durante um lote. Reobtemos o arquivo
+// imediatamente antes de ler seus bytes e confirmamos que ele não foi trocado.
+async function getCurrentSourceFile(item) {
+  if (!item.handle || typeof item.handle.getFile !== 'function') return item.file;
+
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const current = await item.handle.getFile();
+      if (current.size !== item.file.size || current.lastModified !== item.file.lastModified) {
+        throw new Error(`O arquivo “${item.file.name}” foi alterado desde a importação. Importe a pasta novamente antes de continuar.`);
+      }
+      // Força uma leitura pequena agora, para detectar referências sem acesso
+      // antes de iniciar o processamento pesado/geração do ZIP.
+      await current.slice(0, 1).arrayBuffer();
+      item.file = current;
+      return current;
+    } catch (err) {
+      lastError = err;
+      if (err.message?.includes('foi alterado desde a importação')) throw err;
+    }
+  }
+
+  throw new Error(`Não foi possível ler “${item.file.name}”. O navegador pode ter perdido o acesso ao arquivo de origem. Selecione novamente a pasta e tente outra vez. Detalhes: ${lastError?.message || 'acesso indisponível'}`);
+}
+
 async function saveCopyToDirectory(item, date, onStage, planned) {
   const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted') {
@@ -1202,7 +1229,8 @@ async function saveCopyToDirectory(item, date, onStage, planned) {
   } else {
     name = await unusedNameInDirectory(directory, name);
   }
-  const result = await writePhotoDate(item.file, date, onStage);
+  const sourceFile = await getCurrentSourceFile(item);
+  const result = await writePhotoDate(sourceFile, date, onStage);
   onStage('save');
   let created = false;
   let writable = null;
@@ -1213,12 +1241,29 @@ async function saveCopyToDirectory(item, date, onStage, planned) {
     await writable.write(result.file);
     await writable.close();
     writable = null;
-    const saved = await handle.getFile();
-    if (saved.size !== result.file.size) {
-      throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
-    }
+    let saved = null;
+    let check = null;
+    let readError = null;
     onStage('check');
-    const check = await readPhotoMetadata(saved);
+    // Alguns navegadores devolvem uma referência File que fica inválida logo
+    // após a gravação. Reobtemos o arquivo uma vez antes de declarar falha.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      saved = await handle.getFile();
+      if (saved.size !== result.file.size) {
+        throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
+      }
+      try {
+        await saved.slice(0, 1).arrayBuffer();
+        check = await readPhotoMetadata(saved);
+        readError = null;
+        break;
+      } catch (err) {
+        readError = err;
+      }
+    }
+    if (readError) {
+      throw new Error(`A cópia foi gravada, mas o navegador não conseguiu relê-la para validar os metadados. Tente novamente ou escolha outra pasta de destino. Detalhes: ${readError.message}`);
+    }
     if (!confirmsDate(check.date, date)) {
       throw new Error('A cópia gravada não passou na verificação da data.');
     }
@@ -1241,7 +1286,8 @@ async function saveCopyToDirectory(item, date, onStage, planned) {
 }
 
 async function downloadCopy(item, date, onStage, planned) {
-  const result = await writePhotoDate(item.file, date, onStage);
+  const sourceFile = await getCurrentSourceFile(item);
+  const result = await writePhotoDate(sourceFile, date, onStage);
   onStage('save');
   return { file: result.file, savedAs: [planned.folder, planned.name].filter(Boolean).join('/'), confirmed: result.date };
 }
@@ -1415,19 +1461,23 @@ async function exportReplace(results) {
         if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
       }
 
+      // Atualiza a referência do arquivo após confirmar a permissão de acesso.
+      // O backup e o processamento usam exatamente os mesmos bytes recém-lidos.
+      const sourceFile = await getCurrentSourceFile(item);
+
       // O backup persistente é gravado e confirmado antes de tocar no original.
-      const sha256 = await digestBlob(item.file);
+      const sha256 = await digestBlob(sourceFile);
       backupRecord = {
         id: crypto.randomUUID(),
         handle: item.handle,
-        blob: item.file,
-        name: item.file.name,
-        size: item.file.size,
+        blob: sourceFile,
+        name: sourceFile.name,
+        size: sourceFile.size,
         sha256
       };
       await savePendingBackup(backupRecord);
 
-      const result = await writePhotoDate(item.file, date, stage =>
+      const result = await writePhotoDate(sourceFile, date, stage =>
         saveProgress.set(
           (i + (stage === 'write' ? 0 : 0.5)) / total,
           `Foto ${i + 1} de ${total} · ${item.file.name} — ${stage === 'write' ? 'gravando a data' : 'verificando'}`
