@@ -202,7 +202,7 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
       if (patched) {
         onStage('verify');
         const check = await readJpegDates(patched);
-        if (check.date && String(check.date).startsWith(stamp.slice(0, 16))) {
+        if (check.date && String(check.date).startsWith(stamp)) {
           const modified = new File([patched], file.name, { type: patched.type, lastModified: date.getTime() });
           return { file: modified, date: stamp, warnings: '' };
         }
@@ -238,7 +238,7 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
     onStage('verify');
     const check = await readPhotoMetadata(modified);
     const verified =
-      check.date && String(check.date).replaceAll('-', ':').startsWith(stamp.slice(0, 16));
+      check.date && String(check.date).replaceAll('-', ':').startsWith(stamp);
     if (!verified) {
       throw new Error(
         `A validação da data gravada falhou em ${file.name}. O arquivo original foi preservado.`
