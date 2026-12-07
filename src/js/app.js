@@ -1,11 +1,14 @@
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './metadata/engine.js';
 import { enableReorder } from './reorder.js';
 import {
-  pad, plural, formatDate, formatExifDate, formatDuration, outputName, friendlyError, toCsv, timestampForFile,
+  TOKENS, PRESETS, normalizeSettings, detectPreset, validatePattern, planNames, stampToCompact
+} from './naming.js';
+import {
+  pad, plural, formatDate, formatExifDate, formatDuration, friendlyError, toCsv, timestampForFile,
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.5.1';
+const APP_VERSION = 'v0.6.0';
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -25,7 +28,9 @@ const state = {
   loading: false,
   exporting: false,
   mode: 'copy',
-  results: null
+  results: null,
+  naming: null,
+  plan: []
 };
 
 let destinationHandle = null;
@@ -45,9 +50,19 @@ function safeStorage(action, key, value) {
   }
 }
 
+const ICON_MOON =
+  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"/></svg>';
+const ICON_SUN =
+  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
+
+// O ícone mostra a ação disponível: lua no tema claro (ir ao escuro) e sol no tema escuro.
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   $('meta[name="theme-color"]').content = theme === 'dark' ? '#0d1420' : '#172033';
+  const button = $('#themeBtn');
+  button.innerHTML = theme === 'dark' ? ICON_SUN : ICON_MOON;
+  button.setAttribute('aria-label', theme === 'dark' ? 'Mudar para o tema claro' : 'Mudar para o tema escuro');
+  button.title = button.getAttribute('aria-label');
 }
 applyTheme(safeStorage('get', 'theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 $('#themeBtn').onclick = () => {
@@ -134,8 +149,6 @@ setEngineListener(m => {
 /* ============================================================
    Navegação entre etapas
    ============================================================ */
-const STEP_COUNT = 4;
-
 function goTo(step, { scroll = true } = {}) {
   state.step = step;
   state.maxStep = Math.max(state.maxStep, step);
@@ -143,8 +156,9 @@ function goTo(step, { scroll = true } = {}) {
     section.hidden = Number(section.id.replace('step', '')) !== step;
   });
   if (step === 2) refreshTimeline();
-  if (step === 3) renderReview();
-  if (step === 4) refreshSaveStep();
+  if (step === 3) refreshNamesStep();
+  if (step === 4) renderReview();
+  if (step === 5) refreshSaveStep();
   updateChrome();
   if (scroll) window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -157,7 +171,7 @@ function updateChrome() {
     li.classList.toggle('active', n === state.step);
     li.classList.toggle('done', n < state.step);
     dot.textContent = n < state.step ? '✓' : String(n);
-    button.disabled = Boolean(state.exporting || n > state.maxStep || (state.results && n < 4));
+    button.disabled = Boolean(state.exporting || n > state.maxStep || (state.results && n < 5));
     if (n === state.step) button.setAttribute('aria-current', 'step');
     else button.removeAttribute('aria-current');
   });
@@ -171,19 +185,22 @@ function updateChrome() {
   next.setAttribute('aria-disabled', String(state.step === 1 && !state.items.length));
   back.textContent = 'Voltar';
 
-  $('#t4').textContent = state.results ? 'Resultado' : state.exporting ? 'Salvando as fotos' : 'Como deseja salvar?';
+  $('#t5').textContent = state.results ? 'Resultado' : state.exporting ? 'Salvando as fotos' : 'Como deseja salvar?';
   const count = state.items.length;
   switch (state.step) {
     case 1:
       next.textContent = count ? `Continuar · ${plural(count, 'foto', 'fotos')}` : 'Continuar';
       break;
     case 2:
-      next.textContent = 'Revisar';
-      break;
-    case 3:
       next.textContent = 'Continuar';
       break;
+    case 3:
+      next.textContent = 'Revisar';
+      break;
     case 4:
+      next.textContent = 'Continuar';
+      break;
+    case 5:
       if (state.results) {
         back.textContent = 'Salvar de novo';
         next.textContent = 'Nova sessão';
@@ -211,7 +228,7 @@ $$('.stepper button').forEach(button => {
 
 $('#backBtn').onclick = () => {
   if (state.exporting) return;
-  if (state.step === 4 && state.results) {
+  if (state.step === 5 && state.results) {
     state.results = null;
     showSaveForm();
     updateChrome();
@@ -231,10 +248,21 @@ $('#nextBtn').onclick = async () => {
       if (!computePreview()) return;
       goTo(3);
       break;
-    case 3:
+    case 3: {
+      const check = validatePattern(state.naming.pattern);
+      if (!check.ok) {
+        toast(check.error, 'error');
+        $('#pattern').focus();
+        return;
+      }
+      saveNaming();
       goTo(4);
       break;
+    }
     case 4:
+      goTo(5);
+      break;
+    case 5:
       if (state.results) resetSession();
       else await startExport();
       break;
@@ -773,10 +801,222 @@ function computePreview() {
 }
 
 /* ============================================================
-   Etapa 3 · Revisar (antes → depois)
+   Etapa 3 · Nomes dos arquivos
+   ============================================================ */
+function loadNaming() {
+  try {
+    return normalizeSettings(JSON.parse(safeStorage('get', 'naming') || 'null'));
+  } catch {
+    return normalizeSettings(null);
+  }
+}
+function saveNaming() {
+  safeStorage('set', 'naming', JSON.stringify(state.naming));
+}
+state.naming = loadNaming();
+
+let patternCaret = null;
+
+(function buildTokenHelp() {
+  const dl = $('#tokenHelp');
+  for (const [key, text] of Object.entries(TOKENS)) {
+    const dt = document.createElement('dt');
+    dt.textContent = `{${key}}`;
+    const dd = document.createElement('dd');
+    dd.textContent = text;
+    dl.append(dt, dd);
+  }
+})();
+
+function syncNamesForm() {
+  const n = state.naming;
+  $('#pattern').value = n.pattern;
+  $$('#presetChips .chip').forEach(chip => chip.setAttribute('aria-checked', String(chip.dataset.preset === n.preset)));
+  $('#seqStart').value = String(n.seqStart);
+  $('#seqDigits').value = String(n.seqDigits);
+  $$('#extTabs button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.ext === n.extCase)));
+  $('#jpegToJpg').checked = n.jpegToJpg;
+  $$('input[name="folders"]').forEach(r => (r.checked = r.value === n.folders));
+  $$('input[name="onConflict"]').forEach(r => (r.checked = r.value === n.onConflict));
+  $('#numberingBlock').hidden = !n.pattern.includes('{n}');
+}
+
+function computePlan() {
+  if (state.preview.length !== state.items.length) {
+    const schedule = buildSchedule(state.items.length);
+    if (schedule.error) {
+      state.plan = [];
+      return state.plan;
+    }
+    state.preview = state.items.map((item, i) => ({ id: item.id, date: schedule.dates[i] }));
+  }
+  state.plan = planNames(
+    state.items.map((item, i) => ({
+      fileName: item.file.name,
+      relativePath: item.relativePath,
+      date: state.preview[i].date,
+      previous: stampToCompact(item.metadataDate)
+    })),
+    state.naming
+  );
+  return state.plan;
+}
+
+function refreshNamesStep() {
+  syncNamesForm();
+  refreshNamesPreview();
+}
+
+function refreshNamesPreview() {
+  const box = $('#namesPreview');
+  const input = $('#pattern');
+  const errorEl = $('#patternError');
+  const check = validatePattern(state.naming.pattern);
+  errorEl.hidden = check.ok;
+  errorEl.textContent = check.error;
+  input.setAttribute('aria-invalid', String(!check.ok));
+  box.replaceChildren();
+
+  const title = document.createElement('div');
+  title.className = 'plan-title';
+  title.textContent = 'Prévia dos nomes';
+  box.append(title);
+
+  if (!check.ok) {
+    const note = document.createElement('div');
+    note.className = 'plan-note sum-warn';
+    note.textContent = 'Corrija o padrão para ver a prévia.';
+    box.append(note);
+    return;
+  }
+  const plan = computePlan();
+  if (!plan.length) {
+    const note = document.createElement('div');
+    note.className = 'plan-note';
+    note.textContent = 'Defina as datas na etapa anterior para ver a prévia.';
+    box.append(note);
+    return;
+  }
+  const show = Math.min(4, plan.length);
+  for (let i = 0; i < show; i++) {
+    const row = document.createElement('div');
+    row.className = 'plan-row';
+    const from = document.createElement('span');
+    from.className = 'from';
+    from.textContent = state.items[i].relativePath || state.items[i].file.name;
+    const to = document.createElement('span');
+    to.className = 'to';
+    to.textContent = '→ ' + [plan[i].folder, plan[i].name].filter(Boolean).join('/');
+    row.append(from, to);
+    box.append(row);
+  }
+  if (plan.length > show) {
+    const more = document.createElement('div');
+    more.className = 'plan-note';
+    more.textContent = `… e mais ${plural(plan.length - show, 'foto', 'fotos')}. A lista completa aparece na revisão.`;
+    box.append(more);
+  }
+  const repeated = plan.filter(p => p.renamed).length;
+  if (repeated) {
+    const note = document.createElement('div');
+    note.className = 'plan-note';
+    note.textContent = `${plural(repeated, 'nome repetido recebeu', 'nomes repetidos receberam')} um número (_2, _3…) para não coincidir.`;
+    box.append(note);
+  }
+}
+
+function namingChanged({ resync = false } = {}) {
+  invalidateAfterNaming();
+  if (resync) syncNamesForm();
+  else $('#numberingBlock').hidden = !state.naming.pattern.includes('{n}');
+  saveNaming();
+  refreshNamesPreview();
+}
+function invalidateAfterNaming() {
+  state.results = null;
+  state.maxStep = Math.min(state.maxStep, 3);
+  updateChrome();
+}
+
+$$('#presetChips .chip').forEach(chip => {
+  chip.onclick = () => {
+    const key = chip.dataset.preset;
+    if (key === 'custom') {
+      state.naming.preset = 'custom';
+      syncNamesForm();
+      $('#pattern').focus();
+      return;
+    }
+    state.naming.pattern = PRESETS[key].pattern;
+    state.naming.preset = key;
+    namingChanged({ resync: true });
+  };
+});
+
+const patternInput = $('#pattern');
+const rememberCaret = () => (patternCaret = [patternInput.selectionStart, patternInput.selectionEnd]);
+['keyup', 'click', 'select', 'blur'].forEach(ev => patternInput.addEventListener(ev, rememberCaret));
+patternInput.addEventListener('input', () => {
+  rememberCaret();
+  state.naming.pattern = patternInput.value;
+  state.naming.preset = detectPreset(patternInput.value);
+  $$('#presetChips .chip').forEach(chip =>
+    chip.setAttribute('aria-checked', String(chip.dataset.preset === state.naming.preset))
+  );
+  namingChanged();
+});
+
+// Inserir um campo no padrão sem abrir o teclado do celular.
+$$('#tokenRow .token').forEach(button => {
+  button.onclick = () => {
+    const text = `{${button.dataset.token}}`;
+    const value = patternInput.value;
+    const [start, end] = patternCaret || [value.length, value.length];
+    patternInput.value = value.slice(0, start) + text + value.slice(end);
+    const caret = start + text.length;
+    patternCaret = [caret, caret];
+    patternInput.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+});
+
+$('#seqStart').addEventListener('input', e => {
+  const v = Math.trunc(Number(e.target.value));
+  if (Number.isFinite(v) && v >= 0 && v <= 999999) state.naming.seqStart = v;
+  namingChanged();
+});
+$('#seqDigits').addEventListener('change', e => {
+  state.naming.seqDigits = Number(e.target.value);
+  namingChanged();
+});
+$$('#extTabs button').forEach(b => {
+  b.onclick = () => {
+    state.naming.extCase = b.dataset.ext;
+    namingChanged({ resync: true });
+  };
+});
+$('#jpegToJpg').addEventListener('change', e => {
+  state.naming.jpegToJpg = e.target.checked;
+  namingChanged();
+});
+$$('input[name="folders"]').forEach(r =>
+  r.addEventListener('change', () => {
+    state.naming.folders = r.value;
+    namingChanged();
+  })
+);
+$$('input[name="onConflict"]').forEach(r =>
+  r.addEventListener('change', () => {
+    state.naming.onConflict = r.value;
+    namingChanged();
+  })
+);
+
+/* ============================================================
+   Etapa 4 · Revisar (antes → depois)
    ============================================================ */
 function renderReview() {
   if (state.preview.length !== state.items.length) computePreview();
+  computePlan();
   const list = $('#reviewList');
   list.replaceChildren();
   const first = state.preview[0]?.date;
@@ -824,13 +1064,23 @@ function renderReview() {
     dates.append(old, arrow, fresh);
 
     info.append(name, dates);
+    const planned = state.plan[i];
+    if (planned) {
+      const newName = document.createElement('div');
+      newName.className = 'review-newname';
+      const arrow2 = document.createElement('span');
+      arrow2.className = 'arrow';
+      arrow2.textContent = '→';
+      newName.append(arrow2, document.createTextNode([planned.folder, planned.name].filter(Boolean).join('/')));
+      info.append(newName);
+    }
     li.append(thumb, info);
     list.append(li);
   });
 }
 
 /* ============================================================
-   Etapa 4 · Salvar
+   Etapa 5 · Salvar
    ============================================================ */
 $$('input[name="mode"]').forEach(radio =>
   radio.addEventListener('change', () => {
@@ -847,7 +1097,7 @@ function refreshSaveStep() {
   replaceInput.disabled = !canReplace;
   replaceOption.classList.toggle('disabled', !canReplace);
   $('#replaceHint').textContent = canReplace
-    ? 'Grava as novas datas diretamente nos arquivos. Cada original é restaurado se algo falhar.'
+    ? 'Grava as novas datas diretamente nos arquivos e mantém os nomes. Cada original é restaurado se algo falhar.'
     : 'Indisponível neste aparelho ou navegador. Exige fotos escolhidas por “Escolher pasta” com permissão de gravação (em geral, no computador).';
   if (!canReplace && state.mode === 'replace') {
     state.mode = 'copy';
@@ -902,26 +1152,47 @@ async function unusedNameInDirectory(directory, requestedName) {
   throw new Error(`Não foi possível encontrar um nome livre para ${requestedName}.`);
 }
 
-async function outputDirectoryFor(item) {
-  const parts = (item.relativePath || item.file.name).split('/').filter(Boolean);
-  parts.pop();
+async function directoryForFolder(folder) {
   let directory = destinationHandle;
-  for (const part of parts) directory = await directory.getDirectoryHandle(part, { create: true });
-  return { directory, relativeFolder: parts.join('/') };
+  for (const part of String(folder || '').split('/').filter(Boolean)) {
+    directory = await directory.getDirectoryHandle(part, { create: true });
+  }
+  return directory;
 }
+
+async function fileExists(directory, name) {
+  try {
+    await directory.getFileHandle(name, { create: false });
+    return true;
+  } catch (err) {
+    if (err?.name === 'NotFoundError') return false;
+    throw err;
+  }
+}
+
+class SkipError extends Error {}
 
 const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExifStamp(date));
 
-async function saveCopyToDirectory(item, date, onStage) {
+async function saveCopyToDirectory(item, date, onStage, planned) {
   const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted') {
     const requested = await destinationHandle.requestPermission({ mode: 'readwrite' });
     if (requested !== 'granted') throw new Error('Permissão de gravação revogada ou negada.');
   }
+  const directory = await directoryForFolder(planned.folder);
+  const relativeFolder = planned.folder;
+  let name = planned.name;
+  if (state.naming.onConflict === 'skip') {
+    // Verifica antes de processar, para não gastar tempo numa foto que será pulada.
+    if (await fileExists(directory, name)) {
+      throw new SkipError([relativeFolder, name].filter(Boolean).join('/'));
+    }
+  } else {
+    name = await unusedNameInDirectory(directory, name);
+  }
   const result = await writePhotoDate(item.file, date, onStage);
   onStage('save');
-  const { directory, relativeFolder } = await outputDirectoryFor(item);
-  const name = await unusedNameInDirectory(directory, outputName(item.file.name));
   let created = false;
   let writable = null;
   try {
@@ -958,13 +1229,13 @@ async function saveCopyToDirectory(item, date, onStage) {
   }
 }
 
-async function downloadCopy(item, date, onStage) {
+async function downloadCopy(item, date, onStage, planned) {
   const result = await writePhotoDate(item.file, date, onStage);
   onStage('save');
   const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');
   a.href = url;
-  a.download = outputName(item.file.name);
+  a.download = planned.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 8000);
   return { savedAs: a.download, confirmed: result.date };
@@ -986,10 +1257,17 @@ async function exportCopies(results) {
     onStage('write');
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     try {
-      const out = destinationHandle ? await saveCopyToDirectory(item, date, onStage) : await downloadCopy(item, date, onStage);
+      const planned = state.plan[i];
+      const out = destinationHandle
+        ? await saveCopyToDirectory(item, date, onStage, planned)
+        : await downloadCopy(item, date, onStage, planned);
       results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
     } catch (err) {
-      results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
+      if (err instanceof SkipError) {
+        results.push({ ...row, ok: true, skipped: true, savedAs: err.message, confirmed: '', error: '' });
+      } else {
+        results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
+      }
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
   }
@@ -1048,6 +1326,12 @@ async function exportReplace(results) {
 async function startExport() {
   if (state.exporting) return;
   if (state.preview.length !== state.items.length && !computePreview()) return;
+  const check = validatePattern(state.naming.pattern);
+  if (!check.ok) {
+    toast(check.error, 'error');
+    return;
+  }
+  computePlan();
 
   if (state.mode === 'replace') {
     const ok = await confirmDialog({
@@ -1090,13 +1374,15 @@ async function startExport() {
 /* ---- Resultado ---- */
 function renderResult() {
   const { list, mode, destination } = state.results;
-  const okList = list.filter(r => r.ok);
+  const okList = list.filter(r => r.ok && !r.skipped);
+  const skipList = list.filter(r => r.skipped);
   const failList = list.filter(r => !r.ok);
   const card = $('#resultCard');
   card.replaceChildren();
   card.hidden = false;
 
-  const kind = failList.length === 0 ? 'ok' : okList.length ? 'warn' : 'bad';
+  const nothingNew = okList.length === 0 && skipList.length > 0 && failList.length === 0;
+  const kind = nothingNew ? 'warn' : failList.length === 0 && !(skipList.length && !okList.length) ? 'ok' : okList.length ? 'warn' : 'bad';
   const icon = document.createElement('div');
   icon.className = `result-icon ${kind}`;
   icon.textContent = kind === 'ok' ? '✓' : kind === 'warn' ? '!' : '✕';
@@ -1105,9 +1391,11 @@ function renderResult() {
   title.textContent =
     kind === 'ok'
       ? mode === 'copy' ? 'Tudo certo!' : 'Originais atualizados!'
-      : kind === 'warn'
-        ? 'Concluído com avisos'
-        : 'Nenhuma foto foi salva';
+      : nothingNew
+        ? 'Nenhuma foto nova'
+        : kind === 'warn'
+          ? 'Concluído com avisos'
+          : 'Nenhuma foto foi salva';
 
   const where = document.createElement('p');
   where.className = 'where muted';
@@ -1124,6 +1412,12 @@ function renderResult() {
       ? plural(okList.length, 'foto salva', 'fotos salvas')
       : plural(okList.length, 'foto atualizada', 'fotos atualizadas');
   stats.append(s1);
+  if (skipList.length) {
+    const sk = document.createElement('span');
+    sk.className = 'stat skip';
+    sk.textContent = plural(skipList.length, 'ignorada', 'ignoradas');
+    stats.append(sk);
+  }
   if (failList.length) {
     const s2 = document.createElement('span');
     s2.className = 'stat bad';
@@ -1163,6 +1457,21 @@ function renderResult() {
     card.append(h, ul);
   }
 
+  if (skipList.length) {
+    const h = document.createElement('h4');
+    h.textContent = 'Fotos ignoradas (o arquivo já existia)';
+    const ul = document.createElement('ul');
+    ul.className = 'result-list';
+    for (const r of skipList) {
+      const li = document.createElement('li');
+      li.innerHTML = '<div class="r-name"></div><div class="r-sub"></div>';
+      $('.r-name', li).textContent = r.savedAs;
+      $('.r-sub', li).textContent = `Origem: ${r.name}`;
+      ul.append(li);
+    }
+    card.append(h, ul);
+  }
+
   if (okList.length) {
     const h = document.createElement('h4');
     h.textContent = mode === 'copy' ? 'Fotos salvas' : 'Fotos atualizadas';
@@ -1188,7 +1497,7 @@ function downloadReport() {
     r.oldDate || 'sem data',
     r.newDate,
     r.confirmed,
-    r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
+    r.skipped ? 'Ignorada (já existia)' : r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
     r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
   ]);
   const blob = new Blob([toCsv(headers, rows)], { type: 'text/csv;charset=utf-8' });
