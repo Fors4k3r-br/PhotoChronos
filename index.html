@@ -14,6 +14,26 @@
 <title>Organizador de Fotos</title>
 </head>
 <body>
+<div id="bootError" class="boot-error" hidden role="alert">
+  <strong>O aplicativo não terminou de carregar.</strong>
+  <span id="bootErrorDetail"></span>
+  <button type="button" onclick="location.reload()">Recarregar</button>
+</div>
+<script>
+  // Aviso de segurança: se o aplicativo não iniciar, o usuário vê o motivo em vez de botões "mortos".
+  (function () {
+    var box = document.getElementById('bootError');
+    function show(detail) {
+      if (window.__appReady) return;
+      document.getElementById('bootErrorDetail').textContent = detail || 'Feche a aba, abra a página de novo ou limpe os dados do site.';
+      box.hidden = false;
+    }
+    window.addEventListener('error', function (e) {
+      if (!window.__appReady) show(e.message ? 'Erro: ' + e.message : 'Falha ao carregar um arquivo do aplicativo.');
+    }, true);
+    setTimeout(function () { show(); }, 6000);
+  })();
+</script>
 
 <header class="app-header">
   <div class="brand">
@@ -181,7 +201,7 @@
 
   <footer class="app-footer">
     <p><strong>Privacidade:</strong> as fotos são processadas no próprio aparelho e não são enviadas a nenhum servidor.</p>
-    <p class="muted">Organizador de Fotos · <span id="appVersion">v0.5.0</span></p>
+    <p class="muted">Organizador de Fotos · <span id="appVersion">v0.5.1</span></p>
   </footer>
 </main>
 

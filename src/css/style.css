@@ -330,3 +330,6 @@ input[type='date'], input[type='time'], input[type='number'], .select {
 .segmented button[aria-checked='true'] { background: var(--primary); color: var(--on-primary); box-shadow: var(--shadow); }
 .mode-help { font-size: 0.86rem; margin-bottom: 16px; }
 #windowBlock .small-note { margin-top: 12px; }
+
+.boot-error { position: fixed; z-index: 100; left: 12px; right: 12px; top: 12px; padding: 14px; border-radius: 14px; background: #b3261e; color: #fff; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
+.boot-error button { align-self: flex-start; min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0; font-weight: 700; cursor: pointer; }
