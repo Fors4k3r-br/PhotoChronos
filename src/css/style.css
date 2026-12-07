@@ -342,8 +342,18 @@ input[type='date'], input[type='time'], input[type='number'], .select {
 .token-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .token { min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1.5px dashed var(--primary); background: var(--primary-weak); color: var(--primary); font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 0.88rem; font-weight: 600; cursor: pointer; }
 .token-help { font-size: 0.86rem; margin-bottom: 8px; }
-.token-help summary { cursor: pointer; color: var(--primary); font-weight: 650; min-height: 32px; display: flex; align-items: center; }
-.token-help dl { margin: 8px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+.token-help summary {
+  cursor: pointer; color: var(--primary); font-weight: 650; min-height: 44px; padding: 0 14px; display: flex;
+  align-items: center; justify-content: space-between; list-style: none; border: 1.5px solid var(--line);
+  border-radius: 12px; background: var(--surface-2);
+}
+.token-help summary::-webkit-details-marker { display: none; }
+.token-help summary::after {
+  content: ''; width: 9px; height: 9px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-135deg) translate(-2px, -2px); transition: transform 0.15s;
+}
+.token-help:not([open]) summary::after { transform: rotate(45deg); }
+.token-help dl { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
 .token-help dt { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; color: var(--primary); }
 .token-help dd { margin: 0; color: var(--muted); }
 .numbering { margin: 12px 0 0; }
