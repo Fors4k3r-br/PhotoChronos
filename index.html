@@ -1,67 +1,219 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#172033"><meta name="description" content="Organize fotografias e planeje datas e horários localmente.">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#172033">
+<meta name="description" content="Defina datas e horários de várias fotos de uma vez. Tudo é processado no seu aparelho.">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default"><link rel="stylesheet" href="./src/css/style.css">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="./src/css/style.css">
 <title>Organizador de Fotos</title>
 </head>
 <body>
-<header><div><h1>Organizador de Fotos</h1><p>Organize a sequência e planeje datas e horários · <span id="appVersion">v0.4.5</span></p></div><button id="themeBtn" class="secondary">◐</button></header>
+
+<header class="app-header">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.6"/><path d="m21 16-4.5-4.5L8 19"/></svg>
+    </span>
+    <div>
+      <h1>Organizador de Fotos</h1>
+      <p>Defina datas e horários em lote</p>
+    </div>
+  </div>
+  <button id="themeBtn" class="icon-btn" type="button" aria-label="Alternar entre tema claro e escuro">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"/></svg>
+  </button>
+</header>
+
+<nav class="stepper" aria-label="Etapas">
+  <ol>
+    <li><button type="button" data-step="1"><span class="dot">1</span><span class="label">Fotos</span></button></li>
+    <li><button type="button" data-step="2"><span class="dot">2</span><span class="label">Datas</span></button></li>
+    <li><button type="button" data-step="3"><span class="dot">3</span><span class="label">Revisar</span></button></li>
+    <li><button type="button" data-step="4"><span class="dot">4</span><span class="label">Salvar</span></button></li>
+  </ol>
+</nav>
+
 <main>
-<section class="toolbar">
-  <label id="pickFilesBtn" class="button-like" for="files">Selecionar arquivos</label>
-  <button id="pickFolderBtn" class="secondary">Selecionar pasta</button>
-  <button id="clearBtn" class="secondary">Limpar lista</button>
-  <span id="count" class="muted">Nenhuma fotografia</span>
-  <input id="files" class="visually-hidden-input" type="file" multiple aria-label="Selecionar arquivos de imagem">
-  <input id="folderFiles" class="visually-hidden-input" type="file" multiple webkitdirectory directory aria-label="Selecionar pasta de imagens">
-</section>
-<p class="muted picker-help">Use “Selecionar arquivos” para navegar por qualquer local acessível no dispositivo. “Selecionar pasta” importa imagens da pasta escolhida e de suas subpastas.</p>
-<section class="panel controls">
-  <div><label for="sort">Ordenar lista</label><select id="sort"><option value="manual">Ordem manual</option><option value="name-asc">Nome crescente</option><option value="name-desc">Nome decrescente</option><option value="date-asc">Data existente crescente</option><option value="date-desc">Data existente decrescente</option></select></div>
-  <div><label for="startDate">Data inicial</label><input id="startDate" type="date"></div>
-  <div><label for="startTime">Hora inicial</label><input id="startTime" type="time" value="12:00"></div>
-  <div><label for="interval">Intervalo entre fotos (minutos)</label><input id="interval" type="number" min="0" step="1" value="5"></div>
-  <div class="actions"><button id="previewBtn">Calcular sequência</button></div>
-</section>
-<section class="panel">
-  <div class="list-head"><div><h2>Fotografias</h2><p class="muted">Arraste os cartões para alterar a ordem. A ordem manual é usada no cálculo.</p></div><label class="check"><input type="checkbox" id="selectAll"> Selecionar todas</label></div>
-  <div id="gallery" class="gallery"><div class="empty">Adicione fotografias para começar.</div></div>
-</section>
-<section class="panel">
-  <h2>Prévia e salvamento</h2>
-  <p class="muted">A prévia abaixo mostra a sequência calculada. Nenhum arquivo é alterado nesta etapa.</p>
-  <div id="preview" class="preview muted">Aguardando cálculo.</div>
-  <div class="save-options">
-    <label><input type="radio" name="mode" value="copy" checked> Criar cópias com metadados atualizados</label>
-    <label><input type="radio" name="mode" value="replace"> Substituir originais (somente arquivos com permissão de escrita)</label>
-  </div>
-  <div id="copyDestination" class="destination-box">
-    <div><strong>Destino das cópias</strong><p id="destinationLabel" class="muted">Nenhuma pasta escolhida. Selecione uma pasta para salvar as cópias diretamente nela.</p></div>
-    <button id="chooseDestinationBtn" class="secondary">Escolher pasta de destino</button>
-  </div>
-  <button id="exportBtn" disabled>Salvar cópias modificadas</button>
-  <div id="progressDock" class="progress-dock" hidden aria-live="polite">
-    <div id="loadProgress" class="progress-item" hidden>
-      <div class="progress-head"><span id="loadLabel">Carregando imagens…</span><strong id="loadPct">0%</strong></div>
-      <div class="progress-track"><div id="loadBar" class="progress-bar"></div></div>
+
+  <!-- ETAPA 1 · FOTOS -->
+  <section id="step1" class="step" aria-labelledby="t1">
+    <h2 id="t1" class="step-title">Escolha as fotos</h2>
+
+    <div id="emptyState" class="card empty-state">
+      <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10.5" r="1.6"/><path d="m21 16-4.5-4.5L8 19"/></svg>
+      <h3>Adicione as fotos para começar</h3>
+      <p class="muted">Escolha arquivos ou uma pasta inteira. Nada sai do seu aparelho.</p>
+      <div class="btn-row">
+        <label class="btn primary js-pick-files" for="files">Escolher fotos</label>
+        <button type="button" class="btn secondary js-pick-folder">Escolher pasta</button>
+      </div>
     </div>
-    <div id="procProgress" class="progress-item" hidden>
-      <div class="progress-head"><span id="procLabel">Processando…</span><strong id="procPct">0%</strong></div>
-      <div class="progress-track"><div id="procBar" class="progress-bar"></div></div>
+
+    <div id="loadProgress" class="card progress" hidden aria-live="polite">
+      <div class="progress-head"><span class="label">Carregando…</span><strong class="pct">0%</strong></div>
+      <div class="progress-track"><div class="bar"></div></div>
     </div>
-  </div>
-  <p id="status" class="status" role="status">Importe fotografias para começar.</p>
-  <ul id="savedFiles" class="saved-files" aria-live="polite"></ul>
-</section>
-<section class="notice">
-<strong>Privacidade e compatibilidade:</strong> os arquivos são processados localmente. A escolha de pastas e a gravação direta dependem do navegador e das permissões concedidas. Quando a API de pastas não estiver disponível, a aplicação oferece seleção de arquivos convencional e exportação pelo mecanismo de downloads do navegador.
-</section>
+
+    <div id="listArea" hidden>
+      <div id="listToolbar" class="list-toolbar">
+        <div class="list-count"><strong id="count">0 fotos</strong><span class="muted" id="countHint">Arraste a alça para reordenar</span></div>
+        <div class="toolbar-actions">
+          <label class="btn small secondary js-pick-files" for="files">+ Fotos</label>
+          <button type="button" class="btn small secondary js-pick-folder">+ Pasta</button>
+          <select id="sort" class="select small" aria-label="Ordenar lista">
+            <option value="manual">Ordem manual</option>
+            <option value="name-asc">Nome (A–Z)</option>
+            <option value="name-desc">Nome (Z–A)</option>
+            <option value="date-asc">Data da foto ↑</option>
+            <option value="date-desc">Data da foto ↓</option>
+          </select>
+        </div>
+      </div>
+      <div id="selectionBar" class="selection-bar" hidden>
+        <strong id="selCount">0 selecionadas</strong>
+        <div class="toolbar-actions">
+          <button type="button" id="selAllBtn" class="btn small ghost">Todas</button>
+          <button type="button" id="selRemoveBtn" class="btn small danger">Remover</button>
+          <button type="button" id="selCancelBtn" class="btn small secondary">Cancelar</button>
+        </div>
+      </div>
+      <p class="hint muted">A ordem define a sequência de datas. Toque e segure uma foto para selecioná-la.</p>
+      <div id="gallery" class="gallery"></div>
+    </div>
+  </section>
+
+  <!-- ETAPA 2 · DATAS -->
+  <section id="step2" class="step" aria-labelledby="t2" hidden>
+    <h2 id="t2" class="step-title">Defina os horários</h2>
+    <div class="card">
+      <div class="segmented" id="dateModeTabs" role="radiogroup" aria-label="Como definir os horários">
+        <button type="button" role="radio" data-mode="interval" aria-checked="true">Intervalo fixo</button>
+        <button type="button" role="radio" data-mode="window" aria-checked="false">Início e fim</button>
+      </div>
+      <p id="modeHelp" class="muted mode-help"></p>
+
+      <div class="field-row">
+        <div class="field"><label for="startDate">Data inicial</label><input id="startDate" type="date"></div>
+        <div class="field"><label for="startTime">Hora inicial</label><input id="startTime" type="time" step="1" value="12:00:00"></div>
+      </div>
+
+      <div id="intervalBlock" class="field">
+        <span class="label-like" id="intervalLabel">Intervalo entre fotos</span>
+        <div id="intervalChips" class="chips" role="radiogroup" aria-labelledby="intervalLabel">
+          <button type="button" class="chip" role="radio" data-min="0">Mesmo horário</button>
+          <button type="button" class="chip" role="radio" data-min="1">1 min</button>
+          <button type="button" class="chip" role="radio" data-min="5">5 min</button>
+          <button type="button" class="chip" role="radio" data-min="15">15 min</button>
+          <button type="button" class="chip" role="radio" data-min="30">30 min</button>
+          <button type="button" class="chip" role="radio" data-min="60">1 hora</button>
+          <button type="button" class="chip" role="radio" data-min="custom">Outro</button>
+        </div>
+        <div id="customInterval" class="custom-interval" hidden>
+          <label for="interval">Minutos entre as fotos</label>
+          <input id="interval" type="number" min="0" step="1" inputmode="numeric" value="5">
+        </div>
+      </div>
+
+      <div id="windowBlock" hidden>
+        <div class="field-row">
+          <div class="field"><label for="endDate">Data final</label><input id="endDate" type="date"></div>
+          <div class="field"><label for="endTime">Hora final</label><input id="endTime" type="time" step="1" value="13:00:00"></div>
+        </div>
+        <p class="muted small-note">A primeira foto fica no horário inicial e a última no final. O intervalo entre elas é calculado pela quantidade de fotos.</p>
+      </div>
+    </div>
+    <div id="timeline" class="card summary" aria-live="polite"></div>
+  </section>
+
+  <!-- ETAPA 3 · REVISAR -->
+  <section id="step3" class="step" aria-labelledby="t3" hidden>
+    <h2 id="t3" class="step-title">Revise antes de salvar</h2>
+    <p id="reviewSummary" class="muted lead"></p>
+    <div id="reviewNotice" class="notice" hidden></div>
+    <ul id="reviewList" class="review-list"></ul>
+  </section>
+
+  <!-- ETAPA 4 · SALVAR -->
+  <section id="step4" class="step" aria-labelledby="t4" hidden>
+    <h2 id="t4" class="step-title">Como deseja salvar?</h2>
+
+    <div id="saveForm">
+      <div class="card">
+        <label class="option-card">
+          <input type="radio" name="mode" value="copy" checked>
+          <span class="option-body">
+            <span class="option-title">Criar cópias <em class="tag">Recomendado</em></span>
+            <small class="muted">Os originais não são alterados. As cópias recebem o sufixo “_datada”.</small>
+          </span>
+        </label>
+        <label class="option-card" id="replaceOption">
+          <input type="radio" name="mode" value="replace">
+          <span class="option-body">
+            <span class="option-title">Substituir originais</span>
+            <small class="muted" id="replaceHint">Grava as novas datas diretamente nos arquivos.</small>
+          </span>
+        </label>
+      </div>
+
+      <div id="copyDestination" class="card destination">
+        <div>
+          <strong>Pasta de destino</strong>
+          <p id="destinationLabel" class="muted">Nenhuma pasta escolhida. As cópias serão baixadas pelo navegador, uma a uma.</p>
+        </div>
+        <button type="button" id="chooseDestinationBtn" class="btn secondary">Escolher pasta</button>
+      </div>
+    </div>
+
+    <div id="saveProgress" class="card progress" hidden aria-live="polite">
+      <div class="progress-head"><span class="label">Processando…</span><strong class="pct">0%</strong></div>
+      <div class="progress-track"><div class="bar"></div></div>
+      <p class="muted small-note">Mantenha esta tela aberta até o fim.</p>
+    </div>
+
+    <div id="resultCard" class="card result" hidden aria-live="polite"></div>
+  </section>
+
+  <footer class="app-footer">
+    <p><strong>Privacidade:</strong> as fotos são processadas no próprio aparelho e não são enviadas a nenhum servidor.</p>
+    <p class="muted">Organizador de Fotos · <span id="appVersion">v0.5.0</span></p>
+  </footer>
 </main>
+
+<div class="action-bar">
+  <div class="action-inner">
+    <button type="button" id="backBtn" class="btn secondary">Voltar</button>
+    <button type="button" id="nextBtn" class="btn primary">Continuar</button>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<input id="files" class="visually-hidden-input" type="file" multiple aria-label="Escolher fotos">
+<input id="folderFiles" class="visually-hidden-input" type="file" multiple webkitdirectory directory aria-label="Escolher pasta de fotos">
+
+<dialog id="viewer" class="viewer" aria-label="Visualização da foto">
+  <button type="button" id="viewerClose" class="icon-btn viewer-close" aria-label="Fechar">✕</button>
+  <img id="viewerImg" alt="">
+  <p id="viewerCaption" class="viewer-caption"></p>
+</dialog>
+
+<dialog id="confirmDialog" class="dialog">
+  <form method="dialog">
+    <h3 id="confirmTitle">Confirmar</h3>
+    <p id="confirmText" class="muted"></p>
+    <div class="btn-row end">
+      <button value="cancel" class="btn secondary">Cancelar</button>
+      <button value="ok" id="confirmOk" class="btn danger">Confirmar</button>
+    </div>
+  </form>
+</dialog>
+
 <script type="module" src="./src/js/app.js"></script>
-</body></html>
+</body>
+</html>
