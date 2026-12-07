@@ -377,3 +377,15 @@ code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-si
 .recovery-panel p { margin: 7px 0 12px; color: var(--muted); font-size: .9rem; }
 .recovery-panel button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--primary); color: white; font-weight: 700; cursor: pointer; }
 .recovery-panel button:disabled { opacity: .6; cursor: wait; }
+
+
+/* Ajuda contextual das opções de organização */
+.folder-option { margin-bottom: 10px; }
+.folder-option:last-child { margin-bottom: 0; }
+.folder-option .option-card { margin-bottom: 0; }
+.option-help { margin: 0 14px 8px 48px; font-size: 0.84rem; color: var(--muted); }
+.option-help summary { min-height: 36px; display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--primary); font-weight: 650; list-style: none; }
+.option-help summary::-webkit-details-marker { display: none; }
+.option-help summary::after { content: '+'; font-size: 1.1rem; font-weight: 700; }
+.option-help[open] summary::after { content: '−'; }
+.option-help p { margin: 0 0 10px; line-height: 1.5; }

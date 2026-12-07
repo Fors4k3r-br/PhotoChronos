@@ -181,8 +181,8 @@
         <button type="button" class="token" data-token="mes">{mes}</button>
         <button type="button" class="token" data-token="dia">{dia}</button>
       </div>
-      <details class="token-help" open>
-        <summary>O que cada campo faz</summary>
+      <details class="token-help">
+        <summary>Entenda os campos do nome</summary>
         <dl id="tokenHelp"></dl>
       </details>
 
@@ -211,9 +211,18 @@
     <div class="card">
       <span class="label-like">Pastas de destino</span>
       <p class="muted small-note spaced">Vale quando as cópias são gravadas numa pasta de destino. Nos downloads, tudo vai para a pasta de downloads do navegador.</p>
-      <label class="option-card"><input type="radio" name="folders" value="keep"><span class="option-body"><span class="option-title">Manter as subpastas de origem</span></span></label>
-      <label class="option-card"><input type="radio" name="folders" value="flat"><span class="option-body"><span class="option-title">Tudo na mesma pasta</span></span></label>
-      <label class="option-card"><input type="radio" name="folders" value="bydate"><span class="option-body"><span class="option-title">Organizar por ano/mês</span><small class="muted">Exemplo: 2026/12/</small></span></label>
+      <div class="folder-option">
+        <label class="option-card"><input type="radio" name="folders" value="keep"><span class="option-body"><span class="option-title">Manter as subpastas de origem</span></span></label>
+        <details class="option-help"><summary>Como funciona?</summary><p>Recria no destino a mesma estrutura de pastas em que as fotos estavam. Se o navegador não permitir gravar diretamente nas pastas, as subpastas serão preservadas dentro de um arquivo ZIP.</p></details>
+      </div>
+      <div class="folder-option">
+        <label class="option-card"><input type="radio" name="folders" value="flat"><span class="option-body"><span class="option-title">Tudo na mesma pasta</span></span></label>
+        <details class="option-help"><summary>Como funciona?</summary><p>Salva todas as fotos diretamente na pasta escolhida, sem recriar as pastas de origem. É útil para reunir as imagens em um único local.</p></details>
+      </div>
+      <div class="folder-option">
+        <label class="option-card"><input type="radio" name="folders" value="bydate"><span class="option-body"><span class="option-title">Organizar por ano/mês</span><small class="muted">Exemplo: 2026/12/</small></span></label>
+        <details class="option-help"><summary>Como funciona?</summary><p>Cria pastas com o ano e o mês da nova data atribuída a cada foto. Por exemplo, uma foto ajustada para dezembro de 2026 será salva em <code>2026/12/</code>.</p></details>
+      </div>
     </div>
 
     <div class="card">

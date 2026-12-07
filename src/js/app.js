@@ -10,7 +10,7 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.2';
+const APP_VERSION = 'v0.6.3';
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -73,6 +73,9 @@ $('#themeBtn').onclick = () => {
   safeStorage('set', 'theme', next);
 };
 $('#appVersion').textContent = APP_VERSION;
+
+// As ajudas são apenas explicativas: começam recolhidas em toda abertura/recarregamento.
+document.querySelectorAll('details.token-help, details.option-help').forEach(details => { details.open = false; });
 
 let toastTimer;
 function toast(message, kind = 'info', ms = 4200) {
@@ -651,7 +654,7 @@ $$('.js-pick-folder').forEach(button => {
   button.onclick = async () => {
     try {
       if ('showDirectoryPicker' in window) {
-        await importDirectoryHandle(await window.showDirectoryPicker({ mode: 'read' }));
+        await importDirectoryHandle(await window.showDirectoryPicker({ mode: 'readwrite' }));
       } else {
         $('#folderFiles').click();
       }
@@ -1093,14 +1096,20 @@ $$('input[name="mode"]').forEach(radio =>
 );
 
 function refreshSaveStep() {
-  const canReplace = state.items.length > 0 && state.items.every(x => x.handle);
+  // Só oferecemos substituição quando TODOS os itens vieram de handles reais
+  // de arquivos com suporte à escrita. File objects do seletor HTML não bastam.
+  const canReplace = state.items.length > 0 && state.items.every(item =>
+    item.handle && item.handle.kind === 'file' &&
+    typeof item.handle.getFile === 'function' &&
+    typeof item.handle.createWritable === 'function'
+  );
   const replaceOption = $('#replaceOption');
   const replaceInput = $('input', replaceOption);
   replaceInput.disabled = !canReplace;
   replaceOption.classList.toggle('disabled', !canReplace);
   $('#replaceHint').textContent = canReplace
     ? 'Grava as novas datas diretamente nos arquivos e mantém os nomes. Cada original é restaurado se algo falhar.'
-    : 'Indisponível neste aparelho ou navegador. Exige fotos escolhidas por “Escolher pasta” com permissão de gravação (em geral, no computador).';
+    : 'Indisponível para esta seleção. Para substituir com segurança, importe as fotos por “Escolher pasta” ou por um seletor que forneça acesso gravável aos arquivos. No Android, o seletor comum de fotos não fornece esse acesso.';
   if (!canReplace && state.mode === 'replace') {
     state.mode = 'copy';
     $('input[name="mode"][value="copy"]').checked = true;
