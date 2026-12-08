@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="./src/css/style.css">
-<title>PhotoChronos · v0.6.6</title>
+<title>PhotoChronos · v0.6.7</title>
 </head>
 <body>
 <div id="bootError" class="boot-error" hidden role="alert">
@@ -31,6 +31,12 @@
     window.addEventListener('error', function (e) {
       if (!window.__appReady) show(e.message ? 'Erro: ' + e.message : 'Falha ao carregar um arquivo do aplicativo.');
     }, true);
+    window.addEventListener('unhandledrejection', function (e) {
+      if (!window.__appReady) {
+        var reason = e.reason && (e.reason.message || String(e.reason));
+        show(reason ? 'Falha ao iniciar: ' + reason : 'Falha ao carregar módulos do aplicativo.');
+      }
+    });
     setTimeout(function () { show(); }, 6000);
   })();
 </script>
@@ -54,22 +60,12 @@
   <ol>
     <li><button type="button" data-step="1"><span class="dot">1</span><span class="label">Fotos</span></button></li>
     <li><button type="button" data-step="2"><span class="dot">2</span><span class="label">Datas</span></button></li>
-    <li><button type="button" data-step="3"><span class="dot">3</span><span class="label">Nomes</span></button></li>
-    <li><button type="button" data-step="4"><span class="dot">4</span><span class="label">Revisar</span></button></li>
-    <li><button type="button" data-step="5"><span class="dot">5</span><span class="label">Salvar</span></button></li>
+    <li><button type="button" data-step="3"><span class="dot">3</span><span class="label">Revisar</span></button></li>
+    <li><button type="button" data-step="4"><span class="dot">4</span><span class="label">Salvar</span></button></li>
   </ol>
 </nav>
 
 <main>
-
-  <!-- Caixa de informação contextual fechável acionada pelos 3 botões "i" -->
-  <div id="infoPopover" class="info-popover" hidden role="region" aria-live="polite" aria-label="Informação da funcionalidade">
-    <div class="info-popover-head">
-      <strong id="infoPopoverTitle">Informação</strong>
-      <button type="button" id="infoPopoverClose" class="info-close-btn" aria-label="Fechar informação">✕</button>
-    </div>
-    <p id="infoPopoverBody" class="info-popover-body"></p>
-  </div>
 
   <!-- ETAPA 1 · FOTOS -->
   <section id="step1" class="step" aria-labelledby="t1">
@@ -134,8 +130,7 @@
           <button type="button" id="selCancelBtn" class="btn small secondary">Cancelar</button>
         </div>
       </div>
-      <p class="hint muted">A ordem define a sequência de datas. Toque e segure uma foto para selecioná-la.</p>
-      <div id="groupsContainer" class="groups-container"></div>
+      <p class="hint muted">A ordem define a sequência de datas. Toque e segure uma foto para selecioná-la; clique em um grupo para configurar.</p>
       <div id="gallery" class="gallery"></div>
     </div>
   </section>
@@ -183,99 +178,17 @@
     <div id="timeline" class="card summary" aria-live="polite"></div>
   </section>
 
-  <!-- ETAPA 3 · NOMES -->
+  <!-- ETAPA 3 · REVISAR -->
   <section id="step3" class="step" aria-labelledby="t3" hidden>
-    <h2 id="t3" class="step-title">Nome dos arquivos</h2>
-    <p class="muted lead">Vale para cópias e downloads. Em “Substituir originais” os nomes não mudam.</p>
-
-    <div class="card">
-      <span class="label-like" id="presetLabel">Modelo</span>
-      <div id="presetChips" class="chips" role="radiogroup" aria-labelledby="presetLabel">
-        <button type="button" class="chip" role="radio" data-preset="suffix">Original + sufixo</button>
-        <button type="button" class="chip" role="radio" data-preset="datetime">Data e hora</button>
-        <button type="button" class="chip" role="radio" data-preset="sequence">Sequência</button>
-        <button type="button" class="chip" role="radio" data-preset="custom">Personalizado</button>
-      </div>
-
-      <div class="field pattern-field">
-        <label for="pattern">Padrão do nome</label>
-        <input id="pattern" type="text" inputmode="text" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="200">
-        <small id="patternError" class="field-error" hidden></small>
-      </div>
-      <div class="token-row" id="tokenRow" aria-label="Inserir campo no padrão">
-        <button type="button" class="token" data-token="original">{original}</button>
-        <button type="button" class="token" data-token="data">{data}</button>
-        <button type="button" class="token" data-token="hora">{hora}</button>
-        <button type="button" class="token" data-token="n">{n}</button>
-        <button type="button" class="token" data-token="antes">{antes}</button>
-        <button type="button" class="token" data-token="ano">{ano}</button>
-        <button type="button" class="token" data-token="mes">{mes}</button>
-        <button type="button" class="token" data-token="dia">{dia}</button>
-      </div>
-      <details class="token-help">
-        <summary>Entenda os campos do nome</summary>
-        <dl id="tokenHelp"></dl>
-      </details>
-
-      <div id="numberingBlock" class="field-row numbering" hidden>
-        <div class="field"><label for="seqStart">Numeração começa em</label><input id="seqStart" type="number" min="0" max="999999" step="1" inputmode="numeric"></div>
-        <div class="field">
-          <label for="seqDigits">Dígitos</label>
-          <select id="seqDigits" class="select">
-            <option value="1">1 (1, 2, 3…)</option><option value="2">2 (01, 02…)</option><option value="3">3 (001, 002…)</option>
-            <option value="4">4 (0001…)</option><option value="5">5 (00001…)</option>
-          </select>
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <span class="label-like" id="extLabel">Extensão do arquivo</span>
-      <div class="segmented three" id="extTabs" role="radiogroup" aria-labelledby="extLabel">
-        <button type="button" role="radio" data-ext="keep">Manter</button>
-        <button type="button" role="radio" data-ext="lower">minúscula</button>
-        <button type="button" role="radio" data-ext="upper">MAIÚSCULA</button>
-      </div>
-      <label class="check-row"><input type="checkbox" id="jpegToJpg"> <span>Trocar <code>.jpeg</code> por <code>.jpg</code></span></label>
-    </div>
-
-    <div class="card">
-      <span class="label-like">Pastas de destino</span>
-      <p class="muted small-note spaced">Vale quando as cópias são gravadas numa pasta de destino. Nos downloads, tudo vai para a pasta de downloads do navegador.</p>
-      <div class="folder-option">
-        <label class="option-card"><input type="radio" name="folders" value="keep"><span class="option-body"><span class="option-title">Manter as subpastas de origem</span></span></label>
-        <details class="option-help"><summary>Como funciona?</summary><p>Recria no destino a mesma estrutura de pastas em que as fotos estavam. Se o navegador não permitir gravar diretamente nas pastas, as subpastas serão preservadas dentro de um arquivo ZIP.</p></details>
-      </div>
-      <div class="folder-option">
-        <label class="option-card"><input type="radio" name="folders" value="flat"><span class="option-body"><span class="option-title">Tudo na mesma pasta</span></span></label>
-        <details class="option-help"><summary>Como funciona?</summary><p>Salva todas as fotos diretamente na pasta escolhida, sem recriar as pastas de origem. É útil para reunir as imagens em um único local.</p></details>
-      </div>
-      <div class="folder-option">
-        <label class="option-card"><input type="radio" name="folders" value="bydate"><span class="option-body"><span class="option-title">Organizar por ano/mês</span><small class="muted">Exemplo: 2026/12/</small></span></label>
-        <details class="option-help"><summary>Como funciona?</summary><p>Cria pastas com o ano e o mês da nova data atribuída a cada foto. Por exemplo, uma foto ajustada para dezembro de 2026 será salva em <code>2026/12/</code>.</p></details>
-      </div>
-    </div>
-
-    <div class="card">
-      <span class="label-like">Se o arquivo já existir na pasta</span>
-      <label class="option-card"><input type="radio" name="onConflict" value="number"><span class="option-body"><span class="option-title">Acrescentar um número (_2, _3…)</span><small class="muted">Nada é sobrescrito.</small></span></label>
-      <label class="option-card"><input type="radio" name="onConflict" value="skip"><span class="option-body"><span class="option-title">Pular a foto</span><small class="muted">Ela aparece como “ignorada” no resultado.</small></span></label>
-    </div>
-
-    <div id="namesPreview" class="card summary" aria-live="polite"></div>
-  </section>
-
-  <!-- ETAPA 4 · REVISAR -->
-  <section id="step4" class="step" aria-labelledby="t4" hidden>
-    <h2 id="t4" class="step-title">Revise antes de salvar</h2>
+    <h2 id="t3" class="step-title">Revise antes de salvar</h2>
     <p id="reviewSummary" class="muted lead"></p>
     <div id="reviewNotice" class="notice" hidden></div>
     <ul id="reviewList" class="review-list"></ul>
   </section>
 
-  <!-- ETAPA 5 · SALVAR -->
-  <section id="step5" class="step" aria-labelledby="t5" hidden>
-    <h2 id="t5" class="step-title">Como deseja salvar?</h2>
+  <!-- ETAPA 4 · SALVAR -->
+  <section id="step4" class="step" aria-labelledby="t4" hidden>
+    <h2 id="t4" class="step-title">Como deseja salvar?</h2>
 
     <div id="saveForm">
       <div class="card">
@@ -317,7 +230,7 @@
 
   <footer class="app-footer">
     <p><strong>Privacidade:</strong> as fotos são processadas no próprio aparelho e não são enviadas a nenhum servidor.</p>
-    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.6</span></p>
+    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.7</span></p>
   </footer>
 </main>
 
@@ -366,7 +279,9 @@
         <div class="field"><label for="groupEndTime">Hora final</label><input id="groupEndTime" type="time" step="1" value="13:00:00"></div>
       </div>
     </div>
+    <p id="groupMembersSummary" class="muted small-note"></p>
     <div class="btn-row end">
+      <button type="button" id="groupUngroupBtn" class="btn danger small">Desfazer grupo</button>
       <button type="button" id="groupConfigCancel" class="btn secondary">Cancelar</button>
       <button type="submit" id="groupConfigSave" class="btn primary">Salvar grupo</button>
     </div>
