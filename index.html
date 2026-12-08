@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="./src/css/style.css">
-<title>PhotoChronos · v0.6.7</title>
+<title>PhotoChronos · v0.6.8</title>
 </head>
 <body>
 <div id="bootError" class="boot-error" hidden role="alert">
@@ -25,8 +25,9 @@
     var box = document.getElementById('bootError');
     function show(detail) {
       if (window.__appReady) return;
-      document.getElementById('bootErrorDetail').textContent = detail || 'Feche a aba, abra a página de novo ou limpe os dados do site.';
-      box.hidden = false;
+      var det = document.getElementById('bootErrorDetail');
+      if (det) det.textContent = detail || 'Feche a aba, abra a página de novo ou limpe os dados do site.';
+      if (box) box.hidden = false;
     }
     window.addEventListener('error', function (e) {
       if (!window.__appReady) show(e.message ? 'Erro: ' + e.message : 'Falha ao carregar um arquivo do aplicativo.');
@@ -130,7 +131,7 @@
           <button type="button" id="selCancelBtn" class="btn small secondary">Cancelar</button>
         </div>
       </div>
-      <p class="hint muted">A ordem define a sequência de datas. Toque e segure uma foto para selecioná-la; clique em um grupo para configurar.</p>
+      <p class="hint muted">Arraste a alça para reordenar ou solte uma foto sobre um grupo. Clique em um grupo para configurar e ordenar fotos.</p>
       <div id="gallery" class="gallery"></div>
     </div>
   </section>
@@ -230,7 +231,7 @@
 
   <footer class="app-footer">
     <p><strong>Privacidade:</strong> as fotos são processadas no próprio aparelho e não são enviadas a nenhum servidor.</p>
-    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.7</span></p>
+    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.8</span></p>
   </footer>
 </main>
 
@@ -279,7 +280,13 @@
         <div class="field"><label for="groupEndTime">Hora final</label><input id="groupEndTime" type="time" step="1" value="13:00:00"></div>
       </div>
     </div>
-    <p id="groupMembersSummary" class="muted small-note"></p>
+
+    <div class="group-order-section">
+      <span class="label-like">Ordem das fotos no grupo</span>
+      <p id="groupMembersSummary" class="muted small-note"></p>
+      <ul id="groupMembersList" class="group-order-list"></ul>
+    </div>
+
     <div class="btn-row end">
       <button type="button" id="groupUngroupBtn" class="btn danger small">Desfazer grupo</button>
       <button type="button" id="groupConfigCancel" class="btn secondary">Cancelar</button>
