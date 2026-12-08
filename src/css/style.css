@@ -132,13 +132,22 @@ button, input, select { font: inherit; color: inherit; }
   width: 24px;
   height: 24px;
   min-width: 24px;
-  border-color: currentColor;
+  border-color: var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+}
+.btn.primary ~ .info-btn.in-button {
+  border-color: var(--on-primary);
   background: rgba(255, 255, 255, 0.16);
-  color: inherit;
+  color: var(--on-primary);
 }
 .info-btn.in-button:hover {
-  background: rgba(255, 255, 255, 0.3);
-  color: inherit;
+  background: var(--primary-weak);
+  color: var(--primary);
+}
+.btn.primary ~ .info-btn.in-button:hover {
+  background: rgba(255, 255, 255, 0.28);
+  color: var(--on-primary);
 }
 .dest-head {
   display: flex;
@@ -525,10 +534,10 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 .toast-message { flex: 1; min-width: 0; }
 .toast-close {
   flex: none; width: 28px; height: 28px; border: 0; border-radius: 50%;
-  background: rgba(255,255,255,.16); color: inherit; font-size: 1.25rem; line-height: 1;
+  background: #b3261e; color: #fff; font-size: 1.25rem; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
-.toast-close:hover { background: rgba(255,255,255,.28); }
+.toast-close:hover { background: #8f1f19; }
 .toast.error { background: #b3261e; }
 .toast.ok { background: #176b41; }
 

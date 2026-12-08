@@ -5,7 +5,7 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.9';
+const APP_VERSION = 'v0.6.10';
 
 const $ = (s, root = document) => (root ? root.querySelector(s) : null);
 const $$ = (s, root = document) => (root ? [...root.querySelectorAll(s)] : []);
@@ -648,6 +648,12 @@ function handleGroupSelected() {
     toast('Selecione pelo menos 1 foto para criar um grupo.', 'error');
     return;
   }
+  // Sincroniza a grade antes de alterar a composição do grupo.
+  // O cartão do grupo ocupará a posição da primeira foto selecionada na ordem atual.
+  syncEntriesWithState();
+  const selectedIds = new Set(chosen.map(item => item.id));
+  const firstSelectedEntry = state.entries.findIndex(entry => entry.kind === 'photo' && selectedIds.has(entry.id));
+
   const defs = defaultDateParts();
   const groupNumber = state.groups.length + 1;
   const newGroup = {
@@ -662,6 +668,22 @@ function handleGroupSelected() {
     memberIds: chosen.map(item => item.id)
   };
   state.groups.push(newGroup);
+
+  const nextEntries = [];
+  let groupInserted = false;
+  state.entries.forEach((entry, index) => {
+    if (entry.kind === 'photo' && selectedIds.has(entry.id)) {
+      if (!groupInserted && (index === firstSelectedEntry || firstSelectedEntry < 0)) {
+        nextEntries.push({ kind: 'group', id: newGroup.id });
+        groupInserted = true;
+      }
+      return; // Fotos selecionadas passam a ser representadas pelo cartão do grupo.
+    }
+    nextEntries.push(entry);
+  });
+  if (!groupInserted) nextEntries.push({ kind: 'group', id: newGroup.id });
+  state.entries = nextEntries;
+
   state.items.forEach(item => (item.selected = false));
   invalidatePreview();
   renderGallery();
