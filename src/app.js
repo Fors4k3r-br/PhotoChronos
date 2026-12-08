@@ -5,7 +5,7 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.10';
+const APP_VERSION = 'v0.6.11';
 
 const $ = (s, root = document) => (root ? root.querySelector(s) : null);
 const $$ = (s, root = document) => (root ? [...root.querySelectorAll(s)] : []);
@@ -38,9 +38,9 @@ const state = {
   step: 1,
   maxStep: 1,
   items: [],
-  groups: [], // { id, name, mode: 'interval'|'window', startDate, startTime, intervalMin, endDate, endTime, memberIds: [] }
+  groups: [], // { id, name, followQueue: true, mode: 'interval'|'window', startDate, startTime, intervalMin, endDate, endTime, memberIds: [] }
   entries: [], // sequência na grade da Etapa 1: { kind: 'photo', id } | { kind: 'group', id }
-  preview: [],
+  preview: [], // [{ id, date, missingSourceDate }] na ordem da fila
   dateMode: 'interval', // 'interval' ou 'window'
   intervalChoice: '5',
   showSeconds: false,
@@ -54,6 +54,7 @@ let destinationHandle = null;
 let editingGroupId = null;
 let draftGroupMemberIds = [];
 let modalGroupMode = 'interval';
+let modalFollowQueue = true;
 
 /* ============================================================
    Tema, avisos via toast, botões (i) e diálogos
@@ -104,7 +105,6 @@ function toast(message, kind = 'info', ms = 4200) {
 
 onEvent($('#toastClose'), 'click', hideToast);
 
-// Visibilidade do botão Galeria (e seu "i") apenas no Android
 function syncGalleryButtonVisibility() {
   const showGallery = Boolean(isAndroid);
   $$('.js-pick-gallery').forEach(el => {
@@ -116,7 +116,6 @@ function syncGalleryButtonVisibility() {
 }
 syncGalleryButtonVisibility();
 
-// Botões "i" exibindo a explicação no toast
 onEvent(document, 'click', e => {
   const infoBtn = e.target?.closest?.('.info-btn');
   if (!infoBtn) return;
@@ -180,7 +179,6 @@ function makeProgress(root) {
 const loadProgress = makeProgress($('#loadProgress'));
 const saveProgress = makeProgress($('#saveProgress'));
 
-// Detalhe do motor ExifTool (usado apenas em formatos que não são JPEG).
 setEngineListener(m => {
   let suffix = '';
   if (m.phase === 'download' && m.loaded < m.total) {
@@ -308,8 +306,16 @@ if (nextBtn) {
         goTo(4);
         break;
       case 4:
-        if (state.results) resetSession();
-        else await startExport();
+        if (state.results) {
+          const ok = await confirmDialog({
+            title: 'Iniciar nova sessão?',
+            text: 'A lista de fotos, os grupos e a prévia desta sessão serão descartados.',
+            okLabel: 'Nova sessão'
+          });
+          if (ok) resetSession();
+        } else {
+          await startExport();
+        }
         break;
     }
   };
@@ -340,7 +346,7 @@ function extractDateFromFilename(filename) {
 }
 
 /* ============================================================
-   Etapa 1 · Importar, agrupar e organizar cards na grade
+   Etapa 1 · Fila única baseada na grade, grupos e ordenação
    ============================================================ */
 function invalidatePreview() {
   state.preview = [];
@@ -367,27 +373,6 @@ function findGroupById(groupId) {
 
 function findGroupContainingItem(itemId) {
   return state.groups.find(g => g.memberIds.includes(itemId)) || null;
-}
-
-function addPhotoToGroup(photoId, groupId) {
-  const group = findGroupById(groupId);
-  if (!group) return false;
-  if (group.memberIds.includes(photoId)) return false;
-
-  // Se a foto já pertencia a outro grupo, remove do anterior primeiro
-  for (const g of state.groups) {
-    g.memberIds = g.memberIds.filter(id => id !== photoId);
-  }
-  state.groups = state.groups.filter(g => g.memberIds.length > 0);
-
-  group.memberIds.push(photoId);
-  state.entries = state.entries.filter(en => !(en.kind === 'photo' && en.id === photoId));
-  invalidatePreview();
-  renderGallery();
-  updateChrome();
-  const item = state.items.find(x => x.id === photoId);
-  toast(`"${item?.file.name || 'Foto'}" adicionada ao ${group.name}.`, 'ok');
-  return true;
 }
 
 function syncEntriesWithState() {
@@ -428,6 +413,64 @@ function syncEntriesWithState() {
   }
 
   state.entries = nextEntries;
+}
+
+// Expande a ordem visual da grade numa fila única de fotos (com grupos no lugar do seu cartão).
+function getQueueItems() {
+  syncEntriesWithState();
+  const byPhotoId = new Map(state.items.map(item => [item.id, item]));
+  const byGroupId = new Map(state.groups.map(group => [group.id, group]));
+  const queue = [];
+  const seen = new Set();
+
+  for (const entry of state.entries) {
+    if (entry.kind === 'group') {
+      const group = byGroupId.get(entry.id);
+      if (!group) continue;
+      for (const memberId of group.memberIds) {
+        const item = byPhotoId.get(memberId);
+        if (item && !seen.has(item.id)) {
+          seen.add(item.id);
+          queue.push({ item, group });
+        }
+      }
+    } else if (entry.kind === 'photo') {
+      const item = byPhotoId.get(entry.id);
+      if (item && !seen.has(item.id)) {
+        seen.add(item.id);
+        queue.push({ item, group: null });
+      }
+    }
+  }
+
+  for (const item of state.items) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      queue.push({ item, group: findGroupContainingItem(item.id) });
+    }
+  }
+
+  return queue;
+}
+
+function addPhotoToGroup(photoId, groupId) {
+  const group = findGroupById(groupId);
+  if (!group) return false;
+  if (group.memberIds.includes(photoId)) return false;
+
+  for (const g of state.groups) {
+    g.memberIds = g.memberIds.filter(id => id !== photoId);
+  }
+  state.groups = state.groups.filter(g => g.memberIds.length > 0);
+
+  group.memberIds.push(photoId);
+  state.entries = state.entries.filter(en => !(en.kind === 'photo' && en.id === photoId));
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  const item = state.items.find(x => x.id === photoId);
+  toast(`"${item?.file.name || 'Foto'}" adicionada ao ${group.name}.`, 'ok');
+  return true;
 }
 
 async function makeThumb(file) {
@@ -480,6 +523,8 @@ function dateLine(item) {
 }
 
 function formatGroupScheduleSummary(group) {
+  const followQueue = group.followQueue !== false;
+  if (followQueue) return 'Segue a fila';
   const startDt = parsePartsDateTime(group.startDate, group.startTime);
   const startLabel = startDt ? formatDate(startDt, true) : `${group.startDate} ${group.startTime}`;
   if (group.mode === 'window') {
@@ -577,7 +622,7 @@ function renderGallery() {
       name.className = 'photo-name';
       name.textContent = group.name;
       const date = document.createElement('div');
-      date.className = 'photo-date';
+      date.className = 'photo-date' + (group.followQueue !== false ? ' group-follow-badge' : '');
       date.textContent = formatGroupScheduleSummary(group);
       meta.append(name, date);
 
@@ -641,15 +686,12 @@ function renderGallery() {
   });
 }
 
-// Agrupar selecionadas em um card de grupo na grade
 function handleGroupSelected() {
   const chosen = state.items.filter(x => x.selected);
   if (!chosen.length) {
     toast('Selecione pelo menos 1 foto para criar um grupo.', 'error');
     return;
   }
-  // Sincroniza a grade antes de alterar a composição do grupo.
-  // O cartão do grupo ocupará a posição da primeira foto selecionada na ordem atual.
   syncEntriesWithState();
   const selectedIds = new Set(chosen.map(item => item.id));
   const firstSelectedEntry = state.entries.findIndex(entry => entry.kind === 'photo' && selectedIds.has(entry.id));
@@ -659,6 +701,7 @@ function handleGroupSelected() {
   const newGroup = {
     id: crypto.randomUUID(),
     name: `Grupo ${groupNumber}`,
+    followQueue: true,
     mode: state.dateMode,
     startDate: $('#startDate')?.value || defs.date,
     startTime: $('#startTime')?.value || defs.time,
@@ -677,7 +720,7 @@ function handleGroupSelected() {
         nextEntries.push({ kind: 'group', id: newGroup.id });
         groupInserted = true;
       }
-      return; // Fotos selecionadas passam a ser representadas pelo cartão do grupo.
+      return;
     }
     nextEntries.push(entry);
   });
@@ -698,10 +741,18 @@ onEvent(selGroupBtn, 'click', e => {
   handleGroupSelected();
 });
 
-function ungroupGroup(groupId) {
+async function ungroupGroup(groupId, { askConfirm = true } = {}) {
   const idx = state.groups.findIndex(g => g.id === groupId);
-  if (idx < 0) return;
+  if (idx < 0) return false;
   const group = state.groups[idx];
+  if (askConfirm) {
+    const ok = await confirmDialog({
+      title: `Desfazer "${group.name}"?`,
+      text: 'As fotos voltam a ficar soltas na grade na posição deste grupo.',
+      okLabel: 'Desfazer grupo'
+    });
+    if (!ok) return false;
+  }
   const entryIdx = state.entries.findIndex(en => en.kind === 'group' && en.id === groupId);
   const replacementEntries = group.memberIds.map(id => ({ kind: 'photo', id }));
   state.groups.splice(idx, 1);
@@ -712,9 +763,9 @@ function ungroupGroup(groupId) {
   renderGallery();
   updateChrome();
   toast(`Grupo "${group.name}" desfeito.`);
+  return true;
 }
 
-// Renderiza lista interna para mudar a posição das fotos dentro do grupo
 function renderGroupMembersList() {
   const ul = $('#groupMembersList');
   const summary = $('#groupMembersSummary');
@@ -785,7 +836,13 @@ function renderGroupMembersList() {
     remBtn.className = 'mini-move-btn remove';
     remBtn.textContent = '✕';
     remBtn.title = 'Tirar foto do grupo';
-    remBtn.onclick = () => {
+    remBtn.onclick = async () => {
+      const ok = await confirmDialog({
+        title: `Tirar "${item.file.name}" do grupo?`,
+        text: 'A foto voltará a aparecer como item separado na grade.',
+        okLabel: 'Tirar do grupo'
+      });
+      if (!ok) return;
       draftGroupMemberIds = draftGroupMemberIds.filter(x => x !== id);
       renderGroupMembersList();
     };
@@ -796,10 +853,19 @@ function renderGroupMembersList() {
   });
 }
 
-// Modal de configuração individual de cada grupo
 function syncGroupConfigModalMode() {
+  const followCheckbox = $('#groupFollowQueue');
+  if (followCheckbox) followCheckbox.checked = Boolean(modalFollowQueue);
+
+  const scheduleFields = $('#groupScheduleFields');
+  if (scheduleFields) {
+    scheduleFields.classList.toggle('group-config-locked', Boolean(modalFollowQueue));
+    scheduleFields.setAttribute('aria-disabled', String(Boolean(modalFollowQueue)));
+  }
+
   $$('#groupModeTabs button').forEach(btn => {
     btn.setAttribute('aria-checked', String(btn.dataset.gmode === modalGroupMode));
+    btn.disabled = Boolean(modalFollowQueue);
   });
   const isWin = modalGroupMode === 'window';
   const intField = $('#groupIntervalField');
@@ -808,8 +874,14 @@ function syncGroupConfigModalMode() {
   if (winFields) winFields.hidden = !isWin;
 }
 
+onEvent($('#groupFollowQueue'), 'change', e => {
+  modalFollowQueue = Boolean(e.target?.checked);
+  syncGroupConfigModalMode();
+});
+
 $$('#groupModeTabs button').forEach(btn => {
   btn.onclick = () => {
+    if (modalFollowQueue) return;
     modalGroupMode = btn.dataset.gmode;
     syncGroupConfigModalMode();
   };
@@ -821,6 +893,7 @@ function openGroupConfig(groupId) {
   if (!group || !dialog) return;
   editingGroupId = groupId;
   draftGroupMemberIds = [...group.memberIds];
+  modalFollowQueue = group.followQueue !== false;
   modalGroupMode = group.mode || 'interval';
   $('#groupConfigTitle').textContent = `Configurar ${group.name}`;
   $('#groupNameInput').value = group.name;
@@ -836,13 +909,14 @@ function openGroupConfig(groupId) {
 
 const groupUngroupBtn = $('#groupUngroupBtn');
 if (groupUngroupBtn) {
-  groupUngroupBtn.onclick = () => {
+  groupUngroupBtn.onclick = async () => {
     if (!editingGroupId) return;
     const targetId = editingGroupId;
+    const removed = await ungroupGroup(targetId, { askConfirm: true });
+    if (!removed) return;
     editingGroupId = null;
     draftGroupMemberIds = [];
     $('#groupConfigDialog')?.close();
-    ungroupGroup(targetId);
   };
 }
 
@@ -864,36 +938,38 @@ onEvent(groupConfigForm, 'submit', e => {
 
   const startDate = $('#groupStartDate')?.value;
   const startTime = $('#groupStartTime')?.value;
-  if (!startDate || !startTime) {
-    toast('Informe data e hora iniciais válidas para o grupo.', 'error');
-    return;
-  }
-
-  if (modalGroupMode === 'window') {
-    const endDate = $('#groupEndDate')?.value || startDate;
-    const endTime = $('#groupEndTime')?.value || startTime;
-    const s = parsePartsDateTime(startDate, startTime);
-    const en = parsePartsDateTime(endDate, endTime);
-    if (!s || !en || en < s) {
-      toast('No modo Início e fim, o horário final deve ser igual ou posterior ao inicial.', 'error');
+  if (!modalFollowQueue) {
+    if (!startDate || !startTime) {
+      toast('Informe data e hora iniciais válidas para o grupo.', 'error');
       return;
     }
-    group.endDate = endDate;
-    group.endTime = endTime;
-  } else {
-    const mins = Number($('#groupIntervalMin')?.value);
-    if (!Number.isFinite(mins) || mins < 0) {
-      toast('O intervalo deve ser um número igual ou maior que zero.', 'error');
-      return;
+    if (modalGroupMode === 'window') {
+      const endDate = $('#groupEndDate')?.value || startDate;
+      const endTime = $('#groupEndTime')?.value || startTime;
+      const s = parsePartsDateTime(startDate, startTime);
+      const en = parsePartsDateTime(endDate, endTime);
+      if (!s || !en || en < s) {
+        toast('No modo Início e fim, o horário final deve ser igual ou posterior ao inicial.', 'error');
+        return;
+      }
+      group.endDate = endDate;
+      group.endTime = endTime;
+    } else {
+      const mins = Number($('#groupIntervalMin')?.value);
+      if (!Number.isFinite(mins) || mins < 0) {
+        toast('O intervalo deve ser um número igual ou maior que zero.', 'error');
+        return;
+      }
+      group.intervalMin = mins;
     }
-    group.intervalMin = mins;
   }
 
   const removedFromGroup = group.memberIds.filter(id => !draftGroupMemberIds.includes(id));
   group.name = ($('#groupNameInput')?.value || '').trim() || group.name;
+  group.followQueue = Boolean(modalFollowQueue);
   group.mode = modalGroupMode;
-  group.startDate = startDate;
-  group.startTime = startTime;
+  if (startDate) group.startDate = startDate;
+  if (startTime) group.startTime = startTime;
   group.memberIds = [...draftGroupMemberIds];
 
   if (group.memberIds.length === 0) {
@@ -915,7 +991,6 @@ onEvent(groupConfigForm, 'submit', e => {
   toast(`Configuração do ${group.name} salva.`, 'ok');
 });
 
-// Arrastar foto individual para cima de um grupo para colocá-la dentro dele
 (function setupDropPhotoIntoGroup() {
   const gallery = $('#gallery');
   if (!gallery) return;
@@ -970,7 +1045,6 @@ onEvent(groupConfigForm, 'submit', e => {
   });
 })();
 
-// Toque curto: abre opções do grupo ou visualiza foto; toque longo em foto seleciona.
 (function setupGalleryGestures() {
   const gallery = $('#gallery');
   if (!gallery) return;
@@ -1089,17 +1163,53 @@ enableReorder($('#gallery'), (orderIds, focusId) => {
   $(`.photo[data-id="${focusId}"] .grip`)?.focus({ preventScroll: true });
 });
 
+let currentSortValue = 'manual';
 const sortEl = $('#sort');
 if (sortEl) {
-  sortEl.onchange = e => {
+  sortEl.onchange = async e => {
     const v = e.target.value;
+    if (v === currentSortValue) return;
+
+    if (state.items.length > 1) {
+      const hasGroups = state.groups.length > 0;
+      const ok = await confirmDialog({
+        title: 'Reordenar a fila?',
+        text: hasGroups
+          ? 'A ordem atual da grade será substituída. Grupos permanecem como cartões na posição correspondente às suas fotos.'
+          : 'A ordem atual das fotos na grade será substituída pela ordenação escolhida.',
+        okLabel: 'Ordenar'
+      });
+      if (!ok) {
+        e.target.value = currentSortValue;
+        return;
+      }
+    }
+
+    currentSortValue = v;
     const byName = (a, b) => a.file.name.localeCompare(b.file.name, 'pt-BR', { numeric: true });
     const byDate = (a, b) => (a.metadataDate || '\uffff').localeCompare(b.metadataDate || '\uffff');
-    if (v === 'name-asc') state.items.sort(byName);
-    if (v === 'name-desc') state.items.sort((a, b) => byName(b, a));
-    if (v === 'date-asc') state.items.sort(byDate);
-    if (v === 'date-desc') state.items.sort((a, b) => byDate(b, a));
-    state.entries = [];
+    const sortedItems = [...state.items];
+    if (v === 'name-asc') sortedItems.sort(byName);
+    if (v === 'name-desc') sortedItems.sort((a, b) => byName(b, a));
+    if (v === 'date-asc') sortedItems.sort(byDate);
+    if (v === 'date-desc') sortedItems.sort((a, b) => byDate(b, a));
+
+    // Constrói state.entries respeitando a posição da primeira foto de cada grupo na lista ordenada.
+    const nextEntries = [];
+    const insertedGroupIds = new Set();
+    for (const item of sortedItems) {
+      const grp = findGroupContainingItem(item.id);
+      if (grp) {
+        if (!insertedGroupIds.has(grp.id)) {
+          insertedGroupIds.add(grp.id);
+          nextEntries.push({ kind: 'group', id: grp.id });
+        }
+      } else {
+        nextEntries.push({ kind: 'photo', id: item.id });
+      }
+    }
+    state.items = sortedItems;
+    state.entries = nextEntries;
     invalidatePreview();
     renderGallery();
     updateChrome();
@@ -1182,6 +1292,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
   }
 
   invalidatePreview();
+  currentSortValue = 'manual';
   if ($('#sort')) $('#sort').value = 'manual';
   state.loading = true;
   renderGallery();
@@ -1309,7 +1420,7 @@ $$('.js-pick-folder').forEach(button => {
 });
 
 /* ============================================================
-   Etapa 2 · Datas (geral + por grupo)
+   Etapa 2 · Cálculo de datas na fila + resumo corrigido
    ============================================================ */
 let endDateTouched = false;
 (function initDates() {
@@ -1343,8 +1454,8 @@ function syncMode() {
   if (winBlock) winBlock.hidden = !windowMode;
   if (help) {
     help.textContent = windowMode
-      ? 'Informe o horário da primeira e da última foto. O app distribui as demais em intervalos iguais.'
-      : 'Informe o horário da primeira foto e quanto tempo separa uma foto da outra.';
+      ? 'Informe o horário da primeira e da última foto que seguem a fila. O app distribui as demais em intervalos iguais.'
+      : 'Informe o horário inicial e o intervalo da série geral; fotos e grupos com "Seguir ordem da fila" avançam no mesmo contador.';
   }
 }
 
@@ -1419,11 +1530,64 @@ function buildSchedule(count) {
   );
 }
 
+// Calcula a prévia completa seguindo exatamente a ordem da fila (state.entries + memberIds).
+function evaluateQueuePreview() {
+  const queue = getQueueItems();
+  const followingQueue = queue.filter(({ group }) => !group || group.followQueue !== false);
+  const baseSchedule = buildSchedule(followingQueue.length);
+  if (baseSchedule.error) return { error: baseSchedule.error };
+
+  const dateById = new Map();
+  let anySeconds = baseSchedule.windowMode || baseSchedule.dates.some(d => d.getSeconds() !== 0);
+
+  followingQueue.forEach(({ item }, idx) => {
+    dateById.set(item.id, baseSchedule.dates[idx]);
+  });
+
+  // Agrupa membros de grupos com followQueue === false mantendo a ordem de aparição na fila.
+  const detachedGroups = [];
+  const seenDetached = new Set();
+  for (const { group } of queue) {
+    if (group && group.followQueue === false && !seenDetached.has(group.id)) {
+      seenDetached.add(group.id);
+      const orderedMembers = group.memberIds.filter(id => queue.some(q => q.item.id === id));
+      detachedGroups.push({ group, memberIds: orderedMembers });
+    }
+  }
+
+  for (const { group, memberIds } of detachedGroups) {
+    const gSched = computeSeriesForConfig(group, memberIds.length);
+    if (gSched.error) return { error: `${group.name}: ${gSched.error}` };
+    if (gSched.windowMode || gSched.dates.some(d => d.getSeconds() !== 0)) anySeconds = true;
+    memberIds.forEach((itemId, idx) => {
+      dateById.set(itemId, gSched.dates[idx]);
+    });
+  }
+
+  const fallbackNow = new Date();
+  const preview = queue.map(({ item, group }) => {
+    const missingSourceDate = !item.metadataDate;
+    const rawDate = dateById.get(item.id) || fallbackNow;
+    return {
+      id: item.id,
+      date: rawDate,
+      missingSourceDate,
+      groupId: group ? group.id : null
+    };
+  });
+
+  return {
+    preview,
+    baseSchedule,
+    followingCount: followingQueue.length,
+    detachedGroupCount: detachedGroups.length,
+    anySeconds
+  };
+}
+
 function refreshTimeline() {
   const box = $('#timeline');
   if (!box) return;
-  const n = state.items.length;
-  const schedule = buildSchedule(n);
   box.replaceChildren();
   const addRow = (label, value, warn = false) => {
     const row = document.createElement('div');
@@ -1435,95 +1599,134 @@ function refreshTimeline() {
     row.append(a, b);
     box.append(row);
   };
-  if (schedule.error) {
+
+  const evalRes = evaluateQueuePreview();
+  if (evalRes.error) {
     const row = document.createElement('div');
     row.className = 'sum-row sum-warn';
-    row.textContent = schedule.error;
+    row.textContent = evalRes.error;
     box.append(row);
     return;
   }
-  const seconds = schedule.windowMode || schedule.dates.some(d => d.getSeconds() !== 0);
-  const first = schedule.dates[0];
-  const last = schedule.dates[schedule.dates.length - 1];
-  addRow('Primeira foto', formatDate(first, seconds));
-  addRow('Última foto', formatDate(last, seconds));
-  if (n > 1) {
-    addRow(schedule.windowMode ? 'Intervalo calculado' : 'Intervalo', schedule.stepMs ? `${formatStep(schedule.stepMs)} entre fotos` : 'mesmo horário');
-    addRow('Duração total', last - first > 0 ? formatDuration(last - first) : '—');
+
+  const { preview, baseSchedule, followingCount, detachedGroupCount, anySeconds } = evalRes;
+  const followingDates = preview
+    .filter(p => !p.groupId || findGroupById(p.groupId)?.followQueue !== false)
+    .map(p => p.date);
+  const first = followingDates[0] || baseSchedule.dates[0];
+  const last = followingDates[followingDates.length - 1] || baseSchedule.dates[baseSchedule.dates.length - 1];
+
+  if (followingCount > 0 && first && last) {
+    addRow('Primeira da série geral', formatDate(first, anySeconds));
+    addRow('Última da série geral', formatDate(last, anySeconds));
+    if (followingCount > 1) {
+      addRow(
+        baseSchedule.windowMode ? 'Intervalo calculado' : 'Intervalo',
+        baseSchedule.stepMs ? `${formatStep(baseSchedule.stepMs)} entre fotos` : 'mesmo horário'
+      );
+      addRow('Duração da série geral', last - first > 0 ? formatDuration(last - first) : '—');
+    }
+  } else {
+    addRow('Série geral', 'nenhuma foto seguindo a fila');
   }
-  addRow('Fotos', String(n));
-  if (state.groups.length > 0) {
-    addRow('Grupos ativos', `${state.groups.length} com intervalo próprio`);
+
+  addRow('Fotos na série geral', `${followingCount} de ${state.items.length}`);
+  if (detachedGroupCount > 0) {
+    addRow(
+      'Grupos com série própria',
+      `${detachedGroupCount} fora da contagem geral`,
+      true
+    );
   }
-  if (schedule.sameTime > 0) {
+  if (baseSchedule.sameTime > 0) {
     addRow('Atenção', 'algumas fotos ficam com o mesmo horário (menos de 1 s entre elas)', true);
   }
-  if (schedule.windowMode && n === 1) {
-    addRow('Atenção', 'com uma só foto, vale apenas o horário inicial', true);
+  if (baseSchedule.windowMode && followingCount === 1) {
+    addRow('Atenção', 'com uma só foto na série geral, vale apenas o horário inicial', true);
   }
 }
 
 function computePreview() {
-  const ungrouped = getUngroupedItems();
-  const baseSchedule = buildSchedule(ungrouped.length);
-  if (baseSchedule.error) {
-    toast(baseSchedule.error, 'error');
+  const evalRes = evaluateQueuePreview();
+  if (evalRes.error) {
+    toast(evalRes.error, 'error');
     return false;
   }
-
-  const dateById = new Map();
-  let anySeconds = baseSchedule.windowMode || baseSchedule.dates.some(d => d.getSeconds() !== 0);
-
-  ungrouped.forEach((item, idx) => {
-    dateById.set(item.id, baseSchedule.dates[idx]);
-  });
-
-  for (const group of state.groups) {
-    const gSched = computeSeriesForConfig(group, group.memberIds.length);
-    if (gSched.error) {
-      toast(`${group.name}: ${gSched.error}`, 'error');
-      return false;
-    }
-    if (gSched.windowMode || gSched.dates.some(d => d.getSeconds() !== 0)) anySeconds = true;
-    group.memberIds.forEach((itemId, idx) => {
-      dateById.set(itemId, gSched.dates[idx]);
-    });
-  }
-
-  state.showSeconds = anySeconds;
-  state.preview = state.items.map(item => ({
-    id: item.id,
-    date: dateById.get(item.id) || new Date()
-  }));
+  state.showSeconds = evalRes.anySeconds;
+  state.preview = evalRes.preview.map(({ id, date, missingSourceDate }) => ({ id, date, missingSourceDate }));
   return true;
 }
 
 /* ============================================================
-   Etapa 3 · Revisar (antes → depois)
+   Etapa 3 · Revisar (na ordem da fila, faixa real e avisos)
    ============================================================ */
+function findDuplicateTimestamps(previewList) {
+  const counts = new Map();
+  for (const entry of previewList) {
+    const ts = entry.date instanceof Date ? entry.date.getTime() : NaN;
+    if (!Number.isFinite(ts)) continue;
+    counts.set(ts, (counts.get(ts) || 0) + 1);
+  }
+  const repeatedDates = [];
+  for (const [ts, count] of counts.entries()) {
+    if (count > 1) repeatedDates.push(new Date(ts));
+  }
+  repeatedDates.sort((a, b) => a - b);
+  return repeatedDates;
+}
+
 function renderReview() {
   if (state.preview.length !== state.items.length) computePreview();
-  const previewById = new Map(state.preview.map(p => [p.id, p.date]));
+  const itemById = new Map(state.items.map(item => [item.id, item]));
   const list = $('#reviewList');
   if (!list) return;
   list.replaceChildren();
-  const first = state.preview[0]?.date;
-  const last = state.preview[state.preview.length - 1]?.date;
+
+  const validDates = state.preview.map(p => p.date).filter(d => d instanceof Date && !Number.isNaN(d.getTime()));
+  let minDate = null;
+  let maxDate = null;
+  for (const d of validDates) {
+    if (!minDate || d < minDate) minDate = d;
+    if (!maxDate || d > maxDate) maxDate = d;
+  }
+
   const sumEl = $('#reviewSummary');
   if (sumEl) {
-    sumEl.textContent = `${plural(state.items.length, 'foto', 'fotos')} · de ${formatDate(first, state.showSeconds)} a ${formatDate(last, state.showSeconds)}`;
+    const rangeText =
+      minDate && maxDate
+        ? ` · de ${formatDate(minDate, state.showSeconds)} a ${formatDate(maxDate, state.showSeconds)}`
+        : '';
+    sumEl.textContent = `${plural(state.preview.length, 'foto', 'fotos')}${rangeText}`;
+  }
+
+  const notices = [];
+  const duplicates = findDuplicateTimestamps(state.preview);
+  if (duplicates.length > 0) {
+    const sample = duplicates.slice(0, 3).map(d => formatDate(d, state.showSeconds)).join(', ');
+    const more = duplicates.length > 3 ? ` (+${duplicates.length - 3})` : '';
+    notices.push(`Horários repetidos detectados (${duplicates.length} ${duplicates.length === 1 ? 'horário coincide' : 'horários coincidem'}): ${sample}${more}.`);
+  }
+
+  const missingOriginCount = state.preview.filter(p => p.missingSourceDate).length;
+  if (missingOriginCount > 0) {
+    notices.push(`${plural(missingOriginCount, 'foto não possui', 'fotos não possuem')} data na origem (EXIF ou nome do arquivo).`);
   }
 
   const slow = state.items.filter(x => !isJpeg(x)).length;
-  const notice = $('#reviewNotice');
-  if (notice) {
-    notice.hidden = !slow;
-    if (slow) {
-      notice.textContent = `${plural(slow, 'arquivo não é', 'arquivos não são')} JPEG e usa${slow === 1 ? '' : 'm'} um motor mais lento (a primeira gravação pode levar alguns minutos).`;
-    }
+  if (slow > 0) {
+    notices.push(`${plural(slow, 'arquivo não é', 'arquivos não são')} JPEG e usa${slow === 1 ? '' : 'm'} um motor mais lento (a primeira gravação pode levar alguns minutos).`);
   }
 
-  state.items.forEach((item, i) => {
+  const notice = $('#reviewNotice');
+  if (notice) {
+    notice.hidden = notices.length === 0;
+    notice.innerHTML = notices.map(msg => `<div>${msg}</div>`).join('');
+  }
+
+  state.preview.forEach((entry, i) => {
+    const item = itemById.get(entry.id);
+    if (!item) return;
+
     const li = document.createElement('li');
     li.className = 'review-item';
 
@@ -1554,7 +1757,7 @@ function renderReview() {
     arrow.setAttribute('aria-label', 'passa a ser');
     const fresh = document.createElement('span');
     fresh.className = 'new';
-    fresh.textContent = formatDate(previewById.get(item.id) || new Date(), state.showSeconds);
+    fresh.textContent = formatDate(entry.date, state.showSeconds);
     dates.append(old, arrow, fresh);
 
     info.append(name, dates);
@@ -1564,7 +1767,7 @@ function renderReview() {
 }
 
 /* ============================================================
-   Etapa 4 · Salvar
+   Etapa 4 · Salvar (seguindo a fila)
    ============================================================ */
 $$('input[name="mode"]').forEach(radio =>
   onEvent(radio, 'change', () => {
@@ -1721,15 +1924,23 @@ async function downloadCopy(item, date, onStage) {
   return { savedAs: a.download, confirmed: result.date };
 }
 
+function getOrderedExportPairs() {
+  if (state.preview.length !== state.items.length) computePreview();
+  const itemById = new Map(state.items.map(item => [item.id, item]));
+  return state.preview
+    .map(p => ({ item: itemById.get(p.id), date: p.date }))
+    .filter(pair => Boolean(pair.item));
+}
+
 async function exportCopies(results) {
-  const total = state.items.length;
+  const pairs = getOrderedExportPairs();
+  const total = pairs.length;
   const stages = destinationHandle
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
     : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'enviando para download'] };
 
   for (let i = 0; i < total; i++) {
-    const item = state.items[i];
-    const date = state.preview[i].date;
+    const { item, date } = pairs[i];
     const onStage = stage => {
       const [fraction, text] = stages[stage] || [0, stage];
       saveProgress.set((i + fraction) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — ${text}`);
@@ -1747,10 +1958,10 @@ async function exportCopies(results) {
 }
 
 async function exportReplace(results) {
-  const total = state.items.length;
+  const pairs = getOrderedExportPairs();
+  const total = pairs.length;
   for (let i = 0; i < total; i++) {
-    const item = state.items[i];
-    const date = state.preview[i].date;
+    const { item, date } = pairs[i];
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     let backup = null;
     try {
@@ -1964,6 +2175,7 @@ function resetSession() {
   state.results = null;
   state.maxStep = 1;
   state.exporting = false;
+  currentSortValue = 'manual';
   if ($('#sort')) $('#sort').value = 'manual';
   showSaveForm();
   renderGallery();
