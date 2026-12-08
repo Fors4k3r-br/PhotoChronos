@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="./src/css/style.css">
-<title>PhotoChronos · v0.6.9</title>
+<title>PhotoChronos · v0.6.11</title>
 </head>
 <body>
 <div id="bootError" class="boot-error" hidden role="alert">
@@ -228,7 +228,7 @@
 
   <footer class="app-footer">
     <p><strong>Privacidade:</strong> as fotos são processadas no próprio aparelho e não são enviadas a nenhum servidor.</p>
-    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.9</span></p>
+    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.11</span></p>
   </footer>
 </main>
 
@@ -262,22 +262,31 @@
       <label for="groupNameInput">Nome do grupo</label>
       <input id="groupNameInput" type="text" maxlength="60" placeholder="Ex.: Passeio da manhã">
     </div>
-    <div class="segmented" id="groupModeTabs" role="radiogroup" aria-label="Modo de horário do grupo">
-      <button type="button" role="radio" data-gmode="interval" aria-checked="true">Intervalo fixo</button>
-      <button type="button" role="radio" data-gmode="window" aria-checked="false">Início e fim</button>
-    </div>
-    <div class="field-row">
-      <div class="field"><label for="groupStartDate">Data inicial</label><input id="groupStartDate" type="date" required></div>
-      <div class="field"><label for="groupStartTime">Hora inicial</label><input id="groupStartTime" type="time" step="1" value="12:00:00" required></div>
-    </div>
-    <div id="groupIntervalField" class="field">
-      <label for="groupIntervalMin">Intervalo entre fotos (minutos)</label>
-      <input id="groupIntervalMin" type="number" min="0" step="1" inputmode="numeric" value="5">
-    </div>
-    <div id="groupWindowFields" hidden>
+    <label class="option-card compact-toggle" for="groupFollowQueue">
+      <input id="groupFollowQueue" type="checkbox">
+      <span class="option-body">
+        <span class="option-title">Seguir ordem da fila</span>
+        <small class="muted">Entra na contagem geral da Etapa 2 na posição deste grupo.</small>
+      </span>
+    </label>
+    <div id="groupScheduleFields">
+      <div class="segmented" id="groupModeTabs" role="radiogroup" aria-label="Modo de horário do grupo">
+        <button type="button" role="radio" data-gmode="interval" aria-checked="true">Intervalo fixo</button>
+        <button type="button" role="radio" data-gmode="window" aria-checked="false">Início e fim</button>
+      </div>
       <div class="field-row">
-        <div class="field"><label for="groupEndDate">Data final</label><input id="groupEndDate" type="date"></div>
-        <div class="field"><label for="groupEndTime">Hora final</label><input id="groupEndTime" type="time" step="1" value="13:00:00"></div>
+        <div class="field"><label for="groupStartDate">Data inicial</label><input id="groupStartDate" type="date" required></div>
+        <div class="field"><label for="groupStartTime">Hora inicial</label><input id="groupStartTime" type="time" step="1" value="12:00:00" required></div>
+      </div>
+      <div id="groupIntervalField" class="field">
+        <label for="groupIntervalMin">Intervalo entre fotos (minutos)</label>
+        <input id="groupIntervalMin" type="number" min="0" step="1" inputmode="numeric" value="5">
+      </div>
+      <div id="groupWindowFields" hidden>
+        <div class="field-row">
+          <div class="field"><label for="groupEndDate">Data final</label><input id="groupEndDate" type="date"></div>
+          <div class="field"><label for="groupEndTime">Hora final</label><input id="groupEndTime" type="time" step="1" value="13:00:00"></div>
+        </div>
       </div>
     </div>
 
