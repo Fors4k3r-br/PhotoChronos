@@ -5,10 +5,15 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.7';
+const APP_VERSION = 'v0.6.8';
 
-const $ = (s, root = document) => root.querySelector(s);
-const $$ = (s, root = document) => [...root.querySelectorAll(s)];
+const $ = (s, root = document) => (root ? root.querySelector(s) : null);
+const $$ = (s, root = document) => (root ? [...root.querySelectorAll(s)] : []);
+
+function onEvent(target, eventName, handler, options) {
+  if (!target || typeof target.addEventListener !== 'function') return;
+  target.addEventListener(eventName, handler, options);
+}
 
 const allowed = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp']);
 const ext = n => (n.split('.').pop() || '').toLowerCase();
@@ -47,6 +52,7 @@ const state = {
 
 let destinationHandle = null;
 let editingGroupId = null;
+let draftGroupMemberIds = [];
 let modalGroupMode = 'interval';
 
 /* ============================================================
@@ -62,19 +68,27 @@ function safeStorage(action, key, value) {
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  $('meta[name="theme-color"]').content = theme === 'dark' ? '#0d1420' : '#172033';
+  const metaTheme = $('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.content = theme === 'dark' ? '#0d1420' : '#172033';
 }
 applyTheme(safeStorage('get', 'theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-$('#themeBtn').onclick = () => {
-  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  applyTheme(next);
-  safeStorage('set', 'theme', next);
-};
-$('#appVersion').textContent = APP_VERSION;
+
+const themeBtn = $('#themeBtn');
+if (themeBtn) {
+  themeBtn.onclick = () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    safeStorage('set', 'theme', next);
+  };
+}
+
+const verEl = $('#appVersion');
+if (verEl) verEl.textContent = APP_VERSION;
 
 let toastTimer;
 function toast(message, kind = 'info', ms = 4200) {
   const el = $('#toast');
+  if (!el) return;
   el.textContent = message;
   el.className = `toast show ${kind}`;
   clearTimeout(toastTimer);
@@ -94,8 +108,8 @@ function syncGalleryButtonVisibility() {
 syncGalleryButtonVisibility();
 
 // Botões "i" exibindo a explicação no toast
-document.addEventListener('click', e => {
-  const infoBtn = e.target.closest('.info-btn');
+onEvent(document, 'click', e => {
+  const infoBtn = e.target?.closest?.('.info-btn');
   if (!infoBtn) return;
   e.preventDefault();
   e.stopPropagation();
@@ -106,11 +120,15 @@ document.addEventListener('click', e => {
 function confirmDialog({ title, text, okLabel }) {
   return new Promise(resolve => {
     const dialog = $('#confirmDialog');
+    if (!dialog || typeof dialog.showModal !== 'function') {
+      resolve(window.confirm(`${title}\n\n${text}`));
+      return;
+    }
     $('#confirmTitle').textContent = title;
     $('#confirmText').textContent = text;
     $('#confirmOk').textContent = okLabel;
     dialog.returnValue = 'cancel';
-    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true });
+    onEvent(dialog, 'close', () => resolve(dialog.returnValue === 'ok'), { once: true });
     dialog.showModal();
   });
 }
@@ -125,20 +143,24 @@ function makeProgress(root) {
   const api = {
     base: '',
     suffix: '',
-    visible: () => !root.hidden,
+    visible: () => Boolean(root && !root.hidden),
     set(fraction, text) {
+      if (!root) return;
       api.base = text;
       const value = Math.max(0, Math.min(100, Math.round(fraction * 100)));
       root.hidden = false;
-      label.textContent = text + api.suffix;
-      pct.textContent = `${value}%`;
-      bar.style.width = `${value}%`;
-      bar.classList.toggle('done', value >= 100);
+      if (label) label.textContent = text + api.suffix;
+      if (pct) pct.textContent = `${value}%`;
+      if (bar) {
+        bar.style.width = `${value}%`;
+        bar.classList.toggle('done', value >= 100);
+      }
     },
     refresh() {
-      label.textContent = api.base + api.suffix;
+      if (root && label) label.textContent = api.base + api.suffix;
     },
     hide(delay = 0) {
+      if (!root) return;
       setTimeout(() => {
         root.hidden = true;
       }, delay);
@@ -168,8 +190,6 @@ setEngineListener(m => {
 /* ============================================================
    Navegação entre etapas
    ============================================================ */
-const STEP_COUNT = 4;
-
 function goTo(step, { scroll = true } = {}) {
   state.step = step;
   state.maxStep = Math.max(state.maxStep, step);
@@ -190,20 +210,26 @@ function updateChrome() {
     const dot = $('.dot', li);
     li.classList.toggle('active', n === state.step);
     li.classList.toggle('done', n < state.step);
-    dot.textContent = n < state.step ? '✓' : String(n);
-    button.disabled = Boolean(state.exporting || n > state.maxStep || (state.results && n < 4));
-    if (n === state.step) button.setAttribute('aria-current', 'step');
-    else button.removeAttribute('aria-current');
+    if (dot) dot.textContent = n < state.step ? '✓' : String(n);
+    if (button) {
+      button.disabled = Boolean(state.exporting || n > state.maxStep || (state.results && n < 4));
+      if (n === state.step) button.setAttribute('aria-current', 'step');
+      else button.removeAttribute('aria-current');
+    }
   });
 
   const back = $('#backBtn');
   const next = $('#nextBtn');
+  if (!back || !next) return;
   back.hidden = state.step === 1;
   back.disabled = false;
   next.disabled = false;
   back.textContent = 'Voltar';
 
-  $('#t4').textContent = state.results ? 'Resultado' : state.exporting ? 'Salvando as fotos' : 'Como deseja salvar?';
+  const t4 = $('#t4');
+  if (t4) {
+    t4.textContent = state.results ? 'Resultado' : state.exporting ? 'Salvando as fotos' : 'Como deseja salvar?';
+  }
   const count = state.items.length;
   switch (state.step) {
     case 1:
@@ -242,37 +268,43 @@ $$('.stepper button').forEach(button => {
   };
 });
 
-$('#backBtn').onclick = () => {
-  if (state.exporting) return;
-  if (state.step === 4 && state.results) {
-    state.results = null;
-    showSaveForm();
-    updateChrome();
-    return;
-  }
-  goTo(state.step - 1);
-};
+const backBtn = $('#backBtn');
+if (backBtn) {
+  backBtn.onclick = () => {
+    if (state.exporting) return;
+    if (state.step === 4 && state.results) {
+      state.results = null;
+      showSaveForm();
+      updateChrome();
+      return;
+    }
+    goTo(state.step - 1);
+  };
+}
 
-$('#nextBtn').onclick = async () => {
-  switch (state.step) {
-    case 1:
-      if (state.loading) return toast('Aguarde o carregamento das fotos terminar.');
-      if (!state.items.length) return toast('Adicione ao menos uma foto.', 'error');
-      goTo(2);
-      break;
-    case 2:
-      if (!computePreview()) return;
-      goTo(3);
-      break;
-    case 3:
-      goTo(4);
-      break;
-    case 4:
-      if (state.results) resetSession();
-      else await startExport();
-      break;
-  }
-};
+const nextBtn = $('#nextBtn');
+if (nextBtn) {
+  nextBtn.onclick = async () => {
+    switch (state.step) {
+      case 1:
+        if (state.loading) return toast('Aguarde o carregamento das fotos terminar.');
+        if (!state.items.length) return toast('Adicione ao menos uma foto.', 'error');
+        goTo(2);
+        break;
+      case 2:
+        if (!computePreview()) return;
+        goTo(3);
+        break;
+      case 3:
+        goTo(4);
+        break;
+      case 4:
+        if (state.results) resetSession();
+        else await startExport();
+        break;
+    }
+  };
+}
 
 /* ============================================================
    Extração de data de apoio pelo nome do arquivo (quando sem EXIF)
@@ -326,6 +358,27 @@ function findGroupById(groupId) {
 
 function findGroupContainingItem(itemId) {
   return state.groups.find(g => g.memberIds.includes(itemId)) || null;
+}
+
+function addPhotoToGroup(photoId, groupId) {
+  const group = findGroupById(groupId);
+  if (!group) return false;
+  if (group.memberIds.includes(photoId)) return false;
+
+  // Se a foto já pertencia a outro grupo, remove do anterior primeiro
+  for (const g of state.groups) {
+    g.memberIds = g.memberIds.filter(id => id !== photoId);
+  }
+  state.groups = state.groups.filter(g => g.memberIds.length > 0);
+
+  group.memberIds.push(photoId);
+  state.entries = state.entries.filter(en => !(en.kind === 'photo' && en.id === photoId));
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  const item = state.items.find(x => x.id === photoId);
+  toast(`"${item?.file.name || 'Foto'}" adicionada ao ${group.name}.`, 'ok');
+  return true;
 }
 
 function syncEntriesWithState() {
@@ -389,6 +442,7 @@ function setThumb(item) {
   const card = $(`.photo[data-id="${item.id}"]`);
   if (!card) return;
   const box = $('.thumb', card);
+  if (!box) return;
   box.classList.remove('loading');
   if (item.thumb) {
     let img = $('img', box);
@@ -429,19 +483,26 @@ function formatGroupScheduleSummary(group) {
 
 function renderGallery() {
   const hasItems = state.items.length > 0;
-  $('#emptyState').hidden = hasItems;
-  $('#listArea').hidden = !hasItems;
-  $('#count').textContent = plural(state.items.length, 'foto', 'fotos');
+  const emptyEl = $('#emptyState');
+  const listEl = $('#listArea');
+  const countEl = $('#count');
+  if (emptyEl) emptyEl.hidden = hasItems;
+  if (listEl) listEl.hidden = !hasItems;
+  if (countEl) countEl.textContent = plural(state.items.length, 'foto', 'fotos');
   syncGalleryButtonVisibility();
   syncEntriesWithState();
 
   const selected = state.items.filter(x => x.selected);
   const selecting = selected.length > 0;
-  $('#selectionBar').hidden = !selecting;
-  $('#listToolbar').hidden = selecting;
-  $('#selCount').textContent = selected.length === 1 ? '1 selecionada' : `${selected.length} selecionadas`;
+  const selBar = $('#selectionBar');
+  const toolbar = $('#listToolbar');
+  const selCount = $('#selCount');
+  if (selBar) selBar.hidden = !selecting;
+  if (toolbar) toolbar.hidden = selecting;
+  if (selCount) selCount.textContent = selected.length === 1 ? '1 selecionada' : `${selected.length} selecionadas`;
 
   const gallery = $('#gallery');
+  if (!gallery) return;
   gallery.classList.toggle('selecting', selecting);
   gallery.replaceChildren();
 
@@ -584,11 +645,11 @@ function handleGroupSelected() {
     id: crypto.randomUUID(),
     name: `Grupo ${groupNumber}`,
     mode: state.dateMode,
-    startDate: $('#startDate').value || defs.date,
-    startTime: $('#startTime').value || defs.time,
+    startDate: $('#startDate')?.value || defs.date,
+    startTime: $('#startTime')?.value || defs.time,
     intervalMin: Math.max(0, selectedInterval() || 5),
-    endDate: $('#endDate').value || defs.date,
-    endTime: $('#endTime').value || '13:00:00',
+    endDate: $('#endDate')?.value || defs.date,
+    endTime: $('#endTime')?.value || '13:00:00',
     memberIds: chosen.map(item => item.id)
   };
   state.groups.push(newGroup);
@@ -599,7 +660,8 @@ function handleGroupSelected() {
   toast(`${newGroup.name} criado com ${plural(chosen.length, 'foto', 'fotos')}. Clique nele para configurar.`, 'ok');
 }
 
-$('#selGroupBtn').addEventListener('click', e => {
+const selGroupBtn = $('#selGroupBtn');
+onEvent(selGroupBtn, 'click', e => {
   e.preventDefault();
   e.stopPropagation();
   handleGroupSelected();
@@ -621,14 +683,98 @@ function ungroupGroup(groupId) {
   toast(`Grupo "${group.name}" desfeito.`);
 }
 
+// Renderiza lista interna para mudar a posição das fotos dentro do grupo
+function renderGroupMembersList() {
+  const ul = $('#groupMembersList');
+  const summary = $('#groupMembersSummary');
+  if (!ul) return;
+  ul.replaceChildren();
+
+  const byId = new Map(state.items.map(x => [x.id, x]));
+  const validIds = draftGroupMemberIds.filter(id => byId.has(id));
+  draftGroupMemberIds = validIds;
+
+  if (summary) {
+    summary.textContent = `${plural(validIds.length, 'foto no grupo', 'fotos no grupo')}. Use ↑ e ↓ para alterar a ordem.`;
+  }
+
+  validIds.forEach((id, idx) => {
+    const item = byId.get(id);
+    if (!item) return;
+    const li = document.createElement('li');
+    li.className = 'group-order-row';
+
+    const thumb = document.createElement('div');
+    thumb.className = 'group-order-thumb';
+    if (item.thumb) {
+      const img = document.createElement('img');
+      img.src = item.thumb;
+      img.alt = '';
+      img.decoding = 'async';
+      thumb.append(img);
+    }
+
+    const name = document.createElement('span');
+    name.className = 'group-order-name';
+    name.textContent = `${idx + 1}. ${item.file.name}`;
+
+    const btns = document.createElement('div');
+    btns.className = 'group-order-btns';
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'mini-move-btn';
+    upBtn.textContent = '↑';
+    upBtn.title = 'Subir posição';
+    upBtn.disabled = idx === 0;
+    upBtn.onclick = () => {
+      if (idx <= 0) return;
+      const copy = [...draftGroupMemberIds];
+      [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+      draftGroupMemberIds = copy;
+      renderGroupMembersList();
+    };
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'mini-move-btn';
+    downBtn.textContent = '↓';
+    downBtn.title = 'Descer posição';
+    downBtn.disabled = idx === validIds.length - 1;
+    downBtn.onclick = () => {
+      if (idx >= validIds.length - 1) return;
+      const copy = [...draftGroupMemberIds];
+      [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+      draftGroupMemberIds = copy;
+      renderGroupMembersList();
+    };
+
+    const remBtn = document.createElement('button');
+    remBtn.type = 'button';
+    remBtn.className = 'mini-move-btn remove';
+    remBtn.textContent = '✕';
+    remBtn.title = 'Tirar foto do grupo';
+    remBtn.onclick = () => {
+      draftGroupMemberIds = draftGroupMemberIds.filter(x => x !== id);
+      renderGroupMembersList();
+    };
+
+    btns.append(upBtn, downBtn, remBtn);
+    li.append(thumb, name, btns);
+    ul.append(li);
+  });
+}
+
 // Modal de configuração individual de cada grupo
 function syncGroupConfigModalMode() {
   $$('#groupModeTabs button').forEach(btn => {
     btn.setAttribute('aria-checked', String(btn.dataset.gmode === modalGroupMode));
   });
   const isWin = modalGroupMode === 'window';
-  $('#groupIntervalField').hidden = isWin;
-  $('#groupWindowFields').hidden = !isWin;
+  const intField = $('#groupIntervalField');
+  const winFields = $('#groupWindowFields');
+  if (intField) intField.hidden = isWin;
+  if (winFields) winFields.hidden = !isWin;
 }
 
 $$('#groupModeTabs button').forEach(btn => {
@@ -640,8 +786,10 @@ $$('#groupModeTabs button').forEach(btn => {
 
 function openGroupConfig(groupId) {
   const group = findGroupById(groupId);
-  if (!group) return;
+  const dialog = $('#groupConfigDialog');
+  if (!group || !dialog) return;
   editingGroupId = groupId;
+  draftGroupMemberIds = [...group.memberIds];
   modalGroupMode = group.mode || 'interval';
   $('#groupConfigTitle').textContent = `Configurar ${group.name}`;
   $('#groupNameInput').value = group.name;
@@ -650,40 +798,49 @@ function openGroupConfig(groupId) {
   $('#groupIntervalMin').value = String(group.intervalMin ?? 5);
   $('#groupEndDate').value = group.endDate || group.startDate;
   $('#groupEndTime').value = group.endTime || '13:00:00';
-  $('#groupMembersSummary').textContent = `${plural(group.memberIds.length, 'foto neste grupo', 'fotos neste grupo')}.`;
   syncGroupConfigModalMode();
-  $('#groupConfigDialog').showModal();
+  renderGroupMembersList();
+  dialog.showModal();
 }
 
-$('#groupUngroupBtn').onclick = () => {
-  if (!editingGroupId) return;
-  const targetId = editingGroupId;
-  editingGroupId = null;
-  $('#groupConfigDialog').close();
-  ungroupGroup(targetId);
-};
+const groupUngroupBtn = $('#groupUngroupBtn');
+if (groupUngroupBtn) {
+  groupUngroupBtn.onclick = () => {
+    if (!editingGroupId) return;
+    const targetId = editingGroupId;
+    editingGroupId = null;
+    draftGroupMemberIds = [];
+    $('#groupConfigDialog')?.close();
+    ungroupGroup(targetId);
+  };
+}
 
-$('#groupConfigCancel').onclick = () => {
-  editingGroupId = null;
-  $('#groupConfigDialog').close();
-};
+const groupConfigCancel = $('#groupConfigCancel');
+if (groupConfigCancel) {
+  groupConfigCancel.onclick = () => {
+    editingGroupId = null;
+    draftGroupMemberIds = [];
+    $('#groupConfigDialog')?.close();
+  };
+}
 
-$('#groupConfigForm').addEventListener('submit', e => {
+const groupConfigForm = $('#groupConfigForm');
+onEvent(groupConfigForm, 'submit', e => {
   e.preventDefault();
   if (!editingGroupId) return;
   const group = findGroupById(editingGroupId);
   if (!group) return;
 
-  const startDate = $('#groupStartDate').value;
-  const startTime = $('#groupStartTime').value;
+  const startDate = $('#groupStartDate')?.value;
+  const startTime = $('#groupStartTime')?.value;
   if (!startDate || !startTime) {
     toast('Informe data e hora iniciais válidas para o grupo.', 'error');
     return;
   }
 
   if (modalGroupMode === 'window') {
-    const endDate = $('#groupEndDate').value || startDate;
-    const endTime = $('#groupEndTime').value || startTime;
+    const endDate = $('#groupEndDate')?.value || startDate;
+    const endTime = $('#groupEndTime')?.value || startTime;
     const s = parsePartsDateTime(startDate, startTime);
     const en = parsePartsDateTime(endDate, endTime);
     if (!s || !en || en < s) {
@@ -693,7 +850,7 @@ $('#groupConfigForm').addEventListener('submit', e => {
     group.endDate = endDate;
     group.endTime = endTime;
   } else {
-    const mins = Number($('#groupIntervalMin').value);
+    const mins = Number($('#groupIntervalMin')?.value);
     if (!Number.isFinite(mins) || mins < 0) {
       toast('O intervalo deve ser um número igual ou maior que zero.', 'error');
       return;
@@ -701,27 +858,97 @@ $('#groupConfigForm').addEventListener('submit', e => {
     group.intervalMin = mins;
   }
 
-  group.name = ($('#groupNameInput').value || '').trim() || group.name;
+  const removedFromGroup = group.memberIds.filter(id => !draftGroupMemberIds.includes(id));
+  group.name = ($('#groupNameInput')?.value || '').trim() || group.name;
   group.mode = modalGroupMode;
   group.startDate = startDate;
   group.startTime = startTime;
+  group.memberIds = [...draftGroupMemberIds];
+
+  if (group.memberIds.length === 0) {
+    const entryIdx = state.entries.findIndex(en => en.kind === 'group' && en.id === group.id);
+    state.groups = state.groups.filter(g => g.id !== group.id);
+    if (entryIdx >= 0) state.entries.splice(entryIdx, 1);
+  } else if (removedFromGroup.length > 0) {
+    const entryIdx = state.entries.findIndex(en => en.kind === 'group' && en.id === group.id);
+    const insertAt = entryIdx >= 0 ? entryIdx + 1 : state.entries.length;
+    state.entries.splice(insertAt, 0, ...removedFromGroup.map(id => ({ kind: 'photo', id })));
+  }
 
   editingGroupId = null;
-  $('#groupConfigDialog').close();
+  draftGroupMemberIds = [];
+  $('#groupConfigDialog')?.close();
   invalidatePreview();
   renderGallery();
+  updateChrome();
   toast(`Configuração do ${group.name} salva.`, 'ok');
 });
+
+// Arrastar foto individual para cima de um grupo para colocá-la dentro dele
+(function setupDropPhotoIntoGroup() {
+  const gallery = $('#gallery');
+  if (!gallery) return;
+  let draggingPhotoId = null;
+  let hoveredGroupCard = null;
+
+  function clearHover() {
+    if (hoveredGroupCard) {
+      hoveredGroupCard.classList.remove('drop-target');
+      hoveredGroupCard = null;
+    }
+  }
+
+  onEvent(gallery, 'pointerdown', e => {
+    const grip = e.target?.closest?.('.grip');
+    if (!grip) return;
+    const card = grip.closest('.photo');
+    const rawId = card?.dataset?.id || '';
+    if (!rawId || rawId.startsWith('group:')) return;
+    draggingPhotoId = rawId;
+  });
+
+  onEvent(window, 'pointermove', e => {
+    if (!draggingPhotoId) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const groupCard = el?.closest?.('.photo.group-card') || null;
+    if (groupCard !== hoveredGroupCard) {
+      clearHover();
+      if (groupCard) {
+        groupCard.classList.add('drop-target');
+        hoveredGroupCard = groupCard;
+      }
+    }
+  });
+
+  onEvent(window, 'pointerup', () => {
+    if (!draggingPhotoId) return;
+    const photoId = draggingPhotoId;
+    const targetGroupId = hoveredGroupCard?.dataset?.id?.startsWith('group:')
+      ? hoveredGroupCard.dataset.id.slice('group:'.length)
+      : null;
+    draggingPhotoId = null;
+    clearHover();
+    if (targetGroupId) {
+      addPhotoToGroup(photoId, targetGroupId);
+    }
+  });
+
+  onEvent(window, 'pointercancel', () => {
+    draggingPhotoId = null;
+    clearHover();
+  });
+})();
 
 // Toque curto: abre opções do grupo ou visualiza foto; toque longo em foto seleciona.
 (function setupGalleryGestures() {
   const gallery = $('#gallery');
+  if (!gallery) return;
   let press = null;
   const LONG_MS = 480;
 
-  gallery.addEventListener('pointerdown', e => {
-    if (e.target.closest('.grip')) return;
-    const card = e.target.closest('.photo');
+  onEvent(gallery, 'pointerdown', e => {
+    if (e.target?.closest?.('.grip')) return;
+    const card = e.target?.closest?.('.photo');
     if (!card) return;
     const rawId = card.dataset.id || '';
     if (rawId.startsWith('group:')) return;
@@ -735,19 +962,19 @@ $('#groupConfigForm').addEventListener('submit', e => {
   const cancelPress = () => {
     if (press) clearTimeout(press.timer);
   };
-  gallery.addEventListener('pointermove', e => {
+  onEvent(gallery, 'pointermove', e => {
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) cancelPress();
   });
-  gallery.addEventListener('pointercancel', () => {
+  onEvent(gallery, 'pointercancel', () => {
     cancelPress();
     press = null;
   });
-  gallery.addEventListener('pointerup', () => cancelPress());
-  gallery.addEventListener('contextmenu', e => e.preventDefault());
+  onEvent(gallery, 'pointerup', () => cancelPress());
+  onEvent(gallery, 'contextmenu', e => e.preventDefault());
 
-  gallery.addEventListener('click', e => {
-    if (e.target.closest('.grip')) return;
-    const card = e.target.closest('.photo');
+  onEvent(gallery, 'click', e => {
+    if (e.target?.closest?.('.grip')) return;
+    const card = e.target?.closest?.('.photo');
     if (!card) return;
     if (press?.long) {
       press = null;
@@ -772,38 +999,49 @@ function toggleSelection(id, forceOn = false) {
   renderGallery();
 }
 
-$('#selAllBtn').onclick = () => {
-  const ungrouped = getUngroupedItems();
-  const targetPool = ungrouped.length ? ungrouped : state.items;
-  const all = targetPool.every(x => x.selected);
-  targetPool.forEach(x => (x.selected = !all));
-  renderGallery();
-};
-$('#selCancelBtn').onclick = () => {
-  state.items.forEach(x => (x.selected = false));
-  renderGallery();
-};
-$('#selRemoveBtn').onclick = async () => {
-  const chosen = state.items.filter(x => x.selected);
-  if (!chosen.length) return;
-  const ok = await confirmDialog({
-    title: `Remover ${plural(chosen.length, 'foto', 'fotos')} da lista?`,
-    text: 'Os arquivos não são apagados do aparelho. Eles só saem desta lista.',
-    okLabel: 'Remover da lista'
-  });
-  if (!ok) return;
-  const removedIds = new Set(chosen.map(x => x.id));
-  chosen.forEach(releaseItem);
-  state.groups.forEach(g => {
-    g.memberIds = g.memberIds.filter(id => !removedIds.has(id));
-  });
-  state.groups = state.groups.filter(g => g.memberIds.length > 0);
-  state.items = state.items.filter(x => !removedIds.has(x.id));
-  invalidatePreview();
-  renderGallery();
-  updateChrome();
-  toast(`${plural(chosen.length, 'foto removida', 'fotos removidas')} da lista.`);
-};
+const selAllBtn = $('#selAllBtn');
+if (selAllBtn) {
+  selAllBtn.onclick = () => {
+    const ungrouped = getUngroupedItems();
+    const targetPool = ungrouped.length ? ungrouped : state.items;
+    const all = targetPool.every(x => x.selected);
+    targetPool.forEach(x => (x.selected = !all));
+    renderGallery();
+  };
+}
+
+const selCancelBtn = $('#selCancelBtn');
+if (selCancelBtn) {
+  selCancelBtn.onclick = () => {
+    state.items.forEach(x => (x.selected = false));
+    renderGallery();
+  };
+}
+
+const selRemoveBtn = $('#selRemoveBtn');
+if (selRemoveBtn) {
+  selRemoveBtn.onclick = async () => {
+    const chosen = state.items.filter(x => x.selected);
+    if (!chosen.length) return;
+    const ok = await confirmDialog({
+      title: `Remover ${plural(chosen.length, 'foto', 'fotos')} da lista?`,
+      text: 'Os arquivos não são apagados do aparelho. Eles só saem desta lista.',
+      okLabel: 'Remover da lista'
+    });
+    if (!ok) return;
+    const removedIds = new Set(chosen.map(x => x.id));
+    chosen.forEach(releaseItem);
+    state.groups.forEach(g => {
+      g.memberIds = g.memberIds.filter(id => !removedIds.has(id));
+    });
+    state.groups = state.groups.filter(g => g.memberIds.length > 0);
+    state.items = state.items.filter(x => !removedIds.has(x.id));
+    invalidatePreview();
+    renderGallery();
+    updateChrome();
+    toast(`${plural(chosen.length, 'foto removida', 'fotos removidas')} da lista.`);
+  };
+}
 
 function releaseItem(item) {
   if (item.thumb) URL.revokeObjectURL(item.thumb);
@@ -820,41 +1058,53 @@ enableReorder($('#gallery'), (orderIds, focusId) => {
   $(`.photo[data-id="${focusId}"] .grip`)?.focus({ preventScroll: true });
 });
 
-$('#sort').onchange = e => {
-  const v = e.target.value;
-  const byName = (a, b) => a.file.name.localeCompare(b.file.name, 'pt-BR', { numeric: true });
-  const byDate = (a, b) => (a.metadataDate || '\uffff').localeCompare(b.metadataDate || '\uffff');
-  if (v === 'name-asc') state.items.sort(byName);
-  if (v === 'name-desc') state.items.sort((a, b) => byName(b, a));
-  if (v === 'date-asc') state.items.sort(byDate);
-  if (v === 'date-desc') state.items.sort((a, b) => byDate(b, a));
-  state.entries = [];
-  invalidatePreview();
-  renderGallery();
-  updateChrome();
-};
+const sortEl = $('#sort');
+if (sortEl) {
+  sortEl.onchange = e => {
+    const v = e.target.value;
+    const byName = (a, b) => a.file.name.localeCompare(b.file.name, 'pt-BR', { numeric: true });
+    const byDate = (a, b) => (a.metadataDate || '\uffff').localeCompare(b.metadataDate || '\uffff');
+    if (v === 'name-asc') state.items.sort(byName);
+    if (v === 'name-desc') state.items.sort((a, b) => byName(b, a));
+    if (v === 'date-asc') state.items.sort(byDate);
+    if (v === 'date-desc') state.items.sort((a, b) => byDate(b, a));
+    state.entries = [];
+    invalidatePreview();
+    renderGallery();
+    updateChrome();
+  };
+}
 
 /* ---- Visualizador ---- */
 let viewerUrl = null;
 function openViewer(id) {
   const item = state.items.find(x => x.id === id);
-  if (!item) return;
+  const viewer = $('#viewer');
+  if (!item || !viewer || typeof viewer.showModal !== 'function') return;
   if (['heic', 'heif', 'tif', 'tiff'].includes(item.format)) {
     toast('Este formato não tem visualização no navegador.');
     return;
   }
   viewerUrl = URL.createObjectURL(item.file);
-  $('#viewerImg').src = viewerUrl;
-  $('#viewerImg').alt = item.file.name;
-  $('#viewerCaption').textContent = `${item.file.name} · ${dateLine(item).text}`;
-  $('#viewer').showModal();
+  const img = $('#viewerImg');
+  const cap = $('#viewerCaption');
+  if (img) {
+    img.src = viewerUrl;
+    img.alt = item.file.name;
+  }
+  if (cap) cap.textContent = `${item.file.name} · ${dateLine(item).text}`;
+  viewer.showModal();
 }
-$('#viewerClose').onclick = () => $('#viewer').close();
-$('#viewer').addEventListener('click', e => {
-  if (e.target.id === 'viewer') $('#viewer').close();
+
+const viewerClose = $('#viewerClose');
+if (viewerClose) viewerClose.onclick = () => $('#viewer')?.close();
+const viewerEl = $('#viewer');
+onEvent(viewerEl, 'click', e => {
+  if (e.target?.id === 'viewer') viewerEl.close();
 });
-$('#viewer').addEventListener('close', () => {
-  $('#viewerImg').removeAttribute('src');
+onEvent(viewerEl, 'close', () => {
+  const img = $('#viewerImg');
+  if (img) img.removeAttribute('src');
   if (viewerUrl) URL.revokeObjectURL(viewerUrl);
   viewerUrl = null;
 });
@@ -901,7 +1151,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
   }
 
   invalidatePreview();
-  $('#sort').value = 'manual';
+  if ($('#sort')) $('#sort').value = 'manual';
   state.loading = true;
   renderGallery();
   updateChrome();
@@ -936,12 +1186,13 @@ async function addFiles(entries, handlesByKey = new Map()) {
     if (card) {
       const line = dateLine(item);
       const dateEl = $('.photo-date', card);
-      dateEl.textContent = line.text;
-      dateEl.classList.toggle('missing', line.missing);
+      if (dateEl) {
+        dateEl.textContent = line.text;
+        dateEl.classList.toggle('missing', line.missing);
+      }
     }
     setThumb(item);
-    const grp = findGroupContainingItem(item.id);
-    if (grp) renderGallery();
+    if (findGroupContainingItem(item.id)) renderGallery();
   }
 
   state.loading = false;
@@ -959,7 +1210,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
 
 if (!isAndroid && 'showOpenFilePicker' in window) {
   $$('.js-pick-files').forEach(label =>
-    label.addEventListener('contextmenu', async event => {
+    onEvent(label, 'contextmenu', async event => {
       event.preventDefault();
       try {
         const handles = await window.showOpenFilePicker({
@@ -983,16 +1234,16 @@ if (!isAndroid && 'showOpenFilePicker' in window) {
   );
 }
 
-$('#files').addEventListener('change', e => {
-  addFiles([...e.target.files]);
+onEvent($('#files'), 'change', e => {
+  addFiles([...(e.target.files || [])]);
   e.target.value = '';
 });
-$('#galeria').addEventListener('change', e => {
-  addFiles([...e.target.files]);
+onEvent($('#galeria'), 'change', e => {
+  addFiles([...(e.target.files || [])]);
   e.target.value = '';
 });
-$('#folderFiles').addEventListener('change', e => {
-  addFiles([...e.target.files]);
+onEvent($('#folderFiles'), 'change', e => {
+  addFiles([...(e.target.files || [])]);
   e.target.value = '';
 });
 
@@ -1018,7 +1269,7 @@ $$('.js-pick-folder').forEach(button => {
       if ('showDirectoryPicker' in window) {
         await importDirectoryHandle(await window.showDirectoryPicker({ mode: 'read' }));
       } else {
-        $('#folderFiles').click();
+        $('#folderFiles')?.click();
       }
     } catch (err) {
       if (err.name !== 'AbortError') toast(`Não foi possível importar a pasta: ${err.message}`, 'error');
@@ -1032,12 +1283,14 @@ $$('.js-pick-folder').forEach(button => {
 let endDateTouched = false;
 (function initDates() {
   const defs = defaultDateParts();
-  $('#startDate').value = defs.date;
-  $('#endDate').value = defs.date;
+  const sd = $('#startDate');
+  const ed = $('#endDate');
+  if (sd) sd.value = defs.date;
+  if (ed) ed.value = defs.date;
 })();
 
 function selectedInterval() {
-  if (state.intervalChoice === 'custom') return Number($('#interval').value);
+  if (state.intervalChoice === 'custom') return Number($('#interval')?.value);
   return Number(state.intervalChoice);
 }
 
@@ -1045,17 +1298,23 @@ function syncChips() {
   $$('#intervalChips .chip').forEach(chip => {
     chip.setAttribute('aria-checked', String(chip.dataset.min === state.intervalChoice));
   });
-  $('#customInterval').hidden = state.intervalChoice !== 'custom';
+  const customBox = $('#customInterval');
+  if (customBox) customBox.hidden = state.intervalChoice !== 'custom';
 }
 
 function syncMode() {
   $$('#dateModeTabs button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.mode === state.dateMode)));
   const windowMode = state.dateMode === 'window';
-  $('#intervalBlock').hidden = windowMode;
-  $('#windowBlock').hidden = !windowMode;
-  $('#modeHelp').textContent = windowMode
-    ? 'Informe o horário da primeira e da última foto. O app distribui as demais em intervalos iguais.'
-    : 'Informe o horário da primeira foto e quanto tempo separa uma foto da outra.';
+  const intBlock = $('#intervalBlock');
+  const winBlock = $('#windowBlock');
+  const help = $('#modeHelp');
+  if (intBlock) intBlock.hidden = windowMode;
+  if (winBlock) winBlock.hidden = !windowMode;
+  if (help) {
+    help.textContent = windowMode
+      ? 'Informe o horário da primeira e da última foto. O app distribui as demais em intervalos iguais.'
+      : 'Informe o horário da primeira foto e quanto tempo separa uma foto da outra.';
+  }
 }
 
 $$('#dateModeTabs button').forEach(button => {
@@ -1070,16 +1329,20 @@ $$('#intervalChips .chip').forEach(chip => {
     state.intervalChoice = chip.dataset.min;
     syncChips();
     refreshTimeline();
-    if (state.intervalChoice === 'custom') $('#interval').focus();
+    if (state.intervalChoice === 'custom') $('#interval')?.focus();
   };
 });
-$('#endDate').addEventListener('input', () => {
+onEvent($('#endDate'), 'input', () => {
   endDateTouched = true;
 });
-$('#startDate').addEventListener('input', () => {
-  if (!endDateTouched) $('#endDate').value = $('#startDate').value;
+onEvent($('#startDate'), 'input', () => {
+  const sd = $('#startDate');
+  const ed = $('#endDate');
+  if (!endDateTouched && sd && ed) ed.value = sd.value;
 });
-['startDate', 'startTime', 'interval', 'endDate', 'endTime'].forEach(id => $(`#${id}`).addEventListener('input', refreshTimeline));
+['startDate', 'startTime', 'interval', 'endDate', 'endTime'].forEach(id =>
+  onEvent($(`#${id}`), 'input', refreshTimeline)
+);
 syncChips();
 syncMode();
 
@@ -1115,11 +1378,11 @@ function buildSchedule(count) {
   return computeSeriesForConfig(
     {
       mode: state.dateMode,
-      startDate: $('#startDate').value,
-      startTime: $('#startTime').value,
+      startDate: $('#startDate')?.value,
+      startTime: $('#startTime')?.value,
       intervalMin: selectedInterval(),
-      endDate: $('#endDate').value,
-      endTime: $('#endTime').value
+      endDate: $('#endDate')?.value,
+      endTime: $('#endTime')?.value
     },
     count
   );
@@ -1127,6 +1390,7 @@ function buildSchedule(count) {
 
 function refreshTimeline() {
   const box = $('#timeline');
+  if (!box) return;
   const n = state.items.length;
   const schedule = buildSchedule(n);
   box.replaceChildren();
@@ -1210,16 +1474,22 @@ function renderReview() {
   if (state.preview.length !== state.items.length) computePreview();
   const previewById = new Map(state.preview.map(p => [p.id, p.date]));
   const list = $('#reviewList');
+  if (!list) return;
   list.replaceChildren();
   const first = state.preview[0]?.date;
   const last = state.preview[state.preview.length - 1]?.date;
-  $('#reviewSummary').textContent = `${plural(state.items.length, 'foto', 'fotos')} · de ${formatDate(first, state.showSeconds)} a ${formatDate(last, state.showSeconds)}`;
+  const sumEl = $('#reviewSummary');
+  if (sumEl) {
+    sumEl.textContent = `${plural(state.items.length, 'foto', 'fotos')} · de ${formatDate(first, state.showSeconds)} a ${formatDate(last, state.showSeconds)}`;
+  }
 
   const slow = state.items.filter(x => !isJpeg(x)).length;
   const notice = $('#reviewNotice');
-  notice.hidden = !slow;
-  if (slow) {
-    notice.textContent = `${plural(slow, 'arquivo não é', 'arquivos não são')} JPEG e usa${slow === 1 ? '' : 'm'} um motor mais lento (a primeira gravação pode levar alguns minutos).`;
+  if (notice) {
+    notice.hidden = !slow;
+    if (slow) {
+      notice.textContent = `${plural(slow, 'arquivo não é', 'arquivos não são')} JPEG e usa${slow === 1 ? '' : 'm'} um motor mais lento (a primeira gravação pode levar alguns minutos).`;
+    }
   }
 
   state.items.forEach((item, i) => {
@@ -1266,8 +1536,9 @@ function renderReview() {
    Etapa 4 · Salvar
    ============================================================ */
 $$('input[name="mode"]').forEach(radio =>
-  radio.addEventListener('change', () => {
-    state.mode = $('input[name="mode"]:checked').value;
+  onEvent(radio, 'change', () => {
+    const checked = $('input[name="mode"]:checked');
+    if (checked) state.mode = checked.value;
     refreshSaveStep();
     updateChrome();
   })
@@ -1276,42 +1547,59 @@ $$('input[name="mode"]').forEach(radio =>
 function refreshSaveStep() {
   const canReplace = state.items.length > 0 && state.items.every(x => x.handle);
   const replaceOption = $('#replaceOption');
-  const replaceInput = $('input', replaceOption);
-  replaceInput.disabled = !canReplace;
-  replaceOption.classList.toggle('disabled', !canReplace);
-  $('#replaceHint').textContent = canReplace
-    ? 'Grava as novas datas diretamente nos arquivos. Cada original é restaurado se algo falhar.'
-    : 'Indisponível neste aparelho ou navegador. Exige fotos escolhidas por “Escolher pasta” com permissão de gravação (em geral, no computador).';
+  const replaceInput = replaceOption ? $('input', replaceOption) : null;
+  if (replaceInput) replaceInput.disabled = !canReplace;
+  if (replaceOption) replaceOption.classList.toggle('disabled', !canReplace);
+  const hint = $('#replaceHint');
+  if (hint) {
+    hint.textContent = canReplace
+      ? 'Grava as novas datas diretamente nos arquivos. Cada original é restaurado se algo falhar.'
+      : 'Indisponível neste aparelho ou navegador. Exige fotos escolhidas por “Escolher pasta” com permissão de gravação (em geral, no computador).';
+  }
   if (!canReplace && state.mode === 'replace') {
     state.mode = 'copy';
-    $('input[name="mode"][value="copy"]').checked = true;
+    const copyRadio = $('input[name="mode"][value="copy"]');
+    if (copyRadio) copyRadio.checked = true;
   }
-  $('#copyDestination').hidden = state.mode !== 'copy';
+  const copyDest = $('#copyDestination');
+  if (copyDest) copyDest.hidden = state.mode !== 'copy';
   if (!('showDirectoryPicker' in window)) {
-    $('#destinationLabel').textContent =
-      'Este navegador não permite escolher uma pasta. As cópias serão baixadas pelo navegador, uma a uma.';
-    $('#chooseDestinationBtn').hidden = true;
+    const destLabel = $('#destinationLabel');
+    const destBtn = $('#chooseDestinationBtn');
+    if (destLabel) {
+      destLabel.textContent =
+        'Este navegador não permite escolher uma pasta. As cópias serão baixadas pelo navegador, uma a uma.';
+    }
+    if (destBtn) destBtn.hidden = true;
   }
   updateChrome();
 }
 
-$('#chooseDestinationBtn').onclick = async () => {
-  try {
-    const selected = await window.showDirectoryPicker({ id: 'photo-organizer-output', mode: 'readwrite' });
-    const permission = await selected.requestPermission({ mode: 'readwrite' });
-    if (permission !== 'granted') throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
-    destinationHandle = selected;
-    $('#destinationLabel').textContent = `Pasta escolhida: ${selected.name}. As cópias são gravadas nela, sem sobrescrever arquivos existentes.`;
-    $('#chooseDestinationBtn').textContent = 'Trocar pasta';
-    toast(`Destino pronto: ${selected.name}`, 'ok');
-  } catch (err) {
-    if (err.name !== 'AbortError') toast(`Não foi possível escolher a pasta: ${err.message}`, 'error');
-  }
-};
+const chooseDestinationBtn = $('#chooseDestinationBtn');
+if (chooseDestinationBtn) {
+  chooseDestinationBtn.onclick = async () => {
+    try {
+      const selected = await window.showDirectoryPicker({ id: 'photo-organizer-output', mode: 'readwrite' });
+      const permission = await selected.requestPermission({ mode: 'readwrite' });
+      if (permission !== 'granted') throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
+      destinationHandle = selected;
+      const destLabel = $('#destinationLabel');
+      if (destLabel) {
+        destLabel.textContent = `Pasta escolhida: ${selected.name}. As cópias são gravadas nela, sem sobrescrever arquivos existentes.`;
+      }
+      chooseDestinationBtn.textContent = 'Trocar pasta';
+      toast(`Destino pronto: ${selected.name}`, 'ok');
+    } catch (err) {
+      if (err.name !== 'AbortError') toast(`Não foi possível escolher a pasta: ${err.message}`, 'error');
+    }
+  };
+}
 
 function showSaveForm() {
-  $('#saveForm').hidden = false;
-  $('#resultCard').hidden = true;
+  const saveForm = $('#saveForm');
+  const resCard = $('#resultCard');
+  if (saveForm) saveForm.hidden = false;
+  if (resCard) resCard.hidden = true;
   saveProgress.hide();
   refreshSaveStep();
 }
@@ -1498,8 +1786,10 @@ async function startExport() {
   }
 
   state.exporting = true;
-  $('#saveForm').hidden = true;
-  $('#resultCard').hidden = true;
+  const saveForm = $('#saveForm');
+  const resCard = $('#resultCard');
+  if (saveForm) saveForm.hidden = true;
+  if (resCard) resCard.hidden = true;
   saveProgress.set(0, 'Iniciando…');
   updateChrome();
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -1526,6 +1816,7 @@ function renderResult() {
   const okList = list.filter(r => r.ok);
   const failList = list.filter(r => !r.ok);
   const card = $('#resultCard');
+  if (!card) return;
   card.replaceChildren();
   card.hidden = false;
 
@@ -1642,7 +1933,7 @@ function resetSession() {
   state.results = null;
   state.maxStep = 1;
   state.exporting = false;
-  $('#sort').value = 'manual';
+  if ($('#sort')) $('#sort').value = 'manual';
   showSaveForm();
   renderGallery();
   goTo(1);
@@ -1653,7 +1944,7 @@ function resetSession() {
    Início
    ============================================================ */
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => {
+  onEvent(window, 'load', () => {
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}service-worker.js`, { scope: import.meta.env.BASE_URL })
       .catch(() => {});
