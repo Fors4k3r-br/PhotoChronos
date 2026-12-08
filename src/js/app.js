@@ -629,6 +629,13 @@ $('#files').addEventListener('change', e => {
   addFiles([...e.target.files]);
   e.target.value = '';
 });
+
+// Botão "Galeria": existe só no Android (o campo #galeria filtra por imagens e abre o seletor de fotos).
+if (isAndroid) $$('.js-pick-gallery').forEach(el => (el.hidden = false));
+$('#galeria').addEventListener('change', e => {
+  addFiles([...e.target.files]);
+  e.target.value = '';
+});
 $('#folderFiles').addEventListener('change', e => {
   addFiles([...e.target.files]);
   e.target.value = '';

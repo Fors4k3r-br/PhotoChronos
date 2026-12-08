@@ -75,6 +75,7 @@
       <p class="muted">Escolha arquivos ou uma pasta inteira. Nada sai do seu aparelho.</p>
       <div class="btn-row">
         <label class="btn primary js-pick-files" for="files">Escolher fotos</label>
+        <label class="btn secondary js-pick-gallery" for="galeria" hidden>Da galeria</label>
         <button type="button" class="btn secondary js-pick-folder">Escolher pasta</button>
       </div>
     </div>
@@ -89,6 +90,7 @@
         <div class="list-count"><strong id="count">0 fotos</strong><span class="muted" id="countHint">Arraste a alça para reordenar</span></div>
         <div class="toolbar-actions">
           <label class="btn small secondary js-pick-files" for="files">+ Fotos</label>
+          <label class="btn small secondary js-pick-gallery" for="galeria" hidden>+ Galeria</label>
           <button type="button" class="btn small secondary js-pick-folder">+ Pasta</button>
           <select id="sort" class="select small" aria-label="Ordenar lista">
             <option value="manual">Ordem manual</option>
@@ -300,9 +302,9 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<input id="files" class="visually-hidden-input" type="file" multiple
-  accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp,application/octet-stream"
-  aria-label="Escolher fotos">
+<input id="files" class="visually-hidden-input" type="file" multiple aria-label="Escolher fotos">
+<!-- Somente Android: abre a galeria/seletor de fotos do sistema, filtrando por tipo de imagem. -->
+<input id="galeria" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Imagens da galeria">
 <input id="folderFiles" class="visually-hidden-input" type="file" multiple webkitdirectory directory aria-label="Escolher pasta de fotos">
 
 <dialog id="viewer" class="viewer" aria-label="Visualização da foto">

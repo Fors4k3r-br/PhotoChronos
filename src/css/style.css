@@ -184,8 +184,8 @@ input[type='date'], input[type='time'], input[type='number'], .select {
 .list-count strong { font-size: 1.05rem; }
 .list-count span { font-size: 0.82rem; }
 .toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.list-toolbar .toolbar-actions { flex: 1 1 100%; flex-wrap: nowrap; }
-.list-toolbar .toolbar-actions .select { flex: 1; min-width: 0; }
+.list-toolbar .toolbar-actions { flex: 1 1 100%; flex-wrap: wrap; }
+.list-toolbar .toolbar-actions .select { flex: 1 1 140px; min-width: 0; }
 .list-toolbar .toolbar-actions .btn { flex: none; }
 .hint { font-size: 0.84rem; margin-bottom: 12px; }
 .selection-bar {
