@@ -393,6 +393,20 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
   font-weight: 600;
 }
 
+/* Controle "Seguir ordem da fila" e campos bloqueados no modal do grupo */
+.option-card.compact-toggle {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.group-config-locked {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.group-follow-badge {
+  color: var(--ok) !important;
+  font-weight: 700 !important;
+}
+
 /* Lista de reordenação interna do grupo dentro do modal */
 .group-order-section {
   margin-top: 14px;
@@ -463,7 +477,7 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 }
 
 /* ===== Etapa 3: revisão ===== */
-.notice { padding: 12px 14px; border-radius: 12px; background: var(--warn-bg); color: var(--warn-text); font-size: 0.88rem; margin-bottom: 12px; }
+.notice { padding: 12px 14px; border-radius: 12px; background: var(--warn-bg); color: var(--warn-text); font-size: 0.88rem; margin-bottom: 12px; display: flex; flex-direction: column; gap: 6px; }
 .review-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .review-item {
   display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center; padding: 10px;
