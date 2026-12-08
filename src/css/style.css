@@ -64,6 +64,16 @@ button, input, select { font: inherit; color: inherit; }
   margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; border: 0 !important;
 }
 
+/* 3 botões em 3 linhas na tela inicial */
+.empty-state .btn-row {
+  flex-direction: column;
+  align-items: center;
+}
+
+.empty-state .btn-row .btn {
+  width: min(100%, 280px);
+}
+
 /* ===== Cabeçalho e etapas ===== */
 .app-header {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
