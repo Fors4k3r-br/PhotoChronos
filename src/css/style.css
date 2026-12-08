@@ -263,6 +263,7 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 }
 .photo.selected { outline: 3px solid var(--primary); outline-offset: -3px; }
 .photo.dragging { opacity: 0.92; transform: scale(1.04); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35); z-index: 5; }
+.photo.drop-target { outline: 3px dashed var(--ok); outline-offset: -3px; transform: scale(1.02); }
 .gallery.reordering, .gallery.reordering * { cursor: grabbing; }
 .thumb { position: relative; aspect-ratio: 1 / 1; background: var(--surface-2); cursor: zoom-in; }
 .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
@@ -345,6 +346,75 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 .group-card .photo-date {
   color: var(--primary);
   font-weight: 600;
+}
+
+/* Lista de reordenação interna do grupo dentro do modal */
+.group-order-section {
+  margin-top: 14px;
+}
+.group-order-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.group-order-row {
+  display: grid;
+  grid-template-columns: 42px 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.group-order-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.group-order-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.group-order-name {
+  font-size: 0.84rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-order-btns {
+  display: flex;
+  gap: 4px;
+}
+.mini-move-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.mini-move-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.mini-move-btn.remove:hover {
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 /* ===== Etapa 3: revisão ===== */
