@@ -5,7 +5,7 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.5.0';
+const APP_VERSION = 'v0.6.5';
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -14,10 +14,46 @@ const allowed = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'w
 const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
 
+const INFO_MESSAGES = {
+  pickFiles: {
+    title: 'Escolher fotos',
+    body: 'Seleciona arquivos individuais no aparelho. Útil para criar cópias ou baixar fotos ajustadas; para substituir originais em pasta com acesso de gravação, prefira Escolher pasta.'
+  },
+  pickGallery: {
+    title: 'Escolher da galeria',
+    body: 'Abre a seleção de imagens da galeria do dispositivo para importar fotos rapidamente.'
+  },
+  pickFolder: {
+    title: 'Escolher pasta',
+    body: 'Importa todas as fotos compatíveis de uma pasta (e subpastas). Quando o navegador oferece acesso de gravação à pasta, habilita também a substituição dos arquivos originais.'
+  },
+  groupPhotos: {
+    title: 'Agrupar fotos selecionadas',
+    body: 'Cria um grupo independente com as fotos selecionadas. Cada grupo pode ter seu próprio intervalo de data/hora, ser configurado ou desfeito, e ter fotos removidas individualmente retornando à lista normal na ordem original.'
+  },
+  removePhotos: {
+    title: 'Remover da lista',
+    body: 'Remove apenas desta sessão as fotos selecionadas. Os arquivos originais no aparelho ou na pasta não são apagados.'
+  },
+  replaceAndFolder: {
+    title: 'Pasta de destino e substituir originais',
+    body: 'Para substituir originais ou gravar cópias diretamente numa pasta, importe as fotos usando Escolher pasta e conceda permissão de gravação quando o navegador solicitar. Se não houver permissão de pasta, as cópias serão baixadas pelo navegador.'
+  }
+};
+
+function defaultDateParts() {
+  const now = new Date();
+  return {
+    date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    time: '12:00:00'
+  };
+}
+
 const state = {
   step: 1,
   maxStep: 1,
   items: [],
+  groups: [], // { id, name, mode: 'interval'|'window', startDate, startTime, intervalMin, endDate, endTime, memberIds: [] }
   preview: [],
   dateMode: 'interval', // 'interval' (intervalo fixo) ou 'window' (início e fim)
   intervalChoice: '5', // minutos ou 'custom'
@@ -29,9 +65,11 @@ const state = {
 };
 
 let destinationHandle = null;
+let editingGroupId = null;
+let modalGroupMode = 'interval';
 
 /* ============================================================
-   Tema, avisos e diálogos
+   Tema, avisos, botões (i) e diálogos
    ============================================================ */
 function safeStorage(action, key, value) {
   try {
@@ -52,6 +90,28 @@ $('#themeBtn').onclick = () => {
   safeStorage('set', 'theme', next);
 };
 $('#appVersion').textContent = APP_VERSION;
+
+// Botões "i" de informação com caixa fechável
+function openInfoPopover(key) {
+  const info = INFO_MESSAGES[key];
+  if (!info) return;
+  const pop = $('#infoPopover');
+  $('#infoPopoverTitle').textContent = info.title;
+  $('#infoPopoverBody').textContent = info.body;
+  pop.hidden = false;
+}
+
+$('#infoPopoverClose').onclick = () => {
+  $('#infoPopover').hidden = true;
+};
+
+$$('.info-btn').forEach(btn => {
+  btn.addEventListener('click', e => {
+    e.preventDefault();
+    e.stopPropagation();
+    openInfoPopover(btn.dataset.infoKey);
+  });
+});
 
 let toastTimer;
 function toast(message, kind = 'info', ms = 4200) {
@@ -234,12 +294,59 @@ $('#nextBtn').onclick = async () => {
 };
 
 /* ============================================================
-   Etapa 1 · Importar e organizar fotos
+   Extração de data de apoio pelo nome do arquivo (quando sem EXIF)
+   ============================================================ */
+function extractDateFromFilename(filename) {
+  if (!filename) return null;
+  // Padrão YYYYMMDD_HHMMSS ou YYYYMMDD-HHMMSS (ex.: 20261206_212825.jpg, IMG_20261018_172323_HDR.jpg)
+  let m = filename.match(/(?:^|[^0-9])(20\d{2}|19\d{2})([01]\d)([0-3]\d)[_-]([0-2]\d)([0-5]\d)([0-5]\d)(?:[^0-9]|$)/);
+  if (m) {
+    const [, y, mo, d, h, mi, s] = m;
+    const dt = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
+    if (!Number.isNaN(dt.getTime()) && dt.getMonth() === Number(mo) - 1 && dt.getDate() === Number(d)) {
+      return `${y}:${mo}:${d} ${h}:${mi}:${s}`;
+    }
+  }
+  // Padrão WhatsApp / data YYYY-MM-DD ou YYYYMMDD (ex.: IMG-20261206-WA0012.jpeg)
+  m = filename.match(/(?:^|[^0-9])(20\d{2}|19\d{2})[-_]?([01]\d)[-]?([0-3]\d)(?:[^0-9]|$)/);
+  if (m) {
+    const [, y, mo, d] = m;
+    const dt = new Date(Number(y), Number(mo) - 1, Number(d), 12, 0, 0);
+    if (!Number.isNaN(dt.getTime()) && dt.getMonth() === Number(mo) - 1 && dt.getDate() === Number(d)) {
+      return `${y}:${mo}:${d} 12:00:00`;
+    }
+  }
+  return null;
+}
+
+/* ============================================================
+   Etapa 1 · Importar, agrupar e organizar fotos
    ============================================================ */
 function invalidatePreview() {
   state.preview = [];
   state.results = null;
   state.maxStep = 1;
+}
+
+function getGroupedItemIds() {
+  const set = new Set();
+  for (const g of state.groups) {
+    for (const id of g.memberIds) set.add(id);
+  }
+  return set;
+}
+
+function getUngroupedItems() {
+  const groupedIds = getGroupedItemIds();
+  return state.items.filter(item => !groupedIds.has(item.id));
+}
+
+function findGroupById(groupId) {
+  return state.groups.find(g => g.id === groupId) || null;
+}
+
+function findGroupContainingItem(itemId) {
+  return state.groups.find(g => g.memberIds.includes(itemId)) || null;
 }
 
 async function makeThumb(file) {
@@ -261,31 +368,147 @@ async function makeThumb(file) {
 
 function setThumb(item) {
   const card = $(`.photo[data-id="${item.id}"]`);
-  if (!card) return;
-  const box = $('.thumb', card);
-  box.classList.remove('loading');
-  if (item.thumb) {
-    let img = $('img', box);
-    if (!img) {
-      img = document.createElement('img');
-      img.alt = item.file.name;
-      img.decoding = 'async';
-      box.append(img);
+  if (card) {
+    const box = $('.thumb', card);
+    box.classList.remove('loading');
+    if (item.thumb) {
+      let img = $('img', box);
+      if (!img) {
+        img = document.createElement('img');
+        img.alt = item.file.name;
+        img.decoding = 'async';
+        box.append(img);
+      }
+      img.src = item.thumb;
+      $('.no-preview', box)?.remove();
+    } else if (!$('.no-preview', box)) {
+      const none = document.createElement('div');
+      none.className = 'no-preview';
+      none.textContent = 'Sem prévia';
+      box.append(none);
     }
+  }
+
+  const gThumb = $(`.group-item-thumb[data-item-id="${item.id}"]`);
+  if (gThumb && item.thumb && !$('img', gThumb)) {
+    const img = document.createElement('img');
     img.src = item.thumb;
-    $('.no-preview', box)?.remove();
-  } else if (!$('.no-preview', box)) {
-    const none = document.createElement('div');
-    none.className = 'no-preview';
-    none.textContent = 'Sem prévia';
-    box.append(none);
+    img.alt = item.file.name;
+    img.decoding = 'async';
+    gThumb.replaceChildren(img);
   }
 }
 
 function dateLine(item) {
   const formatted = formatExifDate(item.metadataDate);
-  if (formatted) return { text: formatted, missing: false };
+  if (formatted) {
+    return { text: item.dateFromName ? `${formatted} (nome)` : formatted, missing: false };
+  }
   return { text: item.metadataError ? 'Data não lida' : 'Sem data na foto', missing: true };
+}
+
+function formatGroupScheduleSummary(group, memberCount) {
+  const startDt = parsePartsDateTime(group.startDate, group.startTime);
+  const startLabel = startDt ? formatDate(startDt, true) : `${group.startDate} ${group.startTime}`;
+  if (group.mode === 'window') {
+    const endDt = parsePartsDateTime(group.endDate, group.endTime);
+    const endLabel = endDt ? formatDate(endDt, true) : `${group.endDate} ${group.endTime}`;
+    return `Janela: ${startLabel} até ${endLabel} (${memberCount} ${plural(memberCount, 'foto', 'fotos')})`;
+  }
+  const stepText = group.intervalMin > 0 ? `${group.intervalMin} min entre fotos` : 'mesmo horário';
+  return `Início: ${startLabel} · ${stepText}`;
+}
+
+function renderGroups() {
+  const container = $('#groupsContainer');
+  container.replaceChildren();
+  if (!state.groups.length) return;
+
+  const byId = new Map(state.items.map(x => [x.id, x]));
+
+  state.groups.forEach((group, idx) => {
+    const members = group.memberIds.map(id => byId.get(id)).filter(Boolean);
+    const card = document.createElement('section');
+    card.className = 'group-card';
+    card.dataset.groupId = group.id;
+
+    const header = document.createElement('div');
+    header.className = 'group-header';
+
+    const titleBox = document.createElement('div');
+    const title = document.createElement('h3');
+    title.className = 'group-title';
+    title.textContent = group.name || `Grupo ${idx + 1}`;
+    const sched = document.createElement('p');
+    sched.className = 'group-schedule';
+    sched.textContent = formatGroupScheduleSummary(group, members.length);
+    titleBox.append(title, sched);
+
+    const actions = document.createElement('div');
+    actions.className = 'group-actions';
+
+    const cfgBtn = document.createElement('button');
+    cfgBtn.type = 'button';
+    cfgBtn.className = 'group-icon-btn';
+    cfgBtn.title = 'Configurar intervalo de data e hora do grupo';
+    cfgBtn.setAttribute('aria-label', `Configurar ${title.textContent}`);
+    cfgBtn.textContent = '⚙';
+    cfgBtn.onclick = () => openGroupConfig(group.id);
+
+    const ungroupBtn = document.createElement('button');
+    ungroupBtn.type = 'button';
+    ungroupBtn.className = 'group-icon-btn ungroup';
+    ungroupBtn.title = 'Desfazer agrupamento';
+    ungroupBtn.setAttribute('aria-label', `Desfazer agrupamento ${title.textContent}`);
+    ungroupBtn.textContent = '↩';
+    ungroupBtn.onclick = () => ungroupGroup(group.id);
+
+    actions.append(cfgBtn, ungroupBtn);
+    header.append(titleBox, actions);
+
+    const list = document.createElement('div');
+    list.className = 'group-items';
+
+    members.forEach((item, mIdx) => {
+      const row = document.createElement('div');
+      row.className = 'group-item-row';
+
+      const thumbBox = document.createElement('div');
+      thumbBox.className = 'group-item-thumb';
+      thumbBox.dataset.itemId = item.id;
+      if (item.thumb) {
+        const img = document.createElement('img');
+        img.src = item.thumb;
+        img.alt = item.file.name;
+        img.decoding = 'async';
+        thumbBox.append(img);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'group-item-info';
+      const name = document.createElement('div');
+      name.className = 'group-item-name';
+      name.textContent = `${mIdx + 1}. ${item.relativePath || item.file.name}`;
+      const sub = document.createElement('div');
+      sub.className = 'group-item-sub';
+      sub.textContent = dateLine(item).text;
+      info.append(name, sub);
+
+      const remBtn = document.createElement('button');
+      remBtn.type = 'button';
+      remBtn.className = 'group-remove-item';
+      remBtn.title = 'Tirar foto do grupo (volta para a lista normal na ordem original)';
+      remBtn.setAttribute('aria-label', `Remover ${item.file.name} do grupo`);
+      remBtn.textContent = '✕';
+      remBtn.onclick = () => removeItemFromGroup(group.id, item.id);
+
+      row.append(thumbBox, info, remBtn);
+      list.append(row);
+    });
+
+    card.append(header, list);
+    container.append(card);
+  });
 }
 
 function renderGallery() {
@@ -300,11 +523,14 @@ function renderGallery() {
   $('#listToolbar').hidden = selecting;
   $('#selCount').textContent = selected.length === 1 ? '1 selecionada' : `${selected.length} selecionadas`;
 
+  renderGroups();
+
+  const ungrouped = getUngroupedItems();
   const gallery = $('#gallery');
   gallery.classList.toggle('selecting', selecting);
   gallery.replaceChildren();
 
-  state.items.forEach((item, index) => {
+  ungrouped.forEach((item, index) => {
     const card = document.createElement('article');
     card.className = 'photo' + (item.selected ? ' selected' : '');
     card.dataset.id = item.id;
@@ -357,6 +583,143 @@ function renderGallery() {
     gallery.append(card);
   });
 }
+
+// Agrupar selecionadas
+$('#selGroupBtn').onclick = () => {
+  const chosen = state.items.filter(x => x.selected);
+  if (chosen.length < 2) {
+    toast('Selecione pelo menos 2 fotos para criar um grupo.', 'error');
+    return;
+  }
+  const defaults = defaultDateParts();
+  const groupNumber = state.groups.length + 1;
+  const newGroup = {
+    id: crypto.randomUUID(),
+    name: `Grupo ${groupNumber}`,
+    mode: state.dateMode,
+    startDate: $('#startDate').value || defaults.date,
+    startTime: $('#startTime').value || defaults.time,
+    intervalMin: Math.max(0, selectedInterval() || 5),
+    endDate: $('#endDate').value || defaults.date,
+    endTime: $('#endTime').value || '13:00:00',
+    memberIds: chosen.map(item => item.id)
+  };
+  state.groups.push(newGroup);
+  state.items.forEach(item => (item.selected = false));
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  toast(`${newGroup.name} criado com ${plural(chosen.length, 'foto', 'fotos')}.`, 'ok');
+};
+
+function ungroupGroup(groupId) {
+  const idx = state.groups.findIndex(g => g.id === groupId);
+  if (idx < 0) return;
+  const group = state.groups[idx];
+  state.groups.splice(idx, 1);
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  toast(`Agrupamento "${group.name}" desfeito. As fotos voltaram para a lista normal.`);
+}
+
+function removeItemFromGroup(groupId, itemId) {
+  const group = findGroupById(groupId);
+  if (!group) return;
+  group.memberIds = group.memberIds.filter(id => id !== itemId);
+  if (group.memberIds.length === 0) {
+    state.groups = state.groups.filter(g => g.id !== groupId);
+  }
+  // Como state.items mantém a ordem original das fotos, ao sair do grupo
+  // a foto volta automaticamente para a galeria principal na sua ordem original.
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  toast('Foto devolvida para a lista normal na ordem original.');
+}
+
+// Modal de configuração individual de cada grupo
+function syncGroupConfigModalMode() {
+  $$('#groupModeTabs button').forEach(btn => {
+    btn.setAttribute('aria-checked', String(btn.dataset.gmode === modalGroupMode));
+  });
+  const isWin = modalGroupMode === 'window';
+  $('#groupIntervalField').hidden = isWin;
+  $('#groupWindowFields').hidden = !isWin;
+}
+
+$$('#groupModeTabs button').forEach(btn => {
+  btn.onclick = () => {
+    modalGroupMode = btn.dataset.gmode;
+    syncGroupConfigModalMode();
+  };
+});
+
+function openGroupConfig(groupId) {
+  const group = findGroupById(groupId);
+  if (!group) return;
+  editingGroupId = groupId;
+  modalGroupMode = group.mode || 'interval';
+  $('#groupConfigTitle').textContent = `Configurar ${group.name}`;
+  $('#groupNameInput').value = group.name;
+  $('#groupStartDate').value = group.startDate;
+  $('#groupStartTime').value = group.startTime;
+  $('#groupIntervalMin').value = String(group.intervalMin ?? 5);
+  $('#groupEndDate').value = group.endDate || group.startDate;
+  $('#groupEndTime').value = group.endTime || '13:00:00';
+  syncGroupConfigModalMode();
+  $('#groupConfigDialog').showModal();
+}
+
+$('#groupConfigCancel').onclick = () => {
+  editingGroupId = null;
+  $('#groupConfigDialog').close();
+};
+
+$('#groupConfigForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!editingGroupId) return;
+  const group = findGroupById(editingGroupId);
+  if (!group) return;
+
+  const startDate = $('#groupStartDate').value;
+  const startTime = $('#groupStartTime').value;
+  if (!startDate || !startTime) {
+    toast('Informe data e hora iniciais válidas para o grupo.', 'error');
+    return;
+  }
+
+  if (modalGroupMode === 'window') {
+    const endDate = $('#groupEndDate').value || startDate;
+    const endTime = $('#groupEndTime').value || startTime;
+    const s = parsePartsDateTime(startDate, startTime);
+    const en = parsePartsDateTime(endDate, endTime);
+    if (!s || !en || en < s) {
+      toast('No modo Início e fim, o horário final deve ser igual ou posterior ao inicial.', 'error');
+      return;
+    }
+    group.endDate = endDate;
+    group.endTime = endTime;
+  } else {
+    const mins = Number($('#groupIntervalMin').value);
+    if (!Number.isFinite(mins) || mins < 0) {
+      toast('O intervalo deve ser um número igual ou maior que zero.', 'error');
+      return;
+    }
+    group.intervalMin = mins;
+  }
+
+  group.name = ($('#groupNameInput').value || '').trim() || group.name;
+  group.mode = modalGroupMode;
+  group.startDate = startDate;
+  group.startTime = startTime;
+
+  editingGroupId = null;
+  $('#groupConfigDialog').close();
+  invalidatePreview();
+  renderGallery();
+  toast(`Configuração do ${group.name} atualizada.`, 'ok');
+});
 
 // Toque curto: abre a foto (ou alterna a seleção). Toque longo: inicia a seleção.
 (function setupGalleryGestures() {
@@ -411,8 +774,10 @@ function toggleSelection(id, forceOn = false) {
 }
 
 $('#selAllBtn').onclick = () => {
-  const all = state.items.every(x => x.selected);
-  state.items.forEach(x => (x.selected = !all));
+  const ungrouped = getUngroupedItems();
+  const targetPool = ungrouped.length ? ungrouped : state.items;
+  const all = targetPool.every(x => x.selected);
+  targetPool.forEach(x => (x.selected = !all));
   renderGallery();
 };
 $('#selCancelBtn').onclick = () => {
@@ -428,8 +793,13 @@ $('#selRemoveBtn').onclick = async () => {
     okLabel: 'Remover da lista'
   });
   if (!ok) return;
+  const removedIds = new Set(chosen.map(x => x.id));
   chosen.forEach(releaseItem);
-  state.items = state.items.filter(x => !x.selected);
+  state.groups.forEach(g => {
+    g.memberIds = g.memberIds.filter(id => !removedIds.has(id));
+  });
+  state.groups = state.groups.filter(g => g.memberIds.length > 0);
+  state.items = state.items.filter(x => !removedIds.has(x.id));
   invalidatePreview();
   renderGallery();
   updateChrome();
@@ -441,8 +811,11 @@ function releaseItem(item) {
 }
 
 enableReorder($('#gallery'), (orderIds, focusId) => {
+  const groupedIds = getGroupedItemIds();
   const byId = new Map(state.items.map(x => [x.id, x]));
-  state.items = orderIds.map(id => byId.get(id)).filter(Boolean);
+  const reorderedUngrouped = orderIds.map(id => byId.get(id)).filter(Boolean);
+  let uIdx = 0;
+  state.items = state.items.map(item => (groupedIds.has(item.id) ? item : reorderedUngrouped[uIdx++]));
   $('#sort').value = 'manual';
   invalidatePreview();
   renderGallery();
@@ -453,7 +826,7 @@ enableReorder($('#gallery'), (orderIds, focusId) => {
 $('#sort').onchange = e => {
   const v = e.target.value;
   const byName = (a, b) => a.file.name.localeCompare(b.file.name, 'pt-BR', { numeric: true });
-  const byDate = (a, b) => (a.metadataDate || '￿').localeCompare(b.metadataDate || '￿');
+  const byDate = (a, b) => (a.metadataDate || '\uffff').localeCompare(b.metadataDate || '\uffff');
   if (v === 'name-asc') state.items.sort(byName);
   if (v === 'name-desc') state.items.sort((a, b) => byName(b, a));
   if (v === 'date-asc') state.items.sort(byDate);
@@ -515,6 +888,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
       relativePath,
       selected: false,
       metadataDate: null,
+      dateFromName: false,
       metadataError: null,
       handle: handle || null
     };
@@ -538,9 +912,24 @@ async function addFiles(entries, handlesByKey = new Map()) {
     loadProgress.set(n / newlyAdded.length, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
     try {
       const meta = await readPhotoMetadata(item.file);
-      item.metadataDate = meta.date;
+      if (meta.date) {
+        item.metadataDate = meta.date;
+        item.dateFromName = false;
+      } else {
+        const nameDate = extractDateFromFilename(item.file.name);
+        if (nameDate) {
+          item.metadataDate = nameDate;
+          item.dateFromName = true;
+        }
+      }
     } catch (err) {
-      item.metadataError = err.message;
+      const nameDate = extractDateFromFilename(item.file.name);
+      if (nameDate) {
+        item.metadataDate = nameDate;
+        item.dateFromName = true;
+      } else {
+        item.metadataError = err.message;
+      }
     }
     item.thumb = await makeThumb(item.file);
     item.thumbDone = true;
@@ -550,8 +939,10 @@ async function addFiles(entries, handlesByKey = new Map()) {
       const dateEl = $('.photo-date', card);
       dateEl.textContent = line.text;
       dateEl.classList.toggle('missing', line.missing);
-      setThumb(item);
     }
+    const gSub = $(`.group-item-thumb[data-item-id="${item.id}"]`)?.closest('.group-item-row')?.querySelector('.group-item-sub');
+    if (gSub) gSub.textContent = dateLine(item).text;
+    setThumb(item);
   }
 
   state.loading = false;
@@ -567,8 +958,6 @@ async function addFiles(entries, handlesByKey = new Map()) {
   );
 }
 
-// O seletor nativo <input type=file> é o caminho mais confiável no Chrome Android.
-// Não usamos showOpenFilePicker no Android: algumas versões encaminham ao seletor de fotos.
 const isAndroid = /Android/i.test(navigator.userAgent);
 if (!isAndroid && 'showOpenFilePicker' in window) {
   $$('.js-pick-files').forEach(label =>
@@ -597,6 +986,10 @@ if (!isAndroid && 'showOpenFilePicker' in window) {
 }
 
 $('#files').addEventListener('change', e => {
+  addFiles([...e.target.files]);
+  e.target.value = '';
+});
+$('#galeria').addEventListener('change', e => {
   addFiles([...e.target.files]);
   e.target.value = '';
 });
@@ -636,14 +1029,13 @@ $$('.js-pick-folder').forEach(button => {
 });
 
 /* ============================================================
-   Etapa 2 · Datas
+   Etapa 2 · Datas (geral + por grupo)
    ============================================================ */
 let endDateTouched = false;
 (function initDates() {
-  const now = new Date();
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  $('#startDate').value = today;
-  $('#endDate').value = today;
+  const defs = defaultDateParts();
+  $('#startDate').value = defs.date;
+  $('#endDate').value = defs.date;
 })();
 
 function selectedInterval() {
@@ -687,42 +1079,56 @@ $('#endDate').addEventListener('input', () => {
   endDateTouched = true;
 });
 $('#startDate').addEventListener('input', () => {
-  // A data final acompanha a inicial até o usuário alterá-la manualmente.
   if (!endDateTouched) $('#endDate').value = $('#startDate').value;
 });
 ['startDate', 'startTime', 'interval', 'endDate', 'endTime'].forEach(id => $(`#${id}`).addEventListener('input', refreshTimeline));
 syncChips();
 syncMode();
 
-function parseDateTime(dateId, timeId) {
-  const d = $(`#${dateId}`).value;
-  let t = $(`#${timeId}`).value;
+function parsePartsDateTime(d, t) {
   if (!d || !t) return null;
-  if (t.length === 5) t += ':00';
-  const value = new Date(`${d}T${t}`);
+  const normTime = t.length === 5 ? `${t}:00` : t;
+  const value = new Date(`${d}T${normTime}`);
   return Number.isNaN(value.getTime()) ? null : value;
 }
 
-// Calcula o cronograma conforme o modo escolhido. Retorna { error } ou os dados do cronograma.
-function buildSchedule(count) {
-  const start = parseDateTime('startDate', 'startTime');
+function parseDateTime(dateId, timeId) {
+  return parsePartsDateTime($(`#${dateId}`).value, $(`#${timeId}`).value);
+}
+
+function computeSeriesForConfig({ mode, startDate, startTime, intervalMin, endDate, endTime }, count) {
+  const start = parsePartsDateTime(startDate, startTime);
   if (!start) return { error: 'Informe uma data e uma hora iniciais válidas.' };
 
-  if (state.dateMode === 'window') {
-    const end = parseDateTime('endDate', 'endTime');
+  if (mode === 'window') {
+    const end = parsePartsDateTime(endDate, endTime);
     if (!end) return { error: 'Informe uma data e uma hora finais válidas.' };
     if (end < start) return { error: 'O horário final deve ser igual ou posterior ao inicial.' };
     const { dates, stepMs, sameTime } = distributeDates(start, end, count);
     return { start, end, dates, stepMs, sameTime, windowMode: true };
   }
 
-  const mins = selectedInterval();
+  const mins = Number(intervalMin);
   if (!Number.isFinite(mins) || mins < 0) {
     return { error: 'O intervalo deve ser um número de minutos igual ou maior que zero.' };
   }
   const stepMs = mins * 60000;
   const dates = Array.from({ length: count }, (_, i) => new Date(start.getTime() + i * stepMs));
   return { start, end: dates[dates.length - 1] || start, dates, stepMs, sameTime: 0, windowMode: false };
+}
+
+function buildSchedule(count) {
+  return computeSeriesForConfig(
+    {
+      mode: state.dateMode,
+      startDate: $('#startDate').value,
+      startTime: $('#startTime').value,
+      intervalMin: selectedInterval(),
+      endDate: $('#endDate').value,
+      endTime: $('#endTime').value
+    },
+    count
+  );
 }
 
 function refreshTimeline() {
@@ -757,6 +1163,9 @@ function refreshTimeline() {
     addRow('Duração total', last - first > 0 ? formatDuration(last - first) : '—');
   }
   addRow('Fotos', String(n));
+  if (state.groups.length > 0) {
+    addRow('Grupos ativos', `${state.groups.length} com intervalo próprio`);
+  }
   if (schedule.sameTime > 0) {
     addRow('Atenção', 'algumas fotos ficam com o mesmo horário (menos de 1 s entre elas)', true);
   }
@@ -766,13 +1175,37 @@ function refreshTimeline() {
 }
 
 function computePreview() {
-  const schedule = buildSchedule(state.items.length);
-  if (schedule.error) {
-    toast(schedule.error, 'error');
+  const ungrouped = getUngroupedItems();
+  const baseSchedule = buildSchedule(ungrouped.length);
+  if (baseSchedule.error) {
+    toast(baseSchedule.error, 'error');
     return false;
   }
-  state.showSeconds = schedule.windowMode || schedule.dates.some(d => d.getSeconds() !== 0);
-  state.preview = state.items.map((item, i) => ({ id: item.id, date: schedule.dates[i] }));
+
+  const dateById = new Map();
+  let anySeconds = baseSchedule.windowMode || baseSchedule.dates.some(d => d.getSeconds() !== 0);
+
+  ungrouped.forEach((item, idx) => {
+    dateById.set(item.id, baseSchedule.dates[idx]);
+  });
+
+  for (const group of state.groups) {
+    const gSched = computeSeriesForConfig(group, group.memberIds.length);
+    if (gSched.error) {
+      toast(`${group.name}: ${gSched.error}`, 'error');
+      return false;
+    }
+    if (gSched.windowMode || gSched.dates.some(d => d.getSeconds() !== 0)) anySeconds = true;
+    group.memberIds.forEach((itemId, idx) => {
+      dateById.set(itemId, gSched.dates[idx]);
+    });
+  }
+
+  state.showSeconds = anySeconds;
+  state.preview = state.items.map(item => ({
+    id: item.id,
+    date: dateById.get(item.id) || new Date()
+  }));
   return true;
 }
 
@@ -781,6 +1214,7 @@ function computePreview() {
    ============================================================ */
 function renderReview() {
   if (state.preview.length !== state.items.length) computePreview();
+  const previewById = new Map(state.preview.map(p => [p.id, p.date]));
   const list = $('#reviewList');
   list.replaceChildren();
   const first = state.preview[0]?.date;
@@ -810,7 +1244,8 @@ function renderReview() {
     const info = document.createElement('div');
     const name = document.createElement('div');
     name.className = 'review-name';
-    name.textContent = `${i + 1}. ${item.file.name}`;
+    const grp = findGroupContainingItem(item.id);
+    name.textContent = `${i + 1}. ${item.file.name}${grp ? ` [${grp.name}]` : ''}`;
 
     const dates = document.createElement('div');
     dates.className = 'review-dates';
@@ -824,7 +1259,7 @@ function renderReview() {
     arrow.setAttribute('aria-label', 'passa a ser');
     const fresh = document.createElement('span');
     fresh.className = 'new';
-    fresh.textContent = formatDate(state.preview[i].date, state.showSeconds);
+    fresh.textContent = formatDate(previewById.get(item.id) || new Date(), state.showSeconds);
     dates.append(old, arrow, fresh);
 
     info.append(name, dates);
@@ -868,7 +1303,6 @@ function refreshSaveStep() {
 
 $('#chooseDestinationBtn').onclick = async () => {
   try {
-    // O seletor precisa ser chamado diretamente durante o toque do usuário.
     const selected = await window.showDirectoryPicker({ id: 'photo-organizer-output', mode: 'readwrite' });
     const permission = await selected.requestPermission({ mode: 'readwrite' });
     if (permission !== 'granted') throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
@@ -1031,6 +1465,7 @@ async function exportReplace(results) {
       }
       item.file = reread;
       item.metadataDate = check.date;
+      item.dateFromName = false;
       results.push({ ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
     } catch (err) {
       let message = `${err.message} (original restaurado)`;
@@ -1207,6 +1642,7 @@ function downloadReport() {
 function resetSession() {
   state.items.forEach(releaseItem);
   state.items = [];
+  state.groups = [];
   state.preview = [];
   state.results = null;
   state.maxStep = 1;
