@@ -244,7 +244,8 @@
   <button type="button" id="toastClose" class="toast-close" aria-label="Fechar mensagem">×</button>
 </div>
 
-<input id="files" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Escolher fotos">
+<!-- Seleção de arquivos: abre o seletor de arquivos do sistema; addFiles filtra apenas imagens compatíveis. -->
+<input id="files" class="visually-hidden-input" type="file" multiple accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp" aria-label="Escolher fotos">
 <!-- Somente Android: abre a galeria/seletor de fotos do sistema, filtrando por tipo de imagem. -->
 <input id="galeria" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Imagens da galeria">
 <input id="folderFiles" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" webkitdirectory directory aria-label="Escolher pasta de fotos">
