@@ -1,13 +1,13 @@
 {
   "name": "photochronos",
-  "version": "0.6.8",
+  "version": "0.6.9",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "check": "node --check src/js/app.js && node --check src/js/metadata/engine.js && node --check src/js/metadata/jpegExif.js && node --check src/js/metadata/recoveryStore.js && node --check src/js/metadata/exif.worker.js && node --check src/js/zip.js && node --check vite.config.js"
+    "check": "node --check src/app.js && node --check src/js/app.js && node --check src/js/metadata/engine.js && node --check src/js/metadata/jpegExif.js && node --check src/js/metadata/recoveryStore.js && node --check src/js/metadata/exif.worker.js && node --check src/js/zip.js && node --check src/reorder.js && node --check src/utils.js && node --check vite.config.js"
   },
   "dependencies": {
     "@colorhythm/exiftool-wasm": "1.0.10"

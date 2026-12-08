@@ -5,7 +5,7 @@ import {
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.8';
+const APP_VERSION = 'v0.6.9';
 
 const $ = (s, root = document) => (root ? root.querySelector(s) : null);
 const $$ = (s, root = document) => (root ? [...root.querySelectorAll(s)] : []);
@@ -86,14 +86,23 @@ const verEl = $('#appVersion');
 if (verEl) verEl.textContent = APP_VERSION;
 
 let toastTimer;
+function hideToast() {
+  const el = $('#toast');
+  if (el) el.classList.remove('show');
+  clearTimeout(toastTimer);
+}
+
 function toast(message, kind = 'info', ms = 4200) {
   const el = $('#toast');
-  if (!el) return;
-  el.textContent = message;
+  const messageEl = $('#toastMessage');
+  if (!el || !messageEl) return;
+  messageEl.textContent = message;
   el.className = `toast show ${kind}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+  toastTimer = setTimeout(hideToast, ms);
 }
+
+onEvent($('#toastClose'), 'click', hideToast);
 
 // Visibilidade do botão Galeria (e seu "i") apenas no Android
 function syncGalleryButtonVisibility() {

@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="./src/css/style.css">
-<title>PhotoChronos · v0.6.8</title>
+<title>PhotoChronos · v0.6.9</title>
 </head>
 <body>
 <div id="bootError" class="boot-error" hidden role="alert">
@@ -77,17 +77,17 @@
       <h3>Adicione as fotos para começar</h3>
       <p class="muted">Escolha arquivos ou uma pasta inteira. Nada sai do seu aparelho.</p>
       <div class="btn-row">
-        <div class="btn-with-info">
+        <div class="btn-with-info has-info">
           <label class="btn primary js-pick-files" for="files">Escolher fotos</label>
-          <button type="button" class="info-btn" data-info-key="pickFiles" aria-label="Informações sobre Escolher fotos">i</button>
+          <button type="button" class="info-btn in-button" data-info-key="pickFiles" aria-label="Informações sobre Escolher fotos">i</button>
         </div>
-        <div class="btn-with-info js-gallery-wrap" hidden>
+        <div class="btn-with-info has-info js-gallery-wrap" hidden>
           <label class="btn secondary js-pick-gallery" for="galeria">Escolher da galeria</label>
-          <button type="button" class="info-btn" data-info-key="pickGallery" aria-label="Informações sobre Escolher da galeria">i</button>
+          <button type="button" class="info-btn in-button" data-info-key="pickGallery" aria-label="Informações sobre Escolher da galeria">i</button>
         </div>
-        <div class="btn-with-info">
+        <div class="btn-with-info has-info">
           <button type="button" class="btn secondary js-pick-folder">Escolher pasta</button>
-          <button type="button" class="info-btn" data-info-key="pickFolder" aria-label="Informações sobre Escolher pasta">i</button>
+          <button type="button" class="info-btn in-button" data-info-key="pickFolder" aria-label="Informações sobre Escolher pasta">i</button>
         </div>
       </div>
     </div>
@@ -103,15 +103,12 @@
         <div class="toolbar-actions">
           <div class="btn-with-info compact">
             <label class="btn small secondary js-pick-files" for="files">+ Fotos</label>
-            <button type="button" class="info-btn small" data-info-key="pickFiles" aria-label="Informações sobre adicionar fotos">i</button>
           </div>
           <div class="btn-with-info compact js-gallery-wrap" hidden>
             <label class="btn small secondary js-pick-gallery" for="galeria">+ Galeria</label>
-            <button type="button" class="info-btn small" data-info-key="pickGallery" aria-label="Informações sobre adicionar da galeria">i</button>
           </div>
           <div class="btn-with-info compact">
             <button type="button" class="btn small secondary js-pick-folder">+ Pasta</button>
-            <button type="button" class="info-btn small" data-info-key="pickFolder" aria-label="Informações sobre adicionar pasta">i</button>
           </div>
           <select id="sort" class="select small" aria-label="Ordenar lista">
             <option value="manual">Ordem manual</option>
@@ -231,7 +228,7 @@
 
   <footer class="app-footer">
     <p><strong>Privacidade:</strong> as fotos são processadas no próprio aparelho e não são enviadas a nenhum servidor.</p>
-    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.8</span></p>
+    <p class="muted">PhotoChronos · <span id="appVersion">v0.6.9</span></p>
   </footer>
 </main>
 
@@ -242,7 +239,10 @@
   </div>
 </div>
 
-<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true">
+  <span id="toastMessage" class="toast-message"></span>
+  <button type="button" id="toastClose" class="toast-close" aria-label="Fechar mensagem">×</button>
+</div>
 
 <input id="files" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Escolher fotos">
 <!-- Somente Android: abre a galeria/seletor de fotos do sistema, filtrando por tipo de imagem. -->
@@ -287,7 +287,7 @@
       <ul id="groupMembersList" class="group-order-list"></ul>
     </div>
 
-    <div class="btn-row end">
+    <div class="group-config-actions">
       <button type="button" id="groupUngroupBtn" class="btn danger small">Desfazer grupo</button>
       <button type="button" id="groupConfigCancel" class="btn secondary">Cancelar</button>
       <button type="submit" id="groupConfigSave" class="btn primary">Salvar grupo</button>
