@@ -1,4 +1,4 @@
-import { readPhotoMetadata, writePhotoDate, setEngineListener } from './metadata/engine.js';
+import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { enableReorder } from './reorder.js';
 import {
   pad, plural, formatDate, formatExifDate, formatDuration, outputName, friendlyError, toCsv, timestampForFile,

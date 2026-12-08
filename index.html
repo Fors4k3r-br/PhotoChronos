@@ -244,10 +244,10 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<input id="files" class="visually-hidden-input" type="file" multiple aria-label="Escolher fotos">
+<input id="files" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Escolher fotos">
 <!-- Somente Android: abre a galeria/seletor de fotos do sistema, filtrando por tipo de imagem. -->
 <input id="galeria" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Imagens da galeria">
-<input id="folderFiles" class="visually-hidden-input" type="file" multiple webkitdirectory directory aria-label="Escolher pasta de fotos">
+<input id="folderFiles" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" webkitdirectory directory aria-label="Escolher pasta de fotos">
 
 <dialog id="viewer" class="viewer" aria-label="Visualização da foto">
   <button type="button" id="viewerClose" class="icon-btn viewer-close" aria-label="Fechar">✕</button>
@@ -306,6 +306,6 @@
   </form>
 </dialog>
 
-<script type="module" src="./src/js/app.js"></script>
+<script type="module" src="./src/app.js"></script>
 </body>
 </html>
