@@ -74,10 +74,9 @@
       <h3>Adicione as fotos para começar</h3>
       <p class="muted">Escolha arquivos ou uma pasta inteira. Nada sai do seu aparelho.</p>
       <div class="btn-row">
-          <input id="files" class="visually-hidden-input" type="file" multiple aria-label="Escolher fotos">
-          <!-- Somente Android: abre a galeria/seletor de fotos do sistema, filtrando por tipo de imagem. -->
-          <input id="galeria" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Imagens da galeria">
-          <input id="folderFiles" class="visually-hidden-input" type="file" multiple webkitdirectory directory aria-label="Escolher pasta de fotos">
+        <label class="btn primary js-pick-files" for="files">Escolher fotos</label>
+        <label class="btn secondary js-pick-gallery" for="galeria" hidden>Escolher da galeria</label>
+        <button type="button" class="btn secondary js-pick-folder">Escolher pasta</button>
       </div>
     </div>
 
@@ -158,7 +157,7 @@
     <div id="timeline" class="card summary" aria-live="polite"></div>
   </section>
 
-    <!-- ETAPA 3 · NOMES -->
+  <!-- ETAPA 3 · NOMES -->
   <section id="step3" class="step" aria-labelledby="t3" hidden>
     <h2 id="t3" class="step-title">Nome dos arquivos</h2>
     <p class="muted lead">Vale para cópias e downloads. Em “Substituir originais” os nomes não mudam.</p>
@@ -303,12 +302,11 @@
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-<div class="btn-row">
-        <label class="btn primary js-pick-files" for="files">Escolher fotos</label>
-        <label class="btn secondary js-pick-gallery" for="galeria" hidden>Escolher da galeria</label>
-        <button type="button" class="btn secondary js-pick-folder">Escolher pasta</button>
-</div>
-  
+<input id="files" class="visually-hidden-input" type="file" multiple aria-label="Escolher fotos">
+<!-- Somente Android: abre a galeria/seletor de fotos do sistema, filtrando por tipo de imagem. -->
+<input id="galeria" class="visually-hidden-input" type="file" multiple accept=".jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp,image/jpeg,image/png,image/heic,image/heif,image/tiff,image/webp" aria-label="Imagens da galeria">
+<input id="folderFiles" class="visually-hidden-input" type="file" multiple webkitdirectory directory aria-label="Escolher pasta de fotos">
+
 <dialog id="viewer" class="viewer" aria-label="Visualização da foto">
   <button type="button" id="viewerClose" class="icon-btn viewer-close" aria-label="Fechar">✕</button>
   <img id="viewerImg" alt="">
