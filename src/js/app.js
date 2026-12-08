@@ -1,16 +1,11 @@
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './metadata/engine.js';
-import { savePendingBackup, markBackupCommitted, deleteBackup, listBackups } from './metadata/recoveryStore.js';
-import { createZipBlob } from './zip.js';
 import { enableReorder } from './reorder.js';
 import {
-  TOKENS, PRESETS, normalizeSettings, detectPreset, validatePattern, planNames, stampToCompact
-} from './naming.js';
-import {
-  pad, plural, formatDate, formatExifDate, formatDuration, friendlyError, toCsv, timestampForFile,
+  pad, plural, formatDate, formatExifDate, formatDuration, outputName, friendlyError, toCsv, timestampForFile,
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './utils.js';
 
-const APP_VERSION = 'v0.6.4';
+const APP_VERSION = 'v0.6.6';
 
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => [...root.querySelectorAll(s)];
@@ -18,11 +13,36 @@ const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 const allowed = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp']);
 const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
+const isAndroid = /Android/i.test(navigator.userAgent);
+
+const INFO_MESSAGES = {
+  pickFiles: {
+    title: 'Escolher fotos',
+    body: 'Seleciona arquivos individuais no aparelho. Útil para criar cópias ou baixar fotos ajustadas; para substituir originais em pasta com acesso de gravação, prefira Escolher pasta.'
+  },
+  pickGallery: {
+    title: 'Escolher da galeria',
+    body: 'Abre a seleção de imagens da galeria do dispositivo para importar fotos rapidamente.'
+  },
+  pickFolder: {
+    title: 'Escolher pasta',
+    body: 'Importa todas as fotos compatíveis de uma pasta (e subpastas). Quando o navegador oferece acesso de gravação à pasta, habilita também a substituição dos arquivos originais.'
+  }
+};
+
+function defaultDateParts() {
+  const now = new Date();
+  return {
+    date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
+    time: '12:00:00'
+  };
+}
 
 const state = {
   step: 1,
   maxStep: 1,
   items: [],
+  groups: [], // { id, name, mode: 'interval'|'window', startDate, startTime, intervalMin, endDate, endTime, memberIds: [] }
   preview: [],
   dateMode: 'interval', // 'interval' (intervalo fixo) ou 'window' (início e fim)
   intervalChoice: '5', // minutos ou 'custom'
@@ -30,19 +50,15 @@ const state = {
   loading: false,
   exporting: false,
   mode: 'copy',
-  results: null,
-  naming: null,
-  plan: []
+  results: null
 };
 
 let destinationHandle = null;
-
-// Erros inesperados aparecem na tela em vez de passarem despercebidos.
-window.addEventListener('error', e => toast(`Erro: ${e.message}`, 'error', 9000));
-window.addEventListener('unhandledrejection', e => toast(`Erro: ${e.reason?.message || e.reason}`, 'error', 9000));
+let editingGroupId = null;
+let modalGroupMode = 'interval';
 
 /* ============================================================
-   Tema, avisos e diálogos
+   Tema, avisos, botões (i) e diálogos
    ============================================================ */
 function safeStorage(action, key, value) {
   try {
@@ -52,19 +68,9 @@ function safeStorage(action, key, value) {
   }
 }
 
-const ICON_MOON =
-  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8Z"/></svg>';
-const ICON_SUN =
-  '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
-
-// O ícone mostra a ação disponível: lua no tema claro (ir ao escuro) e sol no tema escuro.
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   $('meta[name="theme-color"]').content = theme === 'dark' ? '#0d1420' : '#172033';
-  const button = $('#themeBtn');
-  button.innerHTML = theme === 'dark' ? ICON_SUN : ICON_MOON;
-  button.setAttribute('aria-label', theme === 'dark' ? 'Mudar para o tema claro' : 'Mudar para o tema escuro');
-  button.title = button.getAttribute('aria-label');
 }
 applyTheme(safeStorage('get', 'theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 $('#themeBtn').onclick = () => {
@@ -74,8 +80,40 @@ $('#themeBtn').onclick = () => {
 };
 $('#appVersion').textContent = APP_VERSION;
 
-// As ajudas são apenas explicativas: começam recolhidas em toda abertura/recarregamento.
-document.querySelectorAll('details.token-help, details.option-help').forEach(details => { details.open = false; });
+// Visibilidade do botão Galeria (e seu "i") apenas no Android
+function syncGalleryButtonVisibility() {
+  const showGallery = Boolean(isAndroid);
+  $$('.js-pick-gallery').forEach(el => {
+    el.hidden = !showGallery;
+  });
+  $$('.js-gallery-wrap').forEach(wrap => {
+    wrap.hidden = !showGallery;
+  });
+}
+syncGalleryButtonVisibility();
+
+// Botões "i" de informação com caixa fechável
+function openInfoPopover(key) {
+  const info = INFO_MESSAGES[key];
+  if (!info) return;
+  const pop = $('#infoPopover');
+  $('#infoPopoverTitle').textContent = info.title;
+  $('#infoPopoverBody').textContent = info.body;
+  pop.hidden = false;
+  pop.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+$('#infoPopoverClose').addEventListener('click', () => {
+  $('#infoPopover').hidden = true;
+});
+
+document.addEventListener('click', e => {
+  const infoBtn = e.target.closest('.info-btn');
+  if (!infoBtn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openInfoPopover(infoBtn.dataset.infoKey);
+}, true);
 
 let toastTimer;
 function toast(message, kind = 'info', ms = 4200) {
@@ -105,13 +143,11 @@ function makeProgress(root) {
   const label = $('.label', root);
   const pct = $('.pct', root);
   const bar = $('.bar', root);
-  let timer = 0;
   const api = {
     base: '',
     suffix: '',
     visible: () => !root.hidden,
     set(fraction, text) {
-      clearTimeout(timer); // uma nova atualização cancela um "esconder" pendente
       api.base = text;
       const value = Math.max(0, Math.min(100, Math.round(fraction * 100)));
       root.hidden = false;
@@ -124,8 +160,7 @@ function makeProgress(root) {
       label.textContent = api.base + api.suffix;
     },
     hide(delay = 0) {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
+      setTimeout(() => {
         root.hidden = true;
       }, delay);
     }
@@ -154,6 +189,8 @@ setEngineListener(m => {
 /* ============================================================
    Navegação entre etapas
    ============================================================ */
+const STEP_COUNT = 4;
+
 function goTo(step, { scroll = true } = {}) {
   state.step = step;
   state.maxStep = Math.max(state.maxStep, step);
@@ -161,9 +198,8 @@ function goTo(step, { scroll = true } = {}) {
     section.hidden = Number(section.id.replace('step', '')) !== step;
   });
   if (step === 2) refreshTimeline();
-  if (step === 3) refreshNamesStep();
-  if (step === 4) renderReview();
-  if (step === 5) refreshSaveStep();
+  if (step === 3) renderReview();
+  if (step === 4) refreshSaveStep();
   updateChrome();
   if (scroll) window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -176,7 +212,7 @@ function updateChrome() {
     li.classList.toggle('active', n === state.step);
     li.classList.toggle('done', n < state.step);
     dot.textContent = n < state.step ? '✓' : String(n);
-    button.disabled = Boolean(state.exporting || n > state.maxStep || (state.results && n < 5));
+    button.disabled = Boolean(state.exporting || n > state.maxStep || (state.results && n < 4));
     if (n === state.step) button.setAttribute('aria-current', 'step');
     else button.removeAttribute('aria-current');
   });
@@ -186,26 +222,22 @@ function updateChrome() {
   back.hidden = state.step === 1;
   back.disabled = false;
   next.disabled = false;
-  // Sem "disabled": o botão sempre responde (com um aviso) em vez de ficar mudo.
-  next.setAttribute('aria-disabled', String(state.step === 1 && !state.items.length));
   back.textContent = 'Voltar';
 
-  $('#t5').textContent = state.results ? 'Resultado' : state.exporting ? 'Salvando as fotos' : 'Como deseja salvar?';
+  $('#t4').textContent = state.results ? 'Resultado' : state.exporting ? 'Salvando as fotos' : 'Como deseja salvar?';
   const count = state.items.length;
   switch (state.step) {
     case 1:
       next.textContent = count ? `Continuar · ${plural(count, 'foto', 'fotos')}` : 'Continuar';
+      next.disabled = !count || state.loading;
       break;
     case 2:
-      next.textContent = 'Continuar';
-      break;
-    case 3:
       next.textContent = 'Revisar';
       break;
-    case 4:
+    case 3:
       next.textContent = 'Continuar';
       break;
-    case 5:
+    case 4:
       if (state.results) {
         back.textContent = 'Salvar de novo';
         next.textContent = 'Nova sessão';
@@ -233,7 +265,7 @@ $$('.stepper button').forEach(button => {
 
 $('#backBtn').onclick = () => {
   if (state.exporting) return;
-  if (state.step === 5 && state.results) {
+  if (state.step === 4 && state.results) {
     state.results = null;
     showSaveForm();
     updateChrome();
@@ -245,29 +277,18 @@ $('#backBtn').onclick = () => {
 $('#nextBtn').onclick = async () => {
   switch (state.step) {
     case 1:
-      if (!state.items.length) return toast('Escolha ao menos uma foto para continuar.', 'error');
-      if (state.loading) return toast('Aguarde um instante: lendo as datas das fotos…');
+      if (state.loading) return toast('Aguarde o carregamento das fotos terminar.');
+      if (!state.items.length) return toast('Adicione ao menos uma foto.', 'error');
       goTo(2);
       break;
     case 2:
       if (!computePreview()) return;
       goTo(3);
       break;
-    case 3: {
-      const check = validatePattern(state.naming.pattern);
-      if (!check.ok) {
-        toast(check.error, 'error');
-        $('#pattern').focus();
-        return;
-      }
-      saveNaming();
+    case 3:
       goTo(4);
       break;
-    }
     case 4:
-      goTo(5);
-      break;
-    case 5:
       if (state.results) resetSession();
       else await startExport();
       break;
@@ -275,7 +296,31 @@ $('#nextBtn').onclick = async () => {
 };
 
 /* ============================================================
-   Etapa 1 · Importar e organizar fotos
+   Extração de data de apoio pelo nome do arquivo (quando sem EXIF)
+   ============================================================ */
+function extractDateFromFilename(filename) {
+  if (!filename) return null;
+  let m = filename.match(/(?:^|[^0-9])(20\d{2}|19\d{2})([01]\d)([0-3]\d)[_-]([0-2]\d)([0-5]\d)([0-5]\d)(?:[^0-9]|$)/);
+  if (m) {
+    const [, y, mo, d, h, mi, s] = m;
+    const dt = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
+    if (!Number.isNaN(dt.getTime()) && dt.getMonth() === Number(mo) - 1 && dt.getDate() === Number(d)) {
+      return `${y}:${mo}:${d} ${h}:${mi}:${s}`;
+    }
+  }
+  m = filename.match(/(?:^|[^0-9])(20\d{2}|19\d{2})[-_]?([01]\d)[-]?([0-3]\d)(?:[^0-9]|$)/);
+  if (m) {
+    const [, y, mo, d] = m;
+    const dt = new Date(Number(y), Number(mo) - 1, Number(d), 12, 0, 0);
+    if (!Number.isNaN(dt.getTime()) && dt.getMonth() === Number(mo) - 1 && dt.getDate() === Number(d)) {
+      return `${y}:${mo}:${d} 12:00:00`;
+    }
+  }
+  return null;
+}
+
+/* ============================================================
+   Etapa 1 · Importar, agrupar e organizar fotos
    ============================================================ */
 function invalidatePreview() {
   state.preview = [];
@@ -283,14 +328,187 @@ function invalidatePreview() {
   state.maxStep = 1;
 }
 
-// Miniaturas: o próprio navegador decodifica a foto já reduzida e só das imagens visíveis
-// (loading="lazy"). Gerar miniaturas manualmente era lento em fotos de 24 MP.
-const previewable = new Set(['jpg', 'jpeg', 'png', 'webp']);
+function getGroupedItemIds() {
+  const set = new Set();
+  for (const g of state.groups) {
+    for (const id of g.memberIds) set.add(id);
+  }
+  return set;
+}
+
+function getUngroupedItems() {
+  const groupedIds = getGroupedItemIds();
+  return state.items.filter(item => !groupedIds.has(item.id));
+}
+
+function findGroupById(groupId) {
+  return state.groups.find(g => g.id === groupId) || null;
+}
+
+function findGroupContainingItem(itemId) {
+  return state.groups.find(g => g.memberIds.includes(itemId)) || null;
+}
+
+async function makeThumb(file) {
+  if (!window.createImageBitmap) return null;
+  try {
+    const bitmap = await createImageBitmap(file, { resizeWidth: 420, resizeQuality: 'medium' });
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    bitmap.close?.();
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.78));
+    canvas.width = canvas.height = 0;
+    return blob ? URL.createObjectURL(blob) : null;
+  } catch {
+    return null;
+  }
+}
+
+function setThumb(item) {
+  const card = $(`.photo[data-id="${item.id}"]`);
+  if (card) {
+    const box = $('.thumb', card);
+    box.classList.remove('loading');
+    if (item.thumb) {
+      let img = $('img', box);
+      if (!img) {
+        img = document.createElement('img');
+        img.alt = item.file.name;
+        img.decoding = 'async';
+        box.append(img);
+      }
+      img.src = item.thumb;
+      $('.no-preview', box)?.remove();
+    } else if (!$('.no-preview', box)) {
+      const none = document.createElement('div');
+      none.className = 'no-preview';
+      none.textContent = 'Sem prévia';
+      box.append(none);
+    }
+  }
+
+  const gThumb = $(`.group-item-thumb[data-item-id="${item.id}"]`);
+  if (gThumb && item.thumb && !$('img', gThumb)) {
+    const img = document.createElement('img');
+    img.src = item.thumb;
+    img.alt = item.file.name;
+    img.decoding = 'async';
+    gThumb.replaceChildren(img);
+  }
+}
 
 function dateLine(item) {
   const formatted = formatExifDate(item.metadataDate);
-  if (formatted) return { text: formatted, missing: false };
+  if (formatted) {
+    return { text: item.dateFromName ? `${formatted} (nome)` : formatted, missing: false };
+  }
   return { text: item.metadataError ? 'Data não lida' : 'Sem data na foto', missing: true };
+}
+
+function formatGroupScheduleSummary(group, memberCount) {
+  const startDt = parsePartsDateTime(group.startDate, group.startTime);
+  const startLabel = startDt ? formatDate(startDt, true) : `${group.startDate} ${group.startTime}`;
+  if (group.mode === 'window') {
+    const endDt = parsePartsDateTime(group.endDate, group.endTime);
+    const endLabel = endDt ? formatDate(endDt, true) : `${group.endDate} ${group.endTime}`;
+    return `Janela: ${startLabel} até ${endLabel} (${memberCount} ${plural(memberCount, 'foto', 'fotos')})`;
+  }
+  const stepText = group.intervalMin > 0 ? `${group.intervalMin} min entre fotos` : 'mesmo horário';
+  return `Início: ${startLabel} · ${stepText}`;
+}
+
+function renderGroups() {
+  const container = $('#groupsContainer');
+  container.replaceChildren();
+  if (!state.groups.length) return;
+
+  const byId = new Map(state.items.map(x => [x.id, x]));
+
+  state.groups.forEach((group, idx) => {
+    const members = group.memberIds.map(id => byId.get(id)).filter(Boolean);
+    const card = document.createElement('section');
+    card.className = 'group-card';
+    card.dataset.groupId = group.id;
+
+    const header = document.createElement('div');
+    header.className = 'group-header';
+
+    const titleBox = document.createElement('div');
+    const title = document.createElement('h3');
+    title.className = 'group-title';
+    title.textContent = group.name || `Grupo ${idx + 1}`;
+    const sched = document.createElement('p');
+    sched.className = 'group-schedule';
+    sched.textContent = formatGroupScheduleSummary(group, members.length);
+    titleBox.append(title, sched);
+
+    const actions = document.createElement('div');
+    actions.className = 'group-actions';
+
+    const cfgBtn = document.createElement('button');
+    cfgBtn.type = 'button';
+    cfgBtn.className = 'group-icon-btn';
+    cfgBtn.title = 'Configurar intervalo de data e hora do grupo';
+    cfgBtn.setAttribute('aria-label', `Configurar ${title.textContent}`);
+    cfgBtn.textContent = '⚙';
+    cfgBtn.onclick = () => openGroupConfig(group.id);
+
+    const ungroupBtn = document.createElement('button');
+    ungroupBtn.type = 'button';
+    ungroupBtn.className = 'group-icon-btn ungroup';
+    ungroupBtn.title = 'Desfazer agrupamento';
+    ungroupBtn.setAttribute('aria-label', `Desfazer agrupamento ${title.textContent}`);
+    ungroupBtn.textContent = '↩';
+    ungroupBtn.onclick = () => ungroupGroup(group.id);
+
+    actions.append(cfgBtn, ungroupBtn);
+    header.append(titleBox, actions);
+
+    const list = document.createElement('div');
+    list.className = 'group-items';
+
+    members.forEach((item, mIdx) => {
+      const row = document.createElement('div');
+      row.className = 'group-item-row';
+
+      const thumbBox = document.createElement('div');
+      thumbBox.className = 'group-item-thumb';
+      thumbBox.dataset.itemId = item.id;
+      if (item.thumb) {
+        const img = document.createElement('img');
+        img.src = item.thumb;
+        img.alt = item.file.name;
+        img.decoding = 'async';
+        thumbBox.append(img);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'group-item-info';
+      const name = document.createElement('div');
+      name.className = 'group-item-name';
+      name.textContent = `${mIdx + 1}. ${item.relativePath || item.file.name}`;
+      const sub = document.createElement('div');
+      sub.className = 'group-item-sub';
+      sub.textContent = dateLine(item).text;
+      info.append(name, sub);
+
+      const remBtn = document.createElement('button');
+      remBtn.type = 'button';
+      remBtn.className = 'group-remove-item';
+      remBtn.title = 'Tirar foto do grupo (volta para a lista normal na ordem original)';
+      remBtn.setAttribute('aria-label', `Remover ${item.file.name} do grupo`);
+      remBtn.textContent = '✕';
+      remBtn.onclick = () => removeItemFromGroup(group.id, item.id);
+
+      row.append(thumbBox, info, remBtn);
+      list.append(row);
+    });
+
+    card.append(header, list);
+    container.append(card);
+  });
 }
 
 function renderGallery() {
@@ -298,6 +516,7 @@ function renderGallery() {
   $('#emptyState').hidden = hasItems;
   $('#listArea').hidden = !hasItems;
   $('#count').textContent = plural(state.items.length, 'foto', 'fotos');
+  syncGalleryButtonVisibility();
 
   const selected = state.items.filter(x => x.selected);
   const selecting = selected.length > 0;
@@ -305,34 +524,27 @@ function renderGallery() {
   $('#listToolbar').hidden = selecting;
   $('#selCount').textContent = selected.length === 1 ? '1 selecionada' : `${selected.length} selecionadas`;
 
+  renderGroups();
+
+  const ungrouped = getUngroupedItems();
   const gallery = $('#gallery');
   gallery.classList.toggle('selecting', selecting);
   gallery.replaceChildren();
 
-  state.items.forEach((item, index) => {
+  ungrouped.forEach((item, index) => {
     const card = document.createElement('article');
     card.className = 'photo' + (item.selected ? ' selected' : '');
     card.dataset.id = item.id;
 
     const thumb = document.createElement('div');
-    thumb.className = 'thumb' + (item.thumb ? ' loading' : '');
+    thumb.className = 'thumb' + (item.thumb || item.thumbDone ? '' : ' loading');
     if (item.thumb) {
       const img = document.createElement('img');
-      img.alt = item.file.name;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.onload = () => thumb.classList.remove('loading');
-      img.onerror = () => {
-        thumb.classList.remove('loading');
-        img.remove();
-        const none = document.createElement('div');
-        none.className = 'no-preview';
-        none.textContent = 'Sem prévia';
-        thumb.append(none);
-      };
       img.src = item.thumb;
+      img.alt = item.file.name;
+      img.decoding = 'async';
       thumb.append(img);
-    } else {
+    } else if (item.thumbDone) {
       const none = document.createElement('div');
       none.className = 'no-preview';
       none.textContent = 'Sem prévia';
@@ -373,6 +585,147 @@ function renderGallery() {
   });
 }
 
+// Agrupar selecionadas
+function handleGroupSelected() {
+  const chosen = state.items.filter(x => x.selected);
+  if (!chosen.length) {
+    toast('Selecione pelo menos 1 foto para criar um grupo.', 'error');
+    return;
+  }
+  const defs = defaultDateParts();
+  const groupNumber = state.groups.length + 1;
+  const newGroup = {
+    id: crypto.randomUUID(),
+    name: `Grupo ${groupNumber}`,
+    mode: state.dateMode,
+    startDate: $('#startDate').value || defs.date,
+    startTime: $('#startTime').value || defs.time,
+    intervalMin: Math.max(0, selectedInterval() || 5),
+    endDate: $('#endDate').value || defs.date,
+    endTime: $('#endTime').value || '13:00:00',
+    memberIds: chosen.map(item => item.id)
+  };
+  state.groups.push(newGroup);
+  state.items.forEach(item => (item.selected = false));
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  toast(`${newGroup.name} criado com ${plural(chosen.length, 'foto', 'fotos')}.`, 'ok');
+}
+
+$('#selGroupBtn').addEventListener('click', e => {
+  e.preventDefault();
+  e.stopPropagation();
+  handleGroupSelected();
+});
+
+function ungroupGroup(groupId) {
+  const idx = state.groups.findIndex(g => g.id === groupId);
+  if (idx < 0) return;
+  const group = state.groups[idx];
+  state.groups.splice(idx, 1);
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  toast(`Agrupamento "${group.name}" desfeito. As fotos voltaram para a lista normal.`);
+}
+
+function removeItemFromGroup(groupId, itemId) {
+  const group = findGroupById(groupId);
+  if (!group) return;
+  group.memberIds = group.memberIds.filter(id => id !== itemId);
+  if (group.memberIds.length === 0) {
+    state.groups = state.groups.filter(g => g.id !== groupId);
+  }
+  invalidatePreview();
+  renderGallery();
+  updateChrome();
+  toast('Foto devolvida para a lista normal na ordem original.');
+}
+
+// Modal de configuração individual de cada grupo
+function syncGroupConfigModalMode() {
+  $$('#groupModeTabs button').forEach(btn => {
+    btn.setAttribute('aria-checked', String(btn.dataset.gmode === modalGroupMode));
+  });
+  const isWin = modalGroupMode === 'window';
+  $('#groupIntervalField').hidden = isWin;
+  $('#groupWindowFields').hidden = !isWin;
+}
+
+$$('#groupModeTabs button').forEach(btn => {
+  btn.onclick = () => {
+    modalGroupMode = btn.dataset.gmode;
+    syncGroupConfigModalMode();
+  };
+});
+
+function openGroupConfig(groupId) {
+  const group = findGroupById(groupId);
+  if (!group) return;
+  editingGroupId = groupId;
+  modalGroupMode = group.mode || 'interval';
+  $('#groupConfigTitle').textContent = `Configurar ${group.name}`;
+  $('#groupNameInput').value = group.name;
+  $('#groupStartDate').value = group.startDate;
+  $('#groupStartTime').value = group.startTime;
+  $('#groupIntervalMin').value = String(group.intervalMin ?? 5);
+  $('#groupEndDate').value = group.endDate || group.startDate;
+  $('#groupEndTime').value = group.endTime || '13:00:00';
+  syncGroupConfigModalMode();
+  $('#groupConfigDialog').showModal();
+}
+
+$('#groupConfigCancel').onclick = () => {
+  editingGroupId = null;
+  $('#groupConfigDialog').close();
+};
+
+$('#groupConfigForm').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!editingGroupId) return;
+  const group = findGroupById(editingGroupId);
+  if (!group) return;
+
+  const startDate = $('#groupStartDate').value;
+  const startTime = $('#groupStartTime').value;
+  if (!startDate || !startTime) {
+    toast('Informe data e hora iniciais válidas para o grupo.', 'error');
+    return;
+  }
+
+  if (modalGroupMode === 'window') {
+    const endDate = $('#groupEndDate').value || startDate;
+    const endTime = $('#groupEndTime').value || startTime;
+    const s = parsePartsDateTime(startDate, startTime);
+    const en = parsePartsDateTime(endDate, endTime);
+    if (!s || !en || en < s) {
+      toast('No modo Início e fim, o horário final deve ser igual ou posterior ao inicial.', 'error');
+      return;
+    }
+    group.endDate = endDate;
+    group.endTime = endTime;
+  } else {
+    const mins = Number($('#groupIntervalMin').value);
+    if (!Number.isFinite(mins) || mins < 0) {
+      toast('O intervalo deve ser um número igual ou maior que zero.', 'error');
+      return;
+    }
+    group.intervalMin = mins;
+  }
+
+  group.name = ($('#groupNameInput').value || '').trim() || group.name;
+  group.mode = modalGroupMode;
+  group.startDate = startDate;
+  group.startTime = startTime;
+
+  editingGroupId = null;
+  $('#groupConfigDialog').close();
+  invalidatePreview();
+  renderGallery();
+  toast(`Configuração do ${group.name} atualizada.`, 'ok');
+});
+
 // Toque curto: abre a foto (ou alterna a seleção). Toque longo: inicia a seleção.
 (function setupGalleryGestures() {
   const gallery = $('#gallery');
@@ -408,7 +761,7 @@ function renderGallery() {
     const card = e.target.closest('.photo');
     if (!card) return;
     if (press?.long) {
-      press = null; // o toque longo já tratou este gesto
+      press = null;
       return;
     }
     press = null;
@@ -426,8 +779,10 @@ function toggleSelection(id, forceOn = false) {
 }
 
 $('#selAllBtn').onclick = () => {
-  const all = state.items.every(x => x.selected);
-  state.items.forEach(x => (x.selected = !all));
+  const ungrouped = getUngroupedItems();
+  const targetPool = ungrouped.length ? ungrouped : state.items;
+  const all = targetPool.every(x => x.selected);
+  targetPool.forEach(x => (x.selected = !all));
   renderGallery();
 };
 $('#selCancelBtn').onclick = () => {
@@ -443,8 +798,13 @@ $('#selRemoveBtn').onclick = async () => {
     okLabel: 'Remover da lista'
   });
   if (!ok) return;
+  const removedIds = new Set(chosen.map(x => x.id));
   chosen.forEach(releaseItem);
-  state.items = state.items.filter(x => !x.selected);
+  state.groups.forEach(g => {
+    g.memberIds = g.memberIds.filter(id => !removedIds.has(id));
+  });
+  state.groups = state.groups.filter(g => g.memberIds.length > 0);
+  state.items = state.items.filter(x => !removedIds.has(x.id));
   invalidatePreview();
   renderGallery();
   updateChrome();
@@ -456,8 +816,11 @@ function releaseItem(item) {
 }
 
 enableReorder($('#gallery'), (orderIds, focusId) => {
+  const groupedIds = getGroupedItemIds();
   const byId = new Map(state.items.map(x => [x.id, x]));
-  state.items = orderIds.map(id => byId.get(id)).filter(Boolean);
+  const reorderedUngrouped = orderIds.map(id => byId.get(id)).filter(Boolean);
+  let uIdx = 0;
+  state.items = state.items.map(item => (groupedIds.has(item.id) ? item : reorderedUngrouped[uIdx++]));
   $('#sort').value = 'manual';
   invalidatePreview();
   renderGallery();
@@ -468,7 +831,7 @@ enableReorder($('#gallery'), (orderIds, focusId) => {
 $('#sort').onchange = e => {
   const v = e.target.value;
   const byName = (a, b) => a.file.name.localeCompare(b.file.name, 'pt-BR', { numeric: true });
-  const byDate = (a, b) => (a.metadataDate || '￿').localeCompare(b.metadataDate || '￿');
+  const byDate = (a, b) => (a.metadataDate || '\uffff').localeCompare(b.metadataDate || '\uffff');
   if (v === 'name-asc') state.items.sort(byName);
   if (v === 'name-desc') state.items.sort((a, b) => byName(b, a));
   if (v === 'date-asc') state.items.sort(byDate);
@@ -525,10 +888,12 @@ async function addFiles(entries, handlesByKey = new Map()) {
       id: crypto.randomUUID(),
       file,
       format,
-      thumb: previewable.has(format) ? URL.createObjectURL(file) : null,
+      thumb: null,
+      thumbDone: false,
       relativePath,
       selected: false,
       metadataDate: null,
+      dateFromName: false,
       metadataError: null,
       handle: handle || null
     };
@@ -547,58 +912,57 @@ async function addFiles(entries, handlesByKey = new Map()) {
   renderGallery();
   updateChrome();
 
-  const refreshCardDate = item => {
-    const card = $(`.photo[data-id="${item.id}"]`);
-    if (!card) return;
-    const line = dateLine(item);
-    const dateEl = $('.photo-date', card);
-    dateEl.textContent = line.text;
-    dateEl.classList.toggle('missing', line.missing);
-  };
-
-  // JPEG: leitura instantânea (só o início do arquivo).
-  const quick = newlyAdded.filter(isJpeg);
-  const background = newlyAdded.filter(x => !isJpeg(x));
-  for (let n = 0; n < quick.length; n++) {
-    const item = quick[n];
-    loadProgress.set(n / quick.length, `Lendo datas ${n + 1} de ${quick.length} · ${item.file.name}`);
+  for (let n = 0; n < newlyAdded.length; n++) {
+    const item = newlyAdded[n];
+    loadProgress.set(n / newlyAdded.length, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
     try {
-      item.metadataDate = (await readPhotoMetadata(item.file)).date;
+      const meta = await readPhotoMetadata(item.file);
+      if (meta.date) {
+        item.metadataDate = meta.date;
+        item.dateFromName = false;
+      } else {
+        const nameDate = extractDateFromFilename(item.file.name);
+        if (nameDate) {
+          item.metadataDate = nameDate;
+          item.dateFromName = true;
+        }
+      }
     } catch (err) {
-      item.metadataError = err.message;
+      const nameDate = extractDateFromFilename(item.file.name);
+      if (nameDate) {
+        item.metadataDate = nameDate;
+        item.dateFromName = true;
+      } else {
+        item.metadataError = err.message;
+      }
     }
-    refreshCardDate(item);
+    item.thumb = await makeThumb(item.file);
+    item.thumbDone = true;
+    const card = $(`.photo[data-id="${item.id}"]`);
+    if (card) {
+      const line = dateLine(item);
+      const dateEl = $('.photo-date', card);
+      dateEl.textContent = line.text;
+      dateEl.classList.toggle('missing', line.missing);
+    }
+    const gSub = $(`.group-item-thumb[data-item-id="${item.id}"]`)?.closest('.group-item-row')?.querySelector('.group-item-sub');
+    if (gSub) gSub.textContent = dateLine(item).text;
+    setThumb(item);
   }
 
   state.loading = false;
-  updateChrome();
-  const without = quick.filter(x => !x.metadataDate).length;
-  const summary = plural(newlyAdded.length, 'foto adicionada', 'fotos adicionadas');
-  if (quick.length) loadProgress.set(1, `${summary}`);
+  loadProgress.set(1, `${plural(newlyAdded.length, 'foto carregada', 'fotos carregadas')}`);
   loadProgress.hide(1400);
-  toast(without ? `${summary} · ${without} sem data na foto.` : `${summary}.`, 'ok');
-
-  // Outros formatos (PNG, HEIC, TIFF, WEBP) usam o motor mais lento: leitura em segundo plano,
-  // sem bloquear o uso do aplicativo.
-  for (let n = 0; n < background.length; n++) {
-    const item = background[n];
-    loadProgress.set(n / background.length, `Lendo datas de formatos não JPEG: ${n + 1} de ${background.length}`);
-    try {
-      item.metadataDate = (await readPhotoMetadata(item.file)).date;
-    } catch (err) {
-      item.metadataError = err.message;
-    }
-    refreshCardDate(item);
-  }
-  if (background.length) {
-    loadProgress.set(1, 'Leitura concluída');
-    loadProgress.hide(1400);
-  }
+  updateChrome();
+  const without = newlyAdded.filter(x => !x.metadataDate).length;
+  toast(
+    without
+      ? `${plural(newlyAdded.length, 'foto adicionada', 'fotos adicionadas')} · ${without} sem data na foto.`
+      : `${plural(newlyAdded.length, 'foto adicionada', 'fotos adicionadas')}.`,
+    'ok'
+  );
 }
 
-// O seletor nativo <input type=file> é o caminho mais confiável no Chrome Android.
-// Não usamos showOpenFilePicker no Android: algumas versões encaminham ao seletor de fotos.
-const isAndroid = /Android/i.test(navigator.userAgent);
 if (!isAndroid && 'showOpenFilePicker' in window) {
   $$('.js-pick-files').forEach(label =>
     label.addEventListener('contextmenu', async event => {
@@ -629,9 +993,6 @@ $('#files').addEventListener('change', e => {
   addFiles([...e.target.files]);
   e.target.value = '';
 });
-
-// Botão "Galeria": existe só no Android (o campo #galeria filtra por imagens e abre o seletor de fotos).
-if (isAndroid) $$('.js-pick-gallery').forEach(el => (el.hidden = false));
 $('#galeria').addEventListener('change', e => {
   addFiles([...e.target.files]);
   e.target.value = '';
@@ -661,7 +1022,7 @@ $$('.js-pick-folder').forEach(button => {
   button.onclick = async () => {
     try {
       if ('showDirectoryPicker' in window) {
-        await importDirectoryHandle(await window.showDirectoryPicker({ mode: 'readwrite' }));
+        await importDirectoryHandle(await window.showDirectoryPicker({ mode: 'read' }));
       } else {
         $('#folderFiles').click();
       }
@@ -672,14 +1033,13 @@ $$('.js-pick-folder').forEach(button => {
 });
 
 /* ============================================================
-   Etapa 2 · Datas
+   Etapa 2 · Datas (geral + por grupo)
    ============================================================ */
 let endDateTouched = false;
 (function initDates() {
-  const now = new Date();
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  $('#startDate').value = today;
-  $('#endDate').value = today;
+  const defs = defaultDateParts();
+  $('#startDate').value = defs.date;
+  $('#endDate').value = defs.date;
 })();
 
 function selectedInterval() {
@@ -723,42 +1083,52 @@ $('#endDate').addEventListener('input', () => {
   endDateTouched = true;
 });
 $('#startDate').addEventListener('input', () => {
-  // A data final acompanha a inicial até o usuário alterá-la manualmente.
   if (!endDateTouched) $('#endDate').value = $('#startDate').value;
 });
 ['startDate', 'startTime', 'interval', 'endDate', 'endTime'].forEach(id => $(`#${id}`).addEventListener('input', refreshTimeline));
 syncChips();
 syncMode();
 
-function parseDateTime(dateId, timeId) {
-  const d = $(`#${dateId}`).value;
-  let t = $(`#${timeId}`).value;
+function parsePartsDateTime(d, t) {
   if (!d || !t) return null;
-  if (t.length === 5) t += ':00';
-  const value = new Date(`${d}T${t}`);
+  const normTime = t.length === 5 ? `${t}:00` : t;
+  const value = new Date(`${d}T${normTime}`);
   return Number.isNaN(value.getTime()) ? null : value;
 }
 
-// Calcula o cronograma conforme o modo escolhido. Retorna { error } ou os dados do cronograma.
-function buildSchedule(count) {
-  const start = parseDateTime('startDate', 'startTime');
+function computeSeriesForConfig({ mode, startDate, startTime, intervalMin, endDate, endTime }, count) {
+  const start = parsePartsDateTime(startDate, startTime);
   if (!start) return { error: 'Informe uma data e uma hora iniciais válidas.' };
 
-  if (state.dateMode === 'window') {
-    const end = parseDateTime('endDate', 'endTime');
+  if (mode === 'window') {
+    const end = parsePartsDateTime(endDate, endTime);
     if (!end) return { error: 'Informe uma data e uma hora finais válidas.' };
     if (end < start) return { error: 'O horário final deve ser igual ou posterior ao inicial.' };
     const { dates, stepMs, sameTime } = distributeDates(start, end, count);
     return { start, end, dates, stepMs, sameTime, windowMode: true };
   }
 
-  const mins = selectedInterval();
+  const mins = Number(intervalMin);
   if (!Number.isFinite(mins) || mins < 0) {
     return { error: 'O intervalo deve ser um número de minutos igual ou maior que zero.' };
   }
   const stepMs = mins * 60000;
   const dates = Array.from({ length: count }, (_, i) => new Date(start.getTime() + i * stepMs));
   return { start, end: dates[dates.length - 1] || start, dates, stepMs, sameTime: 0, windowMode: false };
+}
+
+function buildSchedule(count) {
+  return computeSeriesForConfig(
+    {
+      mode: state.dateMode,
+      startDate: $('#startDate').value,
+      startTime: $('#startTime').value,
+      intervalMin: selectedInterval(),
+      endDate: $('#endDate').value,
+      endTime: $('#endTime').value
+    },
+    count
+  );
 }
 
 function refreshTimeline() {
@@ -793,6 +1163,9 @@ function refreshTimeline() {
     addRow('Duração total', last - first > 0 ? formatDuration(last - first) : '—');
   }
   addRow('Fotos', String(n));
+  if (state.groups.length > 0) {
+    addRow('Grupos ativos', `${state.groups.length} com intervalo próprio`);
+  }
   if (schedule.sameTime > 0) {
     addRow('Atenção', 'algumas fotos ficam com o mesmo horário (menos de 1 s entre elas)', true);
   }
@@ -802,233 +1175,46 @@ function refreshTimeline() {
 }
 
 function computePreview() {
-  const schedule = buildSchedule(state.items.length);
-  if (schedule.error) {
-    toast(schedule.error, 'error');
+  const ungrouped = getUngroupedItems();
+  const baseSchedule = buildSchedule(ungrouped.length);
+  if (baseSchedule.error) {
+    toast(baseSchedule.error, 'error');
     return false;
   }
-  state.showSeconds = schedule.windowMode || schedule.dates.some(d => d.getSeconds() !== 0);
-  state.preview = state.items.map((item, i) => ({ id: item.id, date: schedule.dates[i] }));
+
+  const dateById = new Map();
+  let anySeconds = baseSchedule.windowMode || baseSchedule.dates.some(d => d.getSeconds() !== 0);
+
+  ungrouped.forEach((item, idx) => {
+    dateById.set(item.id, baseSchedule.dates[idx]);
+  });
+
+  for (const group of state.groups) {
+    const gSched = computeSeriesForConfig(group, group.memberIds.length);
+    if (gSched.error) {
+      toast(`${group.name}: ${gSched.error}`, 'error');
+      return false;
+    }
+    if (gSched.windowMode || gSched.dates.some(d => d.getSeconds() !== 0)) anySeconds = true;
+    group.memberIds.forEach((itemId, idx) => {
+      dateById.set(itemId, gSched.dates[idx]);
+    });
+  }
+
+  state.showSeconds = anySeconds;
+  state.preview = state.items.map(item => ({
+    id: item.id,
+    date: dateById.get(item.id) || new Date()
+  }));
   return true;
 }
 
 /* ============================================================
-   Etapa 3 · Nomes dos arquivos
-   ============================================================ */
-function loadNaming() {
-  try {
-    return normalizeSettings(JSON.parse(safeStorage('get', 'naming') || 'null'));
-  } catch {
-    return normalizeSettings(null);
-  }
-}
-function saveNaming() {
-  safeStorage('set', 'naming', JSON.stringify(state.naming));
-}
-state.naming = loadNaming();
-
-let patternCaret = null;
-
-(function buildTokenHelp() {
-  const dl = $('#tokenHelp');
-  for (const [key, text] of Object.entries(TOKENS)) {
-    const dt = document.createElement('dt');
-    dt.textContent = `{${key}}`;
-    const dd = document.createElement('dd');
-    dd.textContent = text;
-    dl.append(dt, dd);
-  }
-})();
-
-function syncNamesForm() {
-  const n = state.naming;
-  $('#pattern').value = n.pattern;
-  $$('#presetChips .chip').forEach(chip => chip.setAttribute('aria-checked', String(chip.dataset.preset === n.preset)));
-  $('#seqStart').value = String(n.seqStart);
-  $('#seqDigits').value = String(n.seqDigits);
-  $$('#extTabs button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.ext === n.extCase)));
-  $('#jpegToJpg').checked = n.jpegToJpg;
-  $$('input[name="folders"]').forEach(r => (r.checked = r.value === n.folders));
-  $$('input[name="onConflict"]').forEach(r => (r.checked = r.value === n.onConflict));
-  $('#numberingBlock').hidden = !n.pattern.includes('{n}');
-}
-
-function computePlan() {
-  if (state.preview.length !== state.items.length) {
-    const schedule = buildSchedule(state.items.length);
-    if (schedule.error) {
-      state.plan = [];
-      return state.plan;
-    }
-    state.preview = state.items.map((item, i) => ({ id: item.id, date: schedule.dates[i] }));
-  }
-  state.plan = planNames(
-    state.items.map((item, i) => ({
-      fileName: item.file.name,
-      relativePath: item.relativePath,
-      date: state.preview[i].date,
-      previous: stampToCompact(item.metadataDate)
-    })),
-    state.naming
-  );
-  return state.plan;
-}
-
-function refreshNamesStep() {
-  syncNamesForm();
-  refreshNamesPreview();
-}
-
-function refreshNamesPreview() {
-  const box = $('#namesPreview');
-  const input = $('#pattern');
-  const errorEl = $('#patternError');
-  const check = validatePattern(state.naming.pattern);
-  errorEl.hidden = check.ok;
-  errorEl.textContent = check.error;
-  input.setAttribute('aria-invalid', String(!check.ok));
-  box.replaceChildren();
-
-  const title = document.createElement('div');
-  title.className = 'plan-title';
-  title.textContent = 'Prévia dos nomes';
-  box.append(title);
-
-  if (!check.ok) {
-    const note = document.createElement('div');
-    note.className = 'plan-note sum-warn';
-    note.textContent = 'Corrija o padrão para ver a prévia.';
-    box.append(note);
-    return;
-  }
-  const plan = computePlan();
-  if (!plan.length) {
-    const note = document.createElement('div');
-    note.className = 'plan-note';
-    note.textContent = 'Defina as datas na etapa anterior para ver a prévia.';
-    box.append(note);
-    return;
-  }
-  const show = Math.min(4, plan.length);
-  for (let i = 0; i < show; i++) {
-    const row = document.createElement('div');
-    row.className = 'plan-row';
-    const from = document.createElement('span');
-    from.className = 'from';
-    from.textContent = state.items[i].relativePath || state.items[i].file.name;
-    const to = document.createElement('span');
-    to.className = 'to';
-    to.textContent = '→ ' + [plan[i].folder, plan[i].name].filter(Boolean).join('/');
-    row.append(from, to);
-    box.append(row);
-  }
-  if (plan.length > show) {
-    const more = document.createElement('div');
-    more.className = 'plan-note';
-    more.textContent = `… e mais ${plural(plan.length - show, 'foto', 'fotos')}. A lista completa aparece na revisão.`;
-    box.append(more);
-  }
-  const repeated = plan.filter(p => p.renamed).length;
-  if (repeated) {
-    const note = document.createElement('div');
-    note.className = 'plan-note';
-    note.textContent = `${plural(repeated, 'nome repetido recebeu', 'nomes repetidos receberam')} um número (_2, _3…) para não coincidir.`;
-    box.append(note);
-  }
-}
-
-function namingChanged({ resync = false } = {}) {
-  invalidateAfterNaming();
-  if (resync) syncNamesForm();
-  else $('#numberingBlock').hidden = !state.naming.pattern.includes('{n}');
-  saveNaming();
-  refreshNamesPreview();
-}
-function invalidateAfterNaming() {
-  state.results = null;
-  state.maxStep = Math.min(state.maxStep, 3);
-  updateChrome();
-}
-
-$$('#presetChips .chip').forEach(chip => {
-  chip.onclick = () => {
-    const key = chip.dataset.preset;
-    if (key === 'custom') {
-      state.naming.preset = 'custom';
-      syncNamesForm();
-      $('#pattern').focus();
-      return;
-    }
-    state.naming.pattern = PRESETS[key].pattern;
-    state.naming.preset = key;
-    namingChanged({ resync: true });
-  };
-});
-
-const patternInput = $('#pattern');
-const rememberCaret = () => (patternCaret = [patternInput.selectionStart, patternInput.selectionEnd]);
-['keyup', 'click', 'select', 'blur'].forEach(ev => patternInput.addEventListener(ev, rememberCaret));
-patternInput.addEventListener('input', () => {
-  rememberCaret();
-  state.naming.pattern = patternInput.value;
-  state.naming.preset = detectPreset(patternInput.value);
-  $$('#presetChips .chip').forEach(chip =>
-    chip.setAttribute('aria-checked', String(chip.dataset.preset === state.naming.preset))
-  );
-  namingChanged();
-});
-
-// Inserir um campo no padrão sem abrir o teclado do celular.
-$$('#tokenRow .token').forEach(button => {
-  button.onclick = () => {
-    const text = `{${button.dataset.token}}`;
-    const value = patternInput.value;
-    const [start, end] = patternCaret || [value.length, value.length];
-    patternInput.value = value.slice(0, start) + text + value.slice(end);
-    const caret = start + text.length;
-    patternCaret = [caret, caret];
-    patternInput.dispatchEvent(new Event('input', { bubbles: true }));
-  };
-});
-
-$('#seqStart').addEventListener('input', e => {
-  const v = Math.trunc(Number(e.target.value));
-  if (Number.isFinite(v) && v >= 0 && v <= 999999) state.naming.seqStart = v;
-  namingChanged();
-});
-$('#seqDigits').addEventListener('change', e => {
-  state.naming.seqDigits = Number(e.target.value);
-  namingChanged();
-});
-$$('#extTabs button').forEach(b => {
-  b.onclick = () => {
-    state.naming.extCase = b.dataset.ext;
-    namingChanged({ resync: true });
-  };
-});
-$('#jpegToJpg').addEventListener('change', e => {
-  state.naming.jpegToJpg = e.target.checked;
-  namingChanged();
-});
-$$('input[name="folders"]').forEach(r =>
-  r.addEventListener('change', () => {
-    state.naming.folders = r.value;
-    namingChanged();
-  })
-);
-$$('input[name="onConflict"]').forEach(r =>
-  r.addEventListener('change', () => {
-    state.naming.onConflict = r.value;
-    namingChanged();
-  })
-);
-
-/* ============================================================
-   Etapa 4 · Revisar (antes → depois)
+   Etapa 3 · Revisar (antes → depois)
    ============================================================ */
 function renderReview() {
   if (state.preview.length !== state.items.length) computePreview();
-  computePlan();
+  const previewById = new Map(state.preview.map(p => [p.id, p.date]));
   const list = $('#reviewList');
   list.replaceChildren();
   const first = state.preview[0]?.date;
@@ -1058,7 +1244,8 @@ function renderReview() {
     const info = document.createElement('div');
     const name = document.createElement('div');
     name.className = 'review-name';
-    name.textContent = `${i + 1}. ${item.file.name}`;
+    const grp = findGroupContainingItem(item.id);
+    name.textContent = `${i + 1}. ${item.file.name}${grp ? ` [${grp.name}]` : ''}`;
 
     const dates = document.createElement('div');
     dates.className = 'review-dates';
@@ -1072,27 +1259,17 @@ function renderReview() {
     arrow.setAttribute('aria-label', 'passa a ser');
     const fresh = document.createElement('span');
     fresh.className = 'new';
-    fresh.textContent = formatDate(state.preview[i].date, state.showSeconds);
+    fresh.textContent = formatDate(previewById.get(item.id) || new Date(), state.showSeconds);
     dates.append(old, arrow, fresh);
 
     info.append(name, dates);
-    const planned = state.plan[i];
-    if (planned) {
-      const newName = document.createElement('div');
-      newName.className = 'review-newname';
-      const arrow2 = document.createElement('span');
-      arrow2.className = 'arrow';
-      arrow2.textContent = '→';
-      newName.append(arrow2, document.createTextNode([planned.folder, planned.name].filter(Boolean).join('/')));
-      info.append(newName);
-    }
     li.append(thumb, info);
     list.append(li);
   });
 }
 
 /* ============================================================
-   Etapa 5 · Salvar
+   Etapa 4 · Salvar
    ============================================================ */
 $$('input[name="mode"]').forEach(radio =>
   radio.addEventListener('change', () => {
@@ -1103,20 +1280,14 @@ $$('input[name="mode"]').forEach(radio =>
 );
 
 function refreshSaveStep() {
-  // Só oferecemos substituição quando TODOS os itens vieram de handles reais
-  // de arquivos com suporte à escrita. File objects do seletor HTML não bastam.
-  const canReplace = state.items.length > 0 && state.items.every(item =>
-    item.handle && item.handle.kind === 'file' &&
-    typeof item.handle.getFile === 'function' &&
-    typeof item.handle.createWritable === 'function'
-  );
+  const canReplace = state.items.length > 0 && state.items.every(x => x.handle);
   const replaceOption = $('#replaceOption');
   const replaceInput = $('input', replaceOption);
   replaceInput.disabled = !canReplace;
   replaceOption.classList.toggle('disabled', !canReplace);
   $('#replaceHint').textContent = canReplace
-    ? 'Grava as novas datas diretamente nos arquivos e mantém os nomes. Cada original é restaurado se algo falhar.'
-    : 'Indisponível para esta seleção. Para substituir com segurança, importe as fotos por “Escolher pasta” ou por um seletor que forneça acesso gravável aos arquivos. No Android, o seletor comum de fotos não fornece esse acesso.';
+    ? 'Grava as novas datas diretamente nos arquivos. Cada original é restaurado se algo falhar.'
+    : 'Indisponível neste aparelho ou navegador. Exige fotos escolhidas por “Escolher pasta” com permissão de gravação (em geral, no computador).';
   if (!canReplace && state.mode === 'replace') {
     state.mode = 'copy';
     $('input[name="mode"][value="copy"]').checked = true;
@@ -1132,7 +1303,6 @@ function refreshSaveStep() {
 
 $('#chooseDestinationBtn').onclick = async () => {
   try {
-    // O seletor precisa ser chamado diretamente durante o toque do usuário.
     const selected = await window.showDirectoryPicker({ id: 'photo-organizer-output', mode: 'readwrite' });
     const permission = await selected.requestPermission({ mode: 'readwrite' });
     if (permission !== 'granted') throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
@@ -1170,75 +1340,26 @@ async function unusedNameInDirectory(directory, requestedName) {
   throw new Error(`Não foi possível encontrar um nome livre para ${requestedName}.`);
 }
 
-async function directoryForFolder(folder) {
+async function outputDirectoryFor(item) {
+  const parts = (item.relativePath || item.file.name).split('/').filter(Boolean);
+  parts.pop();
   let directory = destinationHandle;
-  for (const part of String(folder || '').split('/').filter(Boolean)) {
-    directory = await directory.getDirectoryHandle(part, { create: true });
-  }
-  return directory;
+  for (const part of parts) directory = await directory.getDirectoryHandle(part, { create: true });
+  return { directory, relativeFolder: parts.join('/') };
 }
-
-async function fileExists(directory, name) {
-  try {
-    await directory.getFileHandle(name, { create: false });
-    return true;
-  } catch (err) {
-    if (err?.name === 'NotFoundError') return false;
-    throw err;
-  }
-}
-
-class SkipError extends Error {}
 
 const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExifStamp(date));
 
-// File objects obtidos de FileSystemFileHandle podem ficar obsoletos quando o
-// navegador revoga/atualiza a referência durante um lote. Reobtemos o arquivo
-// imediatamente antes de ler seus bytes e confirmamos que ele não foi trocado.
-async function getCurrentSourceFile(item) {
-  if (!item.handle || typeof item.handle.getFile !== 'function') return item.file;
-
-  let lastError;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const current = await item.handle.getFile();
-      if (current.size !== item.file.size || current.lastModified !== item.file.lastModified) {
-        throw new Error(`O arquivo “${item.file.name}” foi alterado desde a importação. Importe a pasta novamente antes de continuar.`);
-      }
-      // Força uma leitura pequena agora, para detectar referências sem acesso
-      // antes de iniciar o processamento pesado/geração do ZIP.
-      await current.slice(0, 1).arrayBuffer();
-      item.file = current;
-      return current;
-    } catch (err) {
-      lastError = err;
-      if (err.message?.includes('foi alterado desde a importação')) throw err;
-    }
-  }
-
-  throw new Error(`Não foi possível ler “${item.file.name}”. O navegador pode ter perdido o acesso ao arquivo de origem. Selecione novamente a pasta e tente outra vez. Detalhes: ${lastError?.message || 'acesso indisponível'}`);
-}
-
-async function saveCopyToDirectory(item, date, onStage, planned) {
+async function saveCopyToDirectory(item, date, onStage) {
   const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted') {
     const requested = await destinationHandle.requestPermission({ mode: 'readwrite' });
     if (requested !== 'granted') throw new Error('Permissão de gravação revogada ou negada.');
   }
-  const directory = await directoryForFolder(planned.folder);
-  const relativeFolder = planned.folder;
-  let name = planned.name;
-  if (state.naming.onConflict === 'skip') {
-    // Verifica antes de processar, para não gastar tempo numa foto que será pulada.
-    if (await fileExists(directory, name)) {
-      throw new SkipError([relativeFolder, name].filter(Boolean).join('/'));
-    }
-  } else {
-    name = await unusedNameInDirectory(directory, name);
-  }
-  const sourceFile = await getCurrentSourceFile(item);
-  const result = await writePhotoDate(sourceFile, date, onStage);
+  const result = await writePhotoDate(item.file, date, onStage);
   onStage('save');
+  const { directory, relativeFolder } = await outputDirectoryFor(item);
+  const name = await unusedNameInDirectory(directory, outputName(item.file.name));
   let created = false;
   let writable = null;
   try {
@@ -1248,29 +1369,12 @@ async function saveCopyToDirectory(item, date, onStage, planned) {
     await writable.write(result.file);
     await writable.close();
     writable = null;
-    let saved = null;
-    let check = null;
-    let readError = null;
+    const saved = await handle.getFile();
+    if (saved.size !== result.file.size) {
+      throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
+    }
     onStage('check');
-    // Alguns navegadores devolvem uma referência File que fica inválida logo
-    // após a gravação. Reobtemos o arquivo uma vez antes de declarar falha.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      saved = await handle.getFile();
-      if (saved.size !== result.file.size) {
-        throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
-      }
-      try {
-        await saved.slice(0, 1).arrayBuffer();
-        check = await readPhotoMetadata(saved);
-        readError = null;
-        break;
-      } catch (err) {
-        readError = err;
-      }
-    }
-    if (readError) {
-      throw new Error(`A cópia foi gravada, mas o navegador não conseguiu relê-la para validar os metadados. Tente novamente ou escolha outra pasta de destino. Detalhes: ${readError.message}`);
-    }
+    const check = await readPhotoMetadata(saved);
     if (!confirmsDate(check.date, date)) {
       throw new Error('A cópia gravada não passou na verificação da data.');
     }
@@ -1292,32 +1396,23 @@ async function saveCopyToDirectory(item, date, onStage, planned) {
   }
 }
 
-async function downloadCopy(item, date, onStage, planned) {
-  const sourceFile = await getCurrentSourceFile(item);
-  const result = await writePhotoDate(sourceFile, date, onStage);
+async function downloadCopy(item, date, onStage) {
+  const result = await writePhotoDate(item.file, date, onStage);
   onStage('save');
-  return { file: result.file, savedAs: [planned.folder, planned.name].filter(Boolean).join('/'), confirmed: result.date };
-}
-
-
-async function downloadZip(entries) {
-  const zip = await createZipBlob(entries);
-  const url = URL.createObjectURL(zip);
+  const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `fotos_datadas_${timestampForFile()}.zip`;
+  a.download = outputName(item.file.name);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
-  return a.download;
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+  return { savedAs: a.download, confirmed: result.date };
 }
 
 async function exportCopies(results) {
   const total = state.items.length;
-  const useDirectory = Boolean(destinationHandle);
-  const zipEntries = [];
-  const stages = useDirectory
+  const stages = destinationHandle
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
-    : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'preparando para o ZIP'] };
+    : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'enviando para download'] };
 
   for (let i = 0; i < total; i++) {
     const item = state.items[i];
@@ -1329,126 +1424,12 @@ async function exportCopies(results) {
     onStage('write');
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     try {
-      const planned = state.plan[i];
-      if (useDirectory) {
-        const out = await saveCopyToDirectory(item, date, onStage, planned);
-        results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
-      } else {
-        const out = await downloadCopy(item, date, onStage, planned);
-        zipEntries.push({ path: out.savedAs, file: out.file });
-        results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
-      }
+      const out = destinationHandle ? await saveCopyToDirectory(item, date, onStage) : await downloadCopy(item, date, onStage);
+      results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
     } catch (err) {
-      if (err instanceof SkipError) {
-        results.push({ ...row, ok: true, skipped: true, savedAs: err.message, confirmed: '', error: '' });
-      } else {
-        results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
-      }
+      results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
-  }
-
-  if (!useDirectory && zipEntries.length) {
-    saveProgress.set(0.99, `Compactando ${zipEntries.length} arquivo(s) em ZIP…`);
-    const archiveName = await downloadZip(zipEntries);
-    for (const result of results) {
-      if (result.ok && !result.skipped) result.savedAs = `${archiveName} → ${result.savedAs}`;
-    }
-  }
-}
-
-async function digestBlob(blob) {
-  const bytes = await blob.arrayBuffer();
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('');
-}
-
-async function restorePersistentBackup(record, requestPermission = false) {
-  const handle = record.handle;
-  // No botão de recuperação, solicitar a permissão é a primeira operação assíncrona
-  // para preservar a ativação do gesto do usuário exigida pelo navegador.
-  const permission = requestPermission
-    ? await handle.requestPermission({ mode: 'readwrite' })
-    : await handle.queryPermission({ mode: 'readwrite' });
-  if (permission !== 'granted') return false;
-
-  const writable = await handle.createWritable();
-  try {
-    await writable.write(record.blob);
-    await writable.close();
-  } catch (err) {
-    try { await writable.abort(); } catch {}
-    throw err;
-  }
-  const restored = await handle.getFile();
-  if (restored.size !== record.size || await digestBlob(restored) !== record.sha256) {
-    throw new Error(`A restauração de ${record.name} não passou na conferência de integridade.`);
-  }
-  await deleteBackup(record.id);
-  return true;
-}
-
-function showRecoveryPanel(records) {
-  let panel = document.querySelector('#recoveryPanel');
-  if (!panel) {
-    panel = document.createElement('section');
-    panel.id = 'recoveryPanel';
-    panel.className = 'recovery-panel';
-    panel.setAttribute('role', 'alert');
-    document.body.prepend(panel);
-  }
-  panel.replaceChildren();
-  const title = document.createElement('strong');
-  title.textContent = 'Há originais aguardando recuperação';
-  const detail = document.createElement('p');
-  detail.textContent = `${records.length} backup(s) de segurança foram preservados. Conceda acesso à pasta original para restaurá-los.`;
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = 'Restaurar originais';
-  button.onclick = async () => {
-    button.disabled = true;
-    let restored = 0;
-    const errors = [];
-    for (const record of records) {
-      try {
-        if (await restorePersistentBackup(record, true)) restored++;
-        else errors.push(`${record.name}: permissão não concedida`);
-      } catch (err) { errors.push(`${record.name}: ${err.message}`); }
-    }
-    if (errors.length) {
-      detail.textContent = `Restaurados: ${restored}. Pendentes: ${errors.join(' · ')}`;
-      button.disabled = false;
-    } else {
-      panel.remove();
-      toast(`${restored} original(is) restaurado(s) com integridade confirmada.`, 'ok', 8000);
-    }
-  };
-  panel.append(title, detail, button);
-}
-
-async function initializeRecovery() {
-  try {
-    const records = await listBackups();
-    const pending = [];
-    for (const record of records) {
-      if (record.status === 'committed') {
-        await deleteBackup(record.id);
-        continue;
-      }
-      try {
-        if (await restorePersistentBackup(record, false)) {
-          toast(`O original “${record.name}” foi recuperado após uma interrupção.`, 'ok', 8000);
-          continue;
-        }
-      } catch (err) {
-        console.error('Falha na recuperação automática:', err);
-      }
-      pending.push(record);
-    }
-    if (pending.length) showRecoveryPanel(pending);
-  } catch (err) {
-    console.error('Não foi possível verificar backups de recuperação:', err);
-    toast(`Atenção: não foi possível verificar backups pendentes: ${err.message}`, 'error', 9000);
   }
 }
 
@@ -1458,7 +1439,7 @@ async function exportReplace(results) {
     const item = state.items[i];
     const date = state.preview[i].date;
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
-    let backupRecord = null;
+    let backup = null;
     try {
       if (
         item.handle.queryPermission &&
@@ -1467,63 +1448,35 @@ async function exportReplace(results) {
         const permission = await item.handle.requestPermission({ mode: 'readwrite' });
         if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
       }
-
-      // Atualiza a referência do arquivo após confirmar a permissão de acesso.
-      // O backup e o processamento usam exatamente os mesmos bytes recém-lidos.
-      const sourceFile = await getCurrentSourceFile(item);
-
-      // O backup persistente é gravado e confirmado antes de tocar no original.
-      const sha256 = await digestBlob(sourceFile);
-      backupRecord = {
-        id: crypto.randomUUID(),
-        handle: item.handle,
-        blob: sourceFile,
-        name: sourceFile.name,
-        size: sourceFile.size,
-        sha256
-      };
-      await savePendingBackup(backupRecord);
-
-      const result = await writePhotoDate(sourceFile, date, stage =>
+      backup = await item.file.arrayBuffer();
+      const result = await writePhotoDate(item.file, date, stage =>
         saveProgress.set(
           (i + (stage === 'write' ? 0 : 0.5)) / total,
           `Foto ${i + 1} de ${total} · ${item.file.name} — ${stage === 'write' ? 'gravando a data' : 'verificando'}`
         )
       );
       const writable = await item.handle.createWritable();
-      try {
-        await writable.write(result.file);
-        await writable.close();
-      } catch (err) {
-        try { await writable.abort(); } catch {}
-        throw err;
-      }
+      await writable.write(result.file);
+      await writable.close();
       const reread = await item.handle.getFile();
       const check = await readPhotoMetadata(reread);
       if (!confirmsDate(check.date, date)) {
         throw new Error('A verificação após substituição não confirmou a data.');
       }
-
-      // Marca como concluído antes de excluir: se a aba fechar neste intervalo,
-      // a inicialização remove o backup sem reverter uma gravação já validada.
-      await markBackupCommitted(backupRecord.id);
-      try { await deleteBackup(backupRecord.id); } catch (cleanupErr) {
-        console.warn('Backup concluído aguardando limpeza:', cleanupErr);
-      }
       item.file = reread;
       item.metadataDate = check.date;
+      item.dateFromName = false;
       results.push({ ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
     } catch (err) {
       let message = `${err.message} (original restaurado)`;
-      if (backupRecord) {
-        try {
-          const restored = await restorePersistentBackup(backupRecord, false);
-          if (!restored) {
-            message = `${err.message} (backup persistente preservado; conceda acesso para restaurar o original)`;
-          }
-        } catch (rollbackErr) {
-          message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}. O backup permanece armazenado para recuperação.`;
+      try {
+        if (backup) {
+          const rollback = await item.handle.createWritable();
+          await rollback.write(backup);
+          await rollback.close();
         }
+      } catch (rollbackErr) {
+        message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}`;
       }
       results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: message });
     }
@@ -1534,17 +1487,11 @@ async function exportReplace(results) {
 async function startExport() {
   if (state.exporting) return;
   if (state.preview.length !== state.items.length && !computePreview()) return;
-  const check = validatePattern(state.naming.pattern);
-  if (!check.ok) {
-    toast(check.error, 'error');
-    return;
-  }
-  computePlan();
 
   if (state.mode === 'replace') {
     const ok = await confirmDialog({
       title: `Substituir ${plural(state.items.length, 'original', 'originais')}?`,
-      text: 'Antes de alterar cada original, o aplicativo cria um backup persistente no armazenamento do navegador. Se a operação falhar, tentará restaurá-lo; se o navegador fechar inesperadamente, a recuperação será oferecida na próxima abertura.',
+      text: 'Os arquivos originais serão alterados. Cada um é mantido na memória e restaurado automaticamente se a gravação falhar.',
       okLabel: 'Substituir originais'
     });
     if (!ok) return;
@@ -1582,15 +1529,13 @@ async function startExport() {
 /* ---- Resultado ---- */
 function renderResult() {
   const { list, mode, destination } = state.results;
-  const okList = list.filter(r => r.ok && !r.skipped);
-  const skipList = list.filter(r => r.skipped);
+  const okList = list.filter(r => r.ok);
   const failList = list.filter(r => !r.ok);
   const card = $('#resultCard');
   card.replaceChildren();
   card.hidden = false;
 
-  const nothingNew = okList.length === 0 && skipList.length > 0 && failList.length === 0;
-  const kind = nothingNew ? 'warn' : failList.length === 0 && !(skipList.length && !okList.length) ? 'ok' : okList.length ? 'warn' : 'bad';
+  const kind = failList.length === 0 ? 'ok' : okList.length ? 'warn' : 'bad';
   const icon = document.createElement('div');
   icon.className = `result-icon ${kind}`;
   icon.textContent = kind === 'ok' ? '✓' : kind === 'warn' ? '!' : '✕';
@@ -1599,17 +1544,15 @@ function renderResult() {
   title.textContent =
     kind === 'ok'
       ? mode === 'copy' ? 'Tudo certo!' : 'Originais atualizados!'
-      : nothingNew
-        ? 'Nenhuma foto nova'
-        : kind === 'warn'
-          ? 'Concluído com avisos'
-          : 'Nenhuma foto foi salva';
+      : kind === 'warn'
+        ? 'Concluído com avisos'
+        : 'Nenhuma foto foi salva';
 
   const where = document.createElement('p');
   where.className = 'where muted';
   if (mode === 'replace') where.textContent = 'As datas foram gravadas diretamente nos arquivos originais.';
   else if (destination) where.textContent = `As cópias estão na pasta “${destination}”.`;
-  else where.textContent = 'As cópias foram reunidas em um arquivo ZIP nos downloads do navegador.';
+  else where.textContent = 'As cópias foram enviadas aos downloads do navegador.';
 
   const stats = document.createElement('div');
   stats.className = 'stats';
@@ -1620,12 +1563,6 @@ function renderResult() {
       ? plural(okList.length, 'foto salva', 'fotos salvas')
       : plural(okList.length, 'foto atualizada', 'fotos atualizadas');
   stats.append(s1);
-  if (skipList.length) {
-    const sk = document.createElement('span');
-    sk.className = 'stat skip';
-    sk.textContent = plural(skipList.length, 'ignorada', 'ignoradas');
-    stats.append(sk);
-  }
   if (failList.length) {
     const s2 = document.createElement('span');
     s2.className = 'stat bad';
@@ -1665,21 +1602,6 @@ function renderResult() {
     card.append(h, ul);
   }
 
-  if (skipList.length) {
-    const h = document.createElement('h4');
-    h.textContent = 'Fotos ignoradas (o arquivo já existia)';
-    const ul = document.createElement('ul');
-    ul.className = 'result-list';
-    for (const r of skipList) {
-      const li = document.createElement('li');
-      li.innerHTML = '<div class="r-name"></div><div class="r-sub"></div>';
-      $('.r-name', li).textContent = r.savedAs;
-      $('.r-sub', li).textContent = `Origem: ${r.name}`;
-      ul.append(li);
-    }
-    card.append(h, ul);
-  }
-
   if (okList.length) {
     const h = document.createElement('h4');
     h.textContent = mode === 'copy' ? 'Fotos salvas' : 'Fotos atualizadas';
@@ -1705,7 +1627,7 @@ function downloadReport() {
     r.oldDate || 'sem data',
     r.newDate,
     r.confirmed,
-    r.skipped ? 'Ignorada (já existia)' : r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
+    r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
     r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
   ]);
   const blob = new Blob([toCsv(headers, rows)], { type: 'text/csv;charset=utf-8' });
@@ -1720,6 +1642,7 @@ function downloadReport() {
 function resetSession() {
   state.items.forEach(releaseItem);
   state.items = [];
+  state.groups = [];
   state.preview = [];
   state.results = null;
   state.maxStep = 1;
@@ -1744,5 +1667,3 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 
 renderGallery();
 goTo(1, { scroll: false });
-initializeRecovery();
-window.__appReady = true;
