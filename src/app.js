@@ -1,9 +1,9 @@
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
-import { enableReorder } from './reorder.js';
+import { enableReorder } from './js/reorder.js';
 import {
   pad, plural, formatDate, formatExifDate, formatDuration, outputName, friendlyError, toCsv, timestampForFile,
   toExifStamp, normalizeStamp, distributeDates, formatStep
-} from './utils.js';
+} from './js/utils.js';
 
 const APP_VERSION = 'v0.6.11';
 
