@@ -1,11 +1,10 @@
+import { APP_VERSION } from '../changelog.js';
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { enableReorder } from './js/reorder.js';
 import {
   pad, plural, formatDate, formatExifDate, formatDuration, outputName, friendlyError, toCsv, timestampForFile,
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './js/utils.js';
-
-const APP_VERSION = 'v0.6.11';
 
 const $ = (s, root = document) => (root ? root.querySelector(s) : null);
 const $$ = (s, root = document) => (root ? [...root.querySelectorAll(s)] : []);
@@ -85,6 +84,7 @@ if (themeBtn) {
 
 const verEl = $('#appVersion');
 if (verEl) verEl.textContent = APP_VERSION;
+document.title = `PhotoChronos · ${APP_VERSION}`;
 
 let toastTimer;
 function hideToast() {
@@ -415,7 +415,6 @@ function syncEntriesWithState() {
   state.entries = nextEntries;
 }
 
-// Expande a ordem visual da grade numa fila única de fotos (com grupos no lugar do seu cartão).
 function getQueueItems() {
   syncEntriesWithState();
   const byPhotoId = new Map(state.items.map(item => [item.id, item]));
@@ -1203,7 +1202,6 @@ if (sortEl) {
     if (v === 'date-asc') sortedItems.sort(byDate);
     if (v === 'date-desc') sortedItems.sort((a, b) => byDate(b, a));
 
-    // Constrói state.entries respeitando a posição da primeira foto de cada grupo na lista ordenada.
     const nextEntries = [];
     const insertedGroupIds = new Set();
     for (const item of sortedItems) {
@@ -1539,7 +1537,6 @@ function buildSchedule(count) {
   );
 }
 
-// Calcula a prévia completa seguindo exatamente a ordem da fila (state.entries + memberIds).
 function evaluateQueuePreview() {
   const queue = getQueueItems();
   const followingQueue = queue.filter(({ group }) => !group || group.followQueue !== false);
@@ -1553,7 +1550,6 @@ function evaluateQueuePreview() {
     dateById.set(item.id, baseSchedule.dates[idx]);
   });
 
-  // Agrupa membros de grupos com followQueue === false mantendo a ordem de aparição na fila.
   const detachedGroups = [];
   const seenDetached = new Set();
   for (const { group } of queue) {
