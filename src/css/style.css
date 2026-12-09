@@ -584,7 +584,6 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 .boot-error { position: fixed; z-index: 100; left: 12px; right: 12px; top: 12px; padding: 14px; border-radius: 14px; background: #b3261e; color: #fff; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); }
 .boot-error button { align-self: flex-start; min-height: 44px; padding: 0 18px; border-radius: 10px; border: 0; font-weight: 700; cursor: pointer; }
 
-
 .naming-options { margin-top: 12px; }
 .naming-options > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .naming-options > summary::-webkit-details-marker { display: none; }
@@ -605,3 +604,83 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 }
 #reviewSaveSummary { display: grid; gap: 4px; margin: 12px 0; }
 #reviewSaveSummary p { font-size: 0.88rem; }
+
+.token-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.token-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.token-chip {
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.token-chip:hover:not(:disabled) {
+  background: var(--primary-weak);
+  border-color: var(--primary);
+}
+.token-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.stepper-input {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  gap: 6px;
+  align-items: stretch;
+}
+.stepper-input input[type='number'] {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.stepper-input input[type='number']::-webkit-outer-spin-button,
+.stepper-input input[type='number']::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.step-num-btn {
+  min-height: 48px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.step-num-btn:hover:not(:disabled) {
+  background: var(--primary-weak);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.step-num-btn:active:not(:disabled) {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+.step-num-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
