@@ -1910,7 +1910,7 @@ function refreshSaveStep() {
   const copyDest = $('#copyDestination');
   if (copyDest) copyDest.hidden = state.mode !== 'copy';
   const namingControls = $('#namingControls');
-  if (namingControls) namingControls.querySelectorAll('input, select').forEach(el => { el.disabled = state.mode !== 'copy'; });
+  if (namingControls) namingControls.querySelectorAll('input, select, button').forEach(el => { el.disabled = state.mode !== 'copy'; });
   const namingOptions = $('#namingOptions');
   if (namingOptions) namingOptions.hidden = state.mode !== 'copy';
   const namingFolders = $('#namingFolders');
@@ -1980,6 +1980,93 @@ function refreshNamingPreview() {
   }], previewSettings)[0];
   namingPreviewEl.textContent = `Prévia do primeiro arquivo: ${planned.folder ? `${planned.folder}/` : ''}${planned.name}`;
 }
+
+function insertTokenIntoPattern(token) {
+  if (!namingPatternEl || namingPatternEl.disabled) return;
+  const current = namingPatternEl.value || '';
+  const hasSelection =
+    typeof namingPatternEl.selectionStart === 'number' &&
+    typeof namingPatternEl.selectionEnd === 'number';
+  const start = hasSelection ? namingPatternEl.selectionStart : current.length;
+  const end = hasSelection ? namingPatternEl.selectionEnd : current.length;
+
+  namingPatternEl.value = current.slice(0, start) + token + current.slice(end);
+  const caret = start + token.length;
+  namingPatternEl.focus();
+  if (typeof namingPatternEl.setSelectionRange === 'function') {
+    namingPatternEl.setSelectionRange(caret, caret);
+  }
+  if (namingPresetEl && namingPresetEl.value !== 'custom') {
+    namingPresetEl.value = 'custom';
+  }
+  refreshNamingPreview();
+}
+
+$$('#namingTokens .token-chip').forEach(chip => {
+  onEvent(chip, 'click', () => {
+    const token = chip.dataset.token;
+    if (token) insertTokenIntoPattern(token);
+  });
+});
+
+function stepNumericInput(input, delta) {
+  if (!input || input.disabled) return false;
+  const min = input.min !== '' ? Number(input.min) : -Infinity;
+  const max = input.max !== '' ? Number(input.max) : Infinity;
+  const stepAttr = Number(input.step);
+  const baseStep = Number.isFinite(stepAttr) && stepAttr > 0 ? stepAttr : 1;
+  const raw = Number(input.value);
+  const current = Number.isFinite(raw) ? raw : (Number.isFinite(min) ? min : 0);
+  const next = Math.max(min, Math.min(max, current + delta * baseStep));
+  if (next === current) return false;
+  input.value = String(next);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  return true;
+}
+
+$$('.step-num-btn').forEach(btn => {
+  let holdTimeout = null;
+  let holdInterval = null;
+
+  const stopAutoStep = () => {
+    clearTimeout(holdTimeout);
+    clearInterval(holdInterval);
+    holdTimeout = null;
+    holdInterval = null;
+  };
+
+  const startAutoStep = e => {
+    if (btn.disabled) return;
+    e.preventDefault();
+    stopAutoStep();
+    const targetId = btn.dataset.target;
+    const dir = Number(btn.dataset.dir) || 1;
+    const input = targetId ? $(`#${targetId}`) : null;
+    if (!input) return;
+
+    stepNumericInput(input, dir);
+    holdTimeout = setTimeout(() => {
+      holdInterval = setInterval(() => {
+        if (!stepNumericInput(input, dir)) stopAutoStep();
+      }, 90);
+    }, 340);
+  };
+
+  onEvent(btn, 'pointerdown', startAutoStep);
+  onEvent(btn, 'pointerup', stopAutoStep);
+  onEvent(btn, 'pointerleave', stopAutoStep);
+  onEvent(btn, 'pointercancel', stopAutoStep);
+  onEvent(btn, 'keydown', e => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault();
+      const targetId = btn.dataset.target;
+      const dir = Number(btn.dataset.dir) || 1;
+      const input = targetId ? $(`#${targetId}`) : null;
+      stepNumericInput(input, dir);
+    }
+  });
+});
 
 if (namingPresetEl) {
   namingPresetEl.addEventListener('change', () => {
