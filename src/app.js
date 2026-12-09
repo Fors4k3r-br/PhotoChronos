@@ -1,6 +1,7 @@
 import { APP_VERSION } from '../changelog.js';
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { enableReorder } from './js/reorder.js';
+import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
   stageGalleryFile,
   readStagedGalleryFile,
@@ -8,7 +9,7 @@ import {
   clearAllStagedGalleryFiles
 } from './js/galleryStore.js';
 import {
-  pad, plural, formatDate, formatExifDate, formatDuration, outputName, friendlyError, toCsv, timestampForFile,
+  pad, plural, formatDate, formatExifDate, formatDuration, friendlyError, toCsv, timestampForFile,
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './js/utils.js';
 
@@ -63,6 +64,7 @@ const state = {
   loading: false,
   exporting: false,
   mode: 'copy',
+  namingSettings: normalizeSettings(DEFAULT_NAMING_SETTINGS),
   results: null
 };
 
@@ -221,8 +223,8 @@ function goTo(step, { scroll = true } = {}) {
     section.hidden = Number(section.id.replace('step', '')) !== step;
   });
   if (step === 2) refreshTimeline();
-  if (step === 3) renderReview();
-  if (step === 4) refreshSaveStep();
+  if (step === 3) refreshSaveStep();
+  if (step === 4) renderReview();
   updateChrome();
   if (scroll) window.scrollTo({ top: 0, behavior: 'auto' });
 }
@@ -261,14 +263,14 @@ function updateChrome() {
       next.disabled = !count || state.loading;
       break;
     case 2:
-      next.textContent = 'Revisar';
+      next.textContent = 'Configurar salvamento';
       break;
     case 3:
-      next.textContent = 'Continuar';
+      next.textContent = 'Revisar';
       break;
     case 4:
       if (state.results) {
-        back.textContent = 'Salvar de novo';
+        back.textContent = 'Alterar configurações';
         next.textContent = 'Nova sessão';
       } else if (state.exporting) {
         back.disabled = true;
@@ -299,7 +301,7 @@ if (backBtn) {
     if (state.step === 4 && state.results) {
       state.results = null;
       showSaveForm();
-      updateChrome();
+      goTo(3);
       return;
     }
     goTo(state.step - 1);
@@ -320,6 +322,12 @@ if (nextBtn) {
         goTo(3);
         break;
       case 3:
+        collectNamingSettings();
+        if (state.mode === 'copy' && !validatePattern(state.namingSettings.pattern).ok) {
+          toast('Corrija o modelo de nome dos arquivos antes de continuar.', 'error');
+          namingPatternEl?.focus();
+          return;
+        }
         goTo(4);
         break;
       case 4:
@@ -1769,6 +1777,34 @@ function renderReview() {
     sumEl.textContent = `${plural(state.preview.length, 'foto', 'fotos')}${rangeText}`;
   }
 
+  const saveSummary = $('#reviewSaveSummary');
+  if (saveSummary) {
+    saveSummary.replaceChildren();
+    const modeLine = document.createElement('p');
+    modeLine.textContent = state.mode === 'copy' ? 'Modo: criar cópias' : 'Modo: substituir originais (nomes preservados)';
+    saveSummary.append(modeLine);
+    if (state.mode === 'copy') {
+      const destinationLine = document.createElement('p');
+      destinationLine.textContent = destinationHandle
+        ? `Destino: ${destinationHandle.name}`
+        : 'Destino: downloads do navegador';
+      saveSummary.append(destinationLine);
+      const settings = normalizeSettings(state.namingSettings);
+      const namingLine = document.createElement('p');
+      namingLine.textContent = `Nomeação: ${settings.preset === 'custom' ? 'personalizada' : settings.preset === 'datetime' ? 'data e hora' : settings.preset === 'sequence' ? 'sequência numerada' : 'nome original + sufixo'}`;
+      saveSummary.append(namingLine);
+      const foldersLine = document.createElement('p');
+      const folderLabels = { keep: 'manter subpastas originais', flat: 'tudo na mesma pasta', bydate: 'organizar por ano/mês' };
+      foldersLine.textContent = `Pastas: ${destinationHandle ? (folderLabels[settings.folders] || 'padrão') : 'não disponíveis nos downloads do navegador'}`;
+      saveSummary.append(foldersLine);
+    }
+  }
+
+  let plannedNames = new Map();
+  if (state.mode === 'copy' && validatePattern(state.namingSettings.pattern).ok) {
+    try { plannedNames = new Map(getNamedExportPairs().map(pair => [pair.item.id, pair.output])); } catch { plannedNames = new Map(); }
+  }
+
   const notices = [];
   const duplicates = findDuplicateTimestamps(state.preview);
   if (duplicates.length > 0) {
@@ -1828,6 +1864,15 @@ function renderReview() {
     dates.append(old, arrow, fresh);
 
     info.append(name, dates);
+    if (state.mode === 'copy') {
+      const output = plannedNames.get(item.id);
+      if (output) {
+        const outputName = document.createElement('div');
+        outputName.className = 'review-output-name';
+        outputName.textContent = `Será salvo como: ${[output.folder, output.name].filter(Boolean).join('/')}`;
+        info.append(outputName);
+      }
+    }
     li.append(thumb, info);
     list.append(li);
   });
@@ -1864,6 +1909,19 @@ function refreshSaveStep() {
   }
   const copyDest = $('#copyDestination');
   if (copyDest) copyDest.hidden = state.mode !== 'copy';
+  const namingControls = $('#namingControls');
+  if (namingControls) namingControls.querySelectorAll('input, select').forEach(el => { el.disabled = state.mode !== 'copy'; });
+  const namingOptions = $('#namingOptions');
+  if (namingOptions) namingOptions.hidden = state.mode !== 'copy';
+  const namingFolders = $('#namingFolders');
+  const canChooseDestination = 'showDirectoryPicker' in window;
+  if (namingFolders && !canChooseDestination) {
+    namingFolders.disabled = true;
+    namingFolders.value = 'flat';
+    const folderHelp = $('#namingFolderHelp');
+    if (folderHelp) folderHelp.textContent = 'Este navegador não permite escolher uma pasta; os downloads serão salvos sem subpastas.';
+  }
+  refreshNamingPreview();
   if (!('showDirectoryPicker' in window)) {
     const destLabel = $('#destinationLabel');
     const destBtn = $('#chooseDestinationBtn');
@@ -1876,6 +1934,68 @@ function refreshSaveStep() {
   updateChrome();
 }
 
+const namingPresetEl = $('#namingPreset');
+const namingPatternEl = $('#namingPattern');
+const namingPatternErrorEl = $('#namingPatternError');
+const namingPreviewEl = $('#namingPreview');
+
+function collectNamingSettings() {
+  state.namingSettings = normalizeSettings({
+    pattern: namingPatternEl?.value ?? state.namingSettings.pattern,
+    seqStart: $('#namingSeqStart')?.value,
+    seqDigits: $('#namingSeqDigits')?.value,
+    extCase: $('#namingExtCase')?.value,
+    jpegToJpg: $('#namingJpegToJpg')?.checked,
+    folders: $('#namingFolders')?.value
+  });
+  if (namingPresetEl) namingPresetEl.value = state.namingSettings.preset;
+}
+
+function refreshNamingPreview() {
+  collectNamingSettings();
+  const validation = validatePattern(state.namingSettings.pattern);
+  if (namingPatternErrorEl) {
+    namingPatternErrorEl.textContent = validation.error;
+    namingPatternErrorEl.hidden = validation.ok;
+  }
+  if (namingPatternEl) namingPatternEl.setAttribute('aria-invalid', String(!validation.ok));
+  if (!namingPreviewEl) return;
+  if (!validation.ok) {
+    namingPreviewEl.textContent = 'Prévia indisponível até corrigir o modelo.';
+    return;
+  }
+  const pairs = getOrderedExportPairs();
+  if (!pairs.length) {
+    namingPreviewEl.textContent = 'Prévia: importe fotos e calcule as datas para visualizar o nome.';
+    return;
+  }
+  const first = pairs[0];
+  const previewSettings = normalizeSettings(state.namingSettings);
+  if (!destinationHandle) previewSettings.folders = 'flat';
+  const planned = planNames([{
+    fileName: first.item.file.name,
+    relativePath: first.item.relativePath || first.item.file.name,
+    date: first.date,
+    previous: stampToCompact(first.item.metadataDate)
+  }], previewSettings)[0];
+  namingPreviewEl.textContent = `Prévia do primeiro arquivo: ${planned.folder ? `${planned.folder}/` : ''}${planned.name}`;
+}
+
+if (namingPresetEl) {
+  namingPresetEl.addEventListener('change', () => {
+    const preset = namingPresetEl.value;
+    const patterns = { suffix: '{original}_datada', datetime: '{data}_{hora}', sequence: 'Foto_{n}' };
+    if (patterns[preset] && namingPatternEl) namingPatternEl.value = patterns[preset];
+    else if (preset === 'custom' && namingPatternEl && ['{original}_datada', '{data}_{hora}', 'Foto_{n}'].includes(namingPatternEl.value)) namingPatternEl.value = '{original}_{data}_{hora}';
+    refreshNamingPreview();
+  });
+}
+for (const control of ['#namingPattern', '#namingSeqStart', '#namingSeqDigits', '#namingExtCase', '#namingJpegToJpg', '#namingFolders']) {
+  const el = $(control);
+  if (el) el.addEventListener('input', refreshNamingPreview);
+  if (el && el.tagName === 'SELECT') el.addEventListener('change', refreshNamingPreview);
+}
+
 const chooseDestinationBtn = $('#chooseDestinationBtn');
 if (chooseDestinationBtn) {
   chooseDestinationBtn.onclick = async () => {
@@ -1884,6 +2004,7 @@ if (chooseDestinationBtn) {
       const permission = await selected.requestPermission({ mode: 'readwrite' });
       if (permission !== 'granted') throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
       destinationHandle = selected;
+      refreshNamingPreview();
       const destLabel = $('#destinationLabel');
       if (destLabel) {
         destLabel.textContent = `Pasta escolhida: ${selected.name}. As cópias são gravadas nela, sem sobrescrever arquivos existentes.`;
@@ -1923,9 +2044,8 @@ async function unusedNameInDirectory(directory, requestedName) {
   throw new Error(`Não foi possível encontrar um nome livre para ${requestedName}.`);
 }
 
-async function outputDirectoryFor(item) {
-  const parts = (item.relativePath || item.file.name).split('/').filter(Boolean);
-  parts.pop();
+async function outputDirectoryFor(relativeFolder = '') {
+  const parts = String(relativeFolder || '').split('/').filter(Boolean);
   let directory = destinationHandle;
   for (const part of parts) directory = await directory.getDirectoryHandle(part, { create: true });
   return { directory, relativeFolder: parts.join('/') };
@@ -1933,7 +2053,7 @@ async function outputDirectoryFor(item) {
 
 const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExifStamp(date));
 
-async function saveCopyToDirectory(item, date, onStage) {
+async function saveCopyToDirectory(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
   const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted') {
@@ -1942,8 +2062,8 @@ async function saveCopyToDirectory(item, date, onStage) {
   }
   const result = await writePhotoDate(sourceFile, date, onStage);
   onStage('save');
-  const { directory, relativeFolder } = await outputDirectoryFor(item);
-  const name = await unusedNameInDirectory(directory, outputName(item.file.name));
+  const { directory, relativeFolder } = await outputDirectoryFor(output.folder);
+  const name = await unusedNameInDirectory(directory, output.name);
   let created = false;
   let writable = null;
   try {
@@ -1980,14 +2100,14 @@ async function saveCopyToDirectory(item, date, onStage) {
   }
 }
 
-async function downloadCopy(item, date, onStage) {
+async function downloadCopy(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
   const result = await writePhotoDate(sourceFile, date, onStage);
   onStage('save');
   const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');
   a.href = url;
-  a.download = outputName(item.file.name);
+  a.download = output.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 8000);
   return { savedAs: a.download, confirmed: result.date };
@@ -2001,8 +2121,21 @@ function getOrderedExportPairs() {
     .filter(pair => Boolean(pair.item));
 }
 
-async function exportCopies(results) {
+function getNamedExportPairs() {
   const pairs = getOrderedExportPairs();
+  const settings = normalizeSettings(state.namingSettings);
+  if (!destinationHandle) settings.folders = 'flat'; // Downloads do navegador não permitem criar subpastas.
+  const names = planNames(pairs.map(({ item, date }) => ({
+    fileName: item.file.name,
+    relativePath: item.relativePath || item.file.name,
+    date,
+    previous: stampToCompact(item.metadataDate)
+  })), settings);
+  return pairs.map((pair, index) => ({ ...pair, output: names[index] }));
+}
+
+async function exportCopies(results) {
+  const pairs = getNamedExportPairs();
   const total = pairs.length;
   const stages = destinationHandle
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
@@ -2017,7 +2150,7 @@ async function exportCopies(results) {
     onStage('write');
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     try {
-      const out = destinationHandle ? await saveCopyToDirectory(item, date, onStage) : await downloadCopy(item, date, onStage);
+      const out = destinationHandle ? await saveCopyToDirectory(item, date, pairs[i].output, onStage) : await downloadCopy(item, date, pairs[i].output, onStage);
       results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
     } catch (err) {
       results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
@@ -2080,6 +2213,16 @@ async function exportReplace(results) {
 
 async function startExport() {
   if (state.exporting) return;
+  if (state.mode === 'copy') {
+    collectNamingSettings();
+    const namingValidation = validatePattern(state.namingSettings.pattern);
+    if (!namingValidation.ok) {
+      if (namingPatternErrorEl) { namingPatternErrorEl.textContent = namingValidation.error; namingPatternErrorEl.hidden = false; }
+      namingPatternEl?.focus();
+      toast('Corrija o modelo de nome dos arquivos antes de salvar.', 'error');
+      return;
+    }
+  }
   if (state.preview.length !== state.items.length && !computePreview()) return;
 
   if (state.mode === 'replace') {
