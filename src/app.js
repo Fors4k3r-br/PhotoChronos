@@ -21,7 +21,7 @@ const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
 const isAndroid = /Android/i.test(navigator.userAgent);
 
 const INFO_MESSAGES = {
-  pickFiles: 'Escolher fotos: seleciona arquivos individuais no aparelho para criar cópias ou baixar fotos ajustadas.',
+  pickFiles: 'Escolher fotos: abre o seletor de arquivos do aparelho e adiciona apenas fotos compatíveis.',
   pickGallery: 'Escolher da galeria: abre o seletor de imagens da galeria do aparelho para importar fotos rapidamente.',
   pickFolder: 'Escolher pasta: importa fotos de uma pasta (e subpastas) e permite substituir originais quando houver permissão de gravação.'
 };
@@ -453,10 +453,20 @@ function getQueueItems() {
   return queue;
 }
 
-function addPhotoToGroup(photoId, groupId) {
+async function addPhotoToGroup(photoId, groupId, { askConfirm = true } = {}) {
   const group = findGroupById(groupId);
   if (!group) return false;
   if (group.memberIds.includes(photoId)) return false;
+
+  const item = state.items.find(x => x.id === photoId);
+  if (askConfirm) {
+    const ok = await confirmDialog({
+      title: `Adicionar foto ao "${group.name}"?`,
+      text: `Deseja colocar "${item?.file.name || 'esta foto'}" dentro do grupo "${group.name}"?`,
+      okLabel: 'Adicionar ao grupo'
+    });
+    if (!ok) return false;
+  }
 
   for (const g of state.groups) {
     g.memberIds = g.memberIds.filter(id => id !== photoId);
@@ -468,7 +478,6 @@ function addPhotoToGroup(photoId, groupId) {
   invalidatePreview();
   renderGallery();
   updateChrome();
-  const item = state.items.find(x => x.id === photoId);
   toast(`"${item?.file.name || 'Foto'}" adicionada ao ${group.name}.`, 'ok');
   return true;
 }
@@ -1026,7 +1035,7 @@ onEvent(groupConfigForm, 'submit', e => {
     }
   });
 
-  onEvent(window, 'pointerup', () => {
+  onEvent(window, 'pointerup', async () => {
     if (!draggingPhotoId) return;
     const photoId = draggingPhotoId;
     const targetGroupId = hoveredGroupCard?.dataset?.id?.startsWith('group:')
@@ -1035,7 +1044,7 @@ onEvent(groupConfigForm, 'submit', e => {
     draggingPhotoId = null;
     clearHover();
     if (targetGroupId) {
-      addPhotoToGroup(photoId, targetGroupId);
+      await addPhotoToGroup(photoId, targetGroupId, { askConfirm: true });
     }
   });
 
