@@ -1,14 +1,30 @@
 import { defineConfig } from 'vite';
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-const repositoryName = process.env.GITHUB_REPOSITORY?.split('/')[1] || 'organizador_de_fotos';
-const base = process.env.VITE_BASE_PATH || `/${repositoryName}/`;
+function copyChangelogPlugin() {
+  return {
+    name: 'copy-changelog-to-dist',
+    closeBundle() {
+      const src = resolve(__dirname, 'changelog.js');
+      const outDir = resolve(__dirname, 'dist');
+      const dest = resolve(outDir, 'changelog.js');
+      if (!existsSync(src)) {
+        throw new Error('changelog.js não encontrado na raiz do projeto.');
+      }
+      if (!existsSync(outDir)) {
+        mkdirSync(outDir, { recursive: true });
+      }
+      copyFileSync(src, dest);
+    }
+  };
+}
 
 export default defineConfig({
-  base,
-  publicDir: 'public',
+  base: './',
+  plugins: [copyChangelogPlugin()],
   build: {
-    target: 'es2022',
-    assetsInlineLimit: 0,
-    sourcemap: false
+    outDir: 'dist',
+    target: 'es2022'
   }
 });
