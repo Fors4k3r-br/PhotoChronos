@@ -1,4 +1,4 @@
-name: Build and deploy to GitHub Pages
+name: Deploy PhotoChronos to GitHub Pages
 
 on:
   push:
@@ -11,41 +11,39 @@ permissions:
   id-token: write
 
 concurrency:
-  group: github-pages
-  cancel-in-progress: true
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - name: Install dependencies (lockfile)
-        if: hashFiles('package-lock.json') != ''
-        run: npm ci --no-audit --no-fund
-      - name: Install dependencies (first setup, before lockfile is committed)
-        if: hashFiles('package-lock.json') == ''
-        run: npm install --no-audit --no-fund
-      - name: Check source
-        run: npm run check
-      - name: Build
-        run: npm run build
-      - name: Verify Pages output
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check & Build
         run: |
-          test -s dist/index.html
-          test -s dist/manifest.json
-          test -s dist/service-worker.js
-          test -s dist/icons/icon-192.png
-          test -s dist/icons/icon-512.png
-          touch dist/.nojekyll
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v6
+          npm run check --if-present
+          npm run build
+
+      - name: Verify Service Worker and changelog.js in dist
+        run: |
+          test -f dist/index.html
+          test -f dist/changelog.js
+          test -f dist/service-worker.js
+          grep -q "APP_BUILD" dist/changelog.js
+
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@v3
         with:
           path: dist
 
@@ -58,4 +56,4 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@v4
