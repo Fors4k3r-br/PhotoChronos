@@ -356,6 +356,37 @@ function extractDateFromFilename(filename) {
 }
 
 /* ============================================================
+   Leitura segura do arquivo de origem (evita perda após fundo)
+   ============================================================ */
+async function materializeSourceFile(item) {
+  if (item.sourceBytes) {
+    return new File([item.sourceBytes], item.file.name, {
+      type: item.file.type || 'application/octet-stream',
+      lastModified: item.file.lastModified
+    });
+  }
+  try {
+    const buf = await item.file.arrayBuffer();
+    item.sourceBytes = buf;
+    return new File([buf], item.file.name, {
+      type: item.file.type || 'application/octet-stream',
+      lastModified: item.file.lastModified
+    });
+  } catch (firstErr) {
+    if (item.handle?.getFile) {
+      try {
+        const fresh = await item.handle.getFile();
+        const buf = await fresh.arrayBuffer();
+        item.file = fresh;
+        item.sourceBytes = buf;
+        return fresh;
+      } catch {}
+    }
+    throw new Error(`Falha ao ler o arquivo de origem (${item.file.name}): ${firstErr.message}`);
+  }
+}
+
+/* ============================================================
    Etapa 1 · Fila única baseada na grade, grupos e ordenação
    ============================================================ */
 function invalidatePreview() {
@@ -1168,6 +1199,7 @@ if (selRemoveBtn) {
 
 function releaseItem(item) {
   if (item.thumb) URL.revokeObjectURL(item.thumb);
+  item.sourceBytes = null;
 }
 
 enableReorder($('#gallery'), (orderIds, focusId) => {
@@ -1243,7 +1275,10 @@ function openViewer(id) {
     toast('Este formato não tem visualização no navegador.');
     return;
   }
-  viewerUrl = URL.createObjectURL(item.file);
+  const srcFile = item.sourceBytes
+    ? new File([item.sourceBytes], item.file.name, { type: item.file.type || 'image/jpeg', lastModified: item.file.lastModified })
+    : item.file;
+  viewerUrl = URL.createObjectURL(srcFile);
   const img = $('#viewerImg');
   const cap = $('#viewerCaption');
   if (img) {
@@ -1275,8 +1310,8 @@ async function addFiles(entries, handlesByKey = new Map()) {
     const file = entry instanceof File ? entry : entry.file;
     const relativePath =
       entry instanceof File ? file.webkitRelativePath || file.name : entry.relativePath || file.name;
-    const format = ext(file.name);
     if (!isSupportedImageFile(file)) continue;
+    const format = ext(file.name) || (file.type?.split('/')[1]?.toLowerCase() === 'jpeg' ? 'jpg' : file.type?.split('/')[1]?.toLowerCase()) || 'jpg';
     const duplicate = state.items.some(
       x => x.relativePath === relativePath && x.file.size === file.size && x.file.lastModified === file.lastModified
     );
@@ -1288,6 +1323,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
     const item = {
       id: crypto.randomUUID(),
       file,
+      sourceBytes: null,
       format,
       thumb: null,
       thumbDone: false,
@@ -1318,8 +1354,15 @@ async function addFiles(entries, handlesByKey = new Map()) {
   for (let n = 0; n < newlyAdded.length; n++) {
     const item = newlyAdded[n];
     loadProgress.set(n / newlyAdded.length, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
+    let readableFile = item.file;
     try {
-      const meta = await readPhotoMetadata(item.file);
+      readableFile = await materializeSourceFile(item);
+    } catch (readErr) {
+      item.metadataError = readErr.message;
+    }
+
+    try {
+      const meta = await readPhotoMetadata(readableFile);
       if (meta.date) {
         item.metadataDate = meta.date;
         item.dateFromName = false;
@@ -1336,10 +1379,10 @@ async function addFiles(entries, handlesByKey = new Map()) {
         item.metadataDate = nameDate;
         item.dateFromName = true;
       } else {
-        item.metadataError = err.message;
+        item.metadataError = item.metadataError || err.message;
       }
     }
-    item.thumb = await makeThumb(item.file);
+    item.thumb = await makeThumb(readableFile);
     item.thumbDone = true;
     const card = $(`.photo[data-id="${item.id}"]`);
     if (card) {
@@ -1882,12 +1925,13 @@ async function outputDirectoryFor(item) {
 const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExifStamp(date));
 
 async function saveCopyToDirectory(item, date, onStage) {
+  const sourceFile = await materializeSourceFile(item);
   const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted') {
     const requested = await destinationHandle.requestPermission({ mode: 'readwrite' });
-    if (requested !== 'granted') throw new Error('Permissão de gravação revogada ou negada.');
+    if (requested !== 'granted') throw new Error('Permissão de gravação na pasta revogada ou negada.');
   }
-  const result = await writePhotoDate(item.file, date, onStage);
+  const result = await writePhotoDate(sourceFile, date, onStage);
   onStage('save');
   const { directory, relativeFolder } = await outputDirectoryFor(item);
   const name = await unusedNameInDirectory(directory, outputName(item.file.name));
@@ -1928,7 +1972,8 @@ async function saveCopyToDirectory(item, date, onStage) {
 }
 
 async function downloadCopy(item, date, onStage) {
-  const result = await writePhotoDate(item.file, date, onStage);
+  const sourceFile = await materializeSourceFile(item);
+  const result = await writePhotoDate(sourceFile, date, onStage);
   onStage('save');
   const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');
@@ -1987,8 +2032,9 @@ async function exportReplace(results) {
         const permission = await item.handle.requestPermission({ mode: 'readwrite' });
         if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
       }
-      backup = await item.file.arrayBuffer();
-      const result = await writePhotoDate(item.file, date, stage =>
+      const sourceFile = await materializeSourceFile(item);
+      backup = await sourceFile.arrayBuffer();
+      const result = await writePhotoDate(sourceFile, date, stage =>
         saveProgress.set(
           (i + (stage === 'write' ? 0 : 0.5)) / total,
           `Foto ${i + 1} de ${total} · ${item.file.name} — ${stage === 'write' ? 'gravando a data' : 'verificando'}`
@@ -2003,6 +2049,7 @@ async function exportReplace(results) {
         throw new Error('A verificação após substituição não confirmou a data.');
       }
       item.file = reread;
+      item.sourceBytes = await reread.arrayBuffer();
       item.metadataDate = check.date;
       item.dateFromName = false;
       results.push({ ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
@@ -2068,6 +2115,17 @@ async function startExport() {
 }
 
 /* ---- Resultado ---- */
+function formatFailureReason(rawError) {
+  const text = String(rawError || '');
+  if (text.includes('Falha ao ler o arquivo de origem') || text.includes('could not be read')) {
+    return {
+      text: 'Não foi possível ler a foto original após o navegador ficar em segundo plano.',
+      tip: 'Selecione a foto novamente pela galeria ou por “Escolher fotos” e conclua o salvamento sem deixar o navegador em segundo plano.'
+    };
+  }
+  return friendlyError(text);
+}
+
 function renderResult() {
   const { list, mode, destination } = state.results;
   const okList = list.filter(r => r.ok);
@@ -2126,7 +2184,7 @@ function renderResult() {
     const ul = document.createElement('ul');
     ul.className = 'result-list';
     for (const r of failList) {
-      const f = friendlyError(r.error);
+      const f = formatFailureReason(r.error);
       const li = document.createElement('li');
       li.className = 'fail';
       li.innerHTML = '<div class="r-name"></div><div class="r-sub"></div>';
@@ -2170,7 +2228,7 @@ function downloadReport() {
     r.newDate,
     r.confirmed,
     r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
-    r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
+    r.ok ? '' : formatFailureReason(r.error).text + ' | ' + r.error
   ]);
   const blob = new Blob([toCsv(headers, rows)], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
