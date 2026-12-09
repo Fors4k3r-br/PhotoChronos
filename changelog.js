@@ -1,31 +1,24 @@
-// Única fonte da versão do app. A cada entrega, edite APENAS este arquivo:
-//   - suba "version" e "build" (o build define o nome do cache do service worker);
-//   - acrescente uma entrada nova no INÍCIO de "entries" com as mudanças, em linguagem simples.
-const changelogData = {
-  version: '0.6.11',
-  build: 11,
-  entries: [
-    {
-      version: '0.6.11',
-      date: '2026-12-08',
-      notes: [
-        'Fila única na grade da Etapa 1 com suporte a grupos e modo "Seguir ordem da fila".',
-        'Arraste unificado com rolagem automática nas bordas e bloqueio de troca ao passar foto sobre grupo.',
-        'Confirmação ao soltar foto em grupo e seletor de arquivos separado no Android.'
-      ]
-    },
-    {
-      version: '0.6.10',
-      date: '2026-12-07',
-      notes: [
-        'Ajustes iniciais de agrupamento e sincronização de datas.'
-      ]
-    }
-  ]
-};
+export const APP_VERSION = '0.6.12';
+export const APP_BUILD = 12;
 
-globalThis.PHOTOCHRONOS_CHANGELOG = changelogData;
-
-export const CHANGELOG = changelogData;
-export const APP_VERSION = `v${changelogData.version}`;
-export const APP_BUILD = changelogData.build;
+export const CHANGELOG = [
+  {
+    version: '0.6.12',
+    build: 12,
+    date: '2026-12-09',
+    changes: [
+      'Copia changelog.js para dist no build e torna a instalação do Service Worker resiliente no GitHub Pages.',
+      'Corrige friendlyError para distinguir erro de leitura do arquivo de origem de permissão da pasta de destino.',
+      'Armazena fotos importadas da galeria no armazenamento privado em disco (OPFS/IndexedDB) em vez da RAM.',
+      'Carrega miniaturas com <img loading="lazy"> para reduzir tempo de importação e uso de memória.'
+    ]
+  },
+  {
+    version: '0.6.11',
+    build: 11,
+    date: '2026-12-08',
+    changes: [
+      'Versão base com botão separado para galeria no Android e controle centralizado via changelog.js.'
+    ]
+  }
+];
