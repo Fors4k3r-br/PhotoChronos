@@ -1,7 +1,27 @@
-export const APP_VERSION = '0.6.12';
-export const APP_BUILD = 12;
+export const APP_VERSION = '0.6.14';
+export const APP_BUILD = 14;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.14',
+    build: 14,
+    date: '2026-12-09',
+    changes: [
+      'Reorganiza a etapa de salvamento antes da revisão final.',
+      'Move a revisão para a última aba e exibe modo, destino e nomes previstos.',
+      'Mantém o progresso e o resultado da exportação na última aba.'
+    ]
+  },
+  {
+    version: '0.6.13',
+    build: 13,
+    date: '2026-12-09',
+    changes: [
+      'Recupera as opções de nomeação das cópias na etapa Como deseja salvar.',
+      'Integra modelos de nome, sequência, extensão e organização de subpastas ao fluxo de exportação.',
+      'Adiciona validação do padrão e prévia do primeiro nome antes de salvar.'
+    ]
+  },
   {
     version: '0.6.12',
     build: 12,

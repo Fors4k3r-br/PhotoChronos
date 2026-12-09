@@ -61,8 +61,8 @@
   <ol>
     <li><button type="button" data-step="1"><span class="dot">1</span><span class="label">Fotos</span></button></li>
     <li><button type="button" data-step="2"><span class="dot">2</span><span class="label">Datas</span></button></li>
-    <li><button type="button" data-step="3"><span class="dot">3</span><span class="label">Revisar</span></button></li>
-    <li><button type="button" data-step="4"><span class="dot">4</span><span class="label">Salvar</span></button></li>
+    <li><button type="button" data-step="3"><span class="dot">3</span><span class="label">Salvar</span></button></li>
+    <li><button type="button" data-step="4"><span class="dot">4</span><span class="label">Revisão</span></button></li>
   </ol>
 </nav>
 
@@ -176,17 +176,9 @@
     <div id="timeline" class="card summary" aria-live="polite"></div>
   </section>
 
-  <!-- ETAPA 3 · REVISAR -->
+  <!-- ETAPA 3 · CONFIGURAR SALVAMENTO -->
   <section id="step3" class="step" aria-labelledby="t3" hidden>
-    <h2 id="t3" class="step-title">Revise antes de salvar</h2>
-    <p id="reviewSummary" class="muted lead"></p>
-    <div id="reviewNotice" class="notice" hidden></div>
-    <ul id="reviewList" class="review-list"></ul>
-  </section>
-
-  <!-- ETAPA 4 · SALVAR -->
-  <section id="step4" class="step" aria-labelledby="t4" hidden>
-    <h2 id="t4" class="step-title">Como deseja salvar?</h2>
+    <h2 id="t3" class="step-title">Como deseja salvar?</h2>
 
     <div id="saveForm">
       <div class="card">
@@ -194,7 +186,7 @@
           <input type="radio" name="mode" value="copy" checked>
           <span class="option-body">
             <span class="option-title">Criar cópias <em class="tag">Recomendado</em></span>
-            <small class="muted">Os originais não são alterados. As cópias recebem o sufixo “_datada”.</small>
+            <small class="muted">Os originais não são alterados. As cópias recebem o nome definido nas opções abaixo.</small>
           </span>
         </label>
         <label class="option-card" id="replaceOption">
@@ -215,14 +207,70 @@
         </div>
         <button type="button" id="chooseDestinationBtn" class="btn secondary">Escolher pasta</button>
       </div>
+      <details id="namingOptions" class="card naming-options">
+        <summary>
+          <span><strong>Nome dos arquivos</strong><small class="muted">Defina como as cópias serão nomeadas</small></span>
+        </summary>
+        <div id="namingControls" class="naming-controls">
+          <label class="field">
+            <span>Padrão de nome</span>
+            <select id="namingPreset">
+              <option value="suffix">Nome original + _datada</option>
+              <option value="datetime">Data e hora</option>
+              <option value="sequence">Sequência numerada</option>
+              <option value="custom">Personalizado</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Modelo do nome</span>
+            <input id="namingPattern" type="text" maxlength="200" value="{original}_datada" autocomplete="off" spellcheck="false">
+          </label>
+          <p class="muted small-note">Campos disponíveis: <code>{original}</code>, <code>{data}</code>, <code>{hora}</code>, <code>{ano}</code>, <code>{mes}</code>, <code>{dia}</code>, <code>{n}</code> e <code>{antes}</code>.</p>
+          <div class="field-row">
+            <label class="field"><span>Número inicial</span><input id="namingSeqStart" type="number" min="0" max="999999" value="1"></label>
+            <label class="field"><span>Dígitos da sequência</span><input id="namingSeqDigits" type="number" min="1" max="8" value="3"></label>
+          </div>
+          <label class="field">
+            <span>Extensão dos arquivos</span>
+            <select id="namingExtCase">
+              <option value="keep">Manter como está</option>
+              <option value="lower">Minúsculas (.jpg)</option>
+              <option value="upper">Maiúsculas (.JPG)</option>
+            </select>
+          </label>
+          <label class="option-card compact-toggle">
+            <input id="namingJpegToJpg" type="checkbox">
+            <span class="option-body"><span class="option-title">Converter .jpeg para .jpg</span></span>
+          </label>
+          <label class="field">
+            <span>Organização das pastas (ao escolher uma pasta de destino)</span>
+            <select id="namingFolders">
+              <option value="keep">Manter subpastas originais</option>
+              <option value="flat">Salvar tudo na mesma pasta</option>
+              <option value="bydate">Organizar por ano/mês</option>
+            </select>
+          </label>
+          <p id="namingFolderHelp" class="muted small-note">Sem uma pasta de destino escolhida, o navegador baixa os arquivos em sua pasta padrão, sem criar subpastas.</p>
+          <p id="namingPatternError" class="field-error" hidden></p>
+          <p id="namingPreview" class="naming-preview" aria-live="polite">Prévia: —</p>
+        </div>
+      </details>
     </div>
+  </section>
+
+  <!-- ETAPA 4 · REVISÃO FINAL E EXECUÇÃO -->
+  <section id="step4" class="step" aria-labelledby="t4" hidden>
+    <h2 id="t4" class="step-title">Revise antes de salvar</h2>
+    <p id="reviewSummary" class="muted lead"></p>
+    <div id="reviewSaveSummary" class="card summary" aria-live="polite"></div>
+    <div id="reviewNotice" class="notice" hidden></div>
+    <ul id="reviewList" class="review-list"></ul>
 
     <div id="saveProgress" class="card progress" hidden aria-live="polite">
       <div class="progress-head"><span class="label">Processando…</span><strong class="pct">0%</strong></div>
       <div class="progress-track"><div class="bar"></div></div>
       <p class="muted small-note">Mantenha esta tela aberta até o fim.</p>
     </div>
-
     <div id="resultCard" class="card result" hidden aria-live="polite"></div>
   </section>
 
