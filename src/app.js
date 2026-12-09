@@ -358,6 +358,8 @@ function extractDateFromFilename(filename) {
 /* ============================================================
    Leitura segura do arquivo de origem (evita perda após fundo)
    ============================================================ */
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 async function materializeSourceFile(item) {
   if (item.sourceBytes) {
     return new File([item.sourceBytes], item.file.name, {
@@ -365,25 +367,26 @@ async function materializeSourceFile(item) {
       lastModified: item.file.lastModified
     });
   }
-  try {
-    const buf = await item.file.arrayBuffer();
-    item.sourceBytes = buf;
-    return new File([buf], item.file.name, {
-      type: item.file.type || 'application/octet-stream',
-      lastModified: item.file.lastModified
-    });
-  } catch (firstErr) {
-    if (item.handle?.getFile) {
-      try {
-        const fresh = await item.handle.getFile();
-        const buf = await fresh.arrayBuffer();
-        item.file = fresh;
-        item.sourceBytes = buf;
-        return fresh;
-      } catch {}
+
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const targetFile =
+        attempt > 0 && item.handle?.getFile ? await item.handle.getFile() : item.file;
+      const buf = await targetFile.arrayBuffer();
+      item.file = targetFile;
+      item.sourceBytes = buf;
+      return new File([buf], targetFile.name, {
+        type: targetFile.type || 'application/octet-stream',
+        lastModified: targetFile.lastModified
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attempt < 2) await sleep(120 * (attempt + 1));
     }
-    throw new Error(`Falha ao ler o arquivo de origem (${item.file.name}): ${firstErr.message}`);
   }
+
+  throw new Error(`Falha ao ler o arquivo de origem (${item.file.name}): ${lastErr?.message || 'erro desconhecido'}`);
 }
 
 /* ============================================================
@@ -1351,14 +1354,25 @@ async function addFiles(entries, handlesByKey = new Map()) {
   renderGallery();
   updateChrome();
 
+  // Lê os bytes de todos os itens recém-selecionados logo de início para reduzir risco de perda em segundo plano
+  for (let i = 0; i < newlyAdded.length; i++) {
+    const item = newlyAdded[i];
+    loadProgress.set((i / newlyAdded.length) * 0.35, `Lendo ${i + 1} de ${newlyAdded.length} · ${item.file.name}`);
+    try {
+      await materializeSourceFile(item);
+    } catch (readErr) {
+      item.metadataError = readErr.message;
+    }
+  }
+
   for (let n = 0; n < newlyAdded.length; n++) {
     const item = newlyAdded[n];
-    loadProgress.set(n / newlyAdded.length, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
+    loadProgress.set(0.35 + (n / newlyAdded.length) * 0.65, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
     let readableFile = item.file;
     try {
       readableFile = await materializeSourceFile(item);
     } catch (readErr) {
-      item.metadataError = readErr.message;
+      item.metadataError = item.metadataError || readErr.message;
     }
 
     try {
