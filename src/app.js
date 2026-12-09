@@ -19,6 +19,16 @@ const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
 const isAndroid = /Android/i.test(navigator.userAgent);
 
+function isSupportedImageFile(file) {
+  const format = ext(file.name);
+  if (allowed.has(format)) return true;
+  if (file.type && file.type.toLowerCase().startsWith('image/')) {
+    const sub = file.type.slice('image/'.length).toLowerCase();
+    return allowed.has(sub === 'jpeg' ? 'jpg' : sub);
+  }
+  return false;
+}
+
 const INFO_MESSAGES = {
   pickFiles: 'Escolher fotos: abre o seletor de arquivos do aparelho e adiciona apenas fotos compatíveis.',
   pickGallery: 'Escolher da galeria: abre o seletor de imagens da galeria do aparelho para importar fotos rapidamente.',
@@ -1266,7 +1276,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
     const relativePath =
       entry instanceof File ? file.webkitRelativePath || file.name : entry.relativePath || file.name;
     const format = ext(file.name);
-    if (!allowed.has(format)) continue;
+    if (!isSupportedImageFile(file)) continue;
     const duplicate = state.items.some(
       x => x.relativePath === relativePath && x.file.size === file.size && x.file.lastModified === file.lastModified
     );
