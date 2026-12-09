@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.14';
-export const APP_BUILD = 14;
+export const APP_VERSION = '0.6.15';
+export const APP_BUILD = 15;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.15',
+    build: 15,
+    date: '2026-12-09',
+    changes: [
+      'Move o bloco "Nome dos arquivos" para cima de "Pasta de destino" na etapa de salvamento.',
+      'Torna os campos disponíveis ({original}, {data}, {hora}, {ano}, {mes}, {dia}, {n}, {antes}) clicáveis para preencher o modelo do nome.',
+      'Adiciona controles numéricos com auto-incremento em Número inicial e Quantidade de digito da sequência.'
+    ]
+  },
   {
     version: '0.6.14',
     build: 14,
