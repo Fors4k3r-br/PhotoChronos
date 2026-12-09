@@ -2,6 +2,12 @@ import { APP_VERSION } from '../changelog.js';
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { enableReorder } from './js/reorder.js';
 import {
+  stageGalleryFile,
+  readStagedGalleryFile,
+  removeStagedGalleryFile,
+  clearAllStagedGalleryFiles
+} from './js/galleryStore.js';
+import {
   pad, plural, formatDate, formatExifDate, formatDuration, outputName, friendlyError, toCsv, timestampForFile,
   toExifStamp, normalizeStamp, distributeDates, formatStep
 } from './js/utils.js';
@@ -15,6 +21,7 @@ function onEvent(target, eventName, handler, options) {
 }
 
 const allowed = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp']);
+const browserPreviewable = new Set(['jpg', 'jpeg', 'png', 'webp']);
 const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
 const isAndroid = /Android/i.test(navigator.userAgent);
@@ -322,7 +329,7 @@ if (nextBtn) {
             text: 'A lista de fotos, os grupos e a prévia desta sessão serão descartados.',
             okLabel: 'Nova sessão'
           });
-          if (ok) resetSession();
+          if (ok) await resetSession();
         } else {
           await startExport();
         }
@@ -356,37 +363,81 @@ function extractDateFromFilename(filename) {
 }
 
 /* ============================================================
-   Leitura segura do arquivo de origem (evita perda após fundo)
+   Acesso ao arquivo de origem (disco privado apenas para galeria)
    ============================================================ */
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-async function materializeSourceFile(item) {
-  if (item.sourceBytes) {
-    return new File([item.sourceBytes], item.file.name, {
-      type: item.file.type || 'application/octet-stream',
+async function resolveReadableSourceFile(item) {
+  if (item.source === 'gallery' && item.stagedRef) {
+    const staged = await readStagedGalleryFile(item.stagedRef, {
+      name: item.file.name,
+      type: item.file.type,
       lastModified: item.file.lastModified
     });
+    if (staged) return staged;
   }
 
-  let lastErr = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const targetFile =
-        attempt > 0 && item.handle?.getFile ? await item.handle.getFile() : item.file;
-      const buf = await targetFile.arrayBuffer();
-      item.file = targetFile;
-      item.sourceBytes = buf;
-      return new File([buf], targetFile.name, {
-        type: targetFile.type || 'application/octet-stream',
-        lastModified: targetFile.lastModified
-      });
-    } catch (err) {
-      lastErr = err;
-      if (attempt < 2) await sleep(120 * (attempt + 1));
+  try {
+    await item.file.slice(0, 1).arrayBuffer();
+    return item.file;
+  } catch (err) {
+    if (item.handle?.getFile) {
+      const fresh = await item.handle.getFile();
+      item.file = fresh;
+      return fresh;
     }
+    throw new Error(`Falha ao ler o arquivo de origem (${item.file.name}): ${err.message}`);
+  }
+}
+
+/* ============================================================
+   Miniatura leve sob demanda com <img loading="lazy">
+   ============================================================ */
+function createLazyThumbImage(item, altText = '') {
+  const img = document.createElement('img');
+  img.alt = altText;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+
+  let activeUrl = null;
+  const revoke = () => {
+    if (activeUrl) {
+      URL.revokeObjectURL(activeUrl);
+      activeUrl = null;
+    }
+  };
+
+  img.onload = revoke;
+  img.onerror = () => {
+    revoke();
+    const box = img.parentElement;
+    img.remove();
+    if (box && !$('.no-preview', box)) {
+      const none = document.createElement('div');
+      none.className = 'no-preview';
+      none.textContent = 'Sem prévia';
+      box.append(none);
+    }
+  };
+
+  if (item.source === 'gallery' && item.stagedRef) {
+    readStagedGalleryFile(item.stagedRef, {
+      name: item.file.name,
+      type: item.file.type,
+      lastModified: item.file.lastModified
+    })
+      .then(file => {
+        if (!file || !img.isConnected) return;
+        activeUrl = URL.createObjectURL(file);
+        img.src = activeUrl;
+      })
+      .catch(() => {
+        img.dispatchEvent(new Event('error'));
+      });
+  } else {
+    activeUrl = URL.createObjectURL(item.file);
+    img.src = activeUrl;
   }
 
-  throw new Error(`Falha ao ler o arquivo de origem (${item.file.name}): ${lastErr?.message || 'erro desconhecido'}`);
+  return img;
 }
 
 /* ============================================================
@@ -525,47 +576,6 @@ async function addPhotoToGroup(photoId, groupId, { askConfirm = true } = {}) {
   return true;
 }
 
-async function makeThumb(file) {
-  if (!window.createImageBitmap) return null;
-  try {
-    const bitmap = await createImageBitmap(file, { resizeWidth: 420, resizeQuality: 'medium' });
-    const canvas = document.createElement('canvas');
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    canvas.getContext('2d').drawImage(bitmap, 0, 0);
-    bitmap.close?.();
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.78));
-    canvas.width = canvas.height = 0;
-    return blob ? URL.createObjectURL(blob) : null;
-  } catch {
-    return null;
-  }
-}
-
-function setThumb(item) {
-  const card = $(`.photo[data-id="${item.id}"]`);
-  if (!card) return;
-  const box = $('.thumb', card);
-  if (!box) return;
-  box.classList.remove('loading');
-  if (item.thumb) {
-    let img = $('img', box);
-    if (!img) {
-      img = document.createElement('img');
-      img.alt = item.file.name;
-      img.decoding = 'async';
-      box.append(img);
-    }
-    img.src = item.thumb;
-    $('.no-preview', box)?.remove();
-  } else if (!$('.no-preview', box)) {
-    const none = document.createElement('div');
-    none.className = 'no-preview';
-    none.textContent = 'Sem prévia';
-    box.append(none);
-  }
-}
-
 function dateLine(item) {
   const formatted = formatExifDate(item.metadataDate);
   if (formatted) {
@@ -635,12 +645,8 @@ function renderGallery() {
         const cell = document.createElement('div');
         cell.className = 'group-mini-cell';
         const m = members[c];
-        if (m && m.thumb) {
-          const img = document.createElement('img');
-          img.src = m.thumb;
-          img.alt = '';
-          img.decoding = 'async';
-          cell.append(img);
+        if (m && browserPreviewable.has(m.format)) {
+          cell.append(createLazyThumbImage(m, ''));
         } else {
           cell.innerHTML =
             '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10.5" r="1.4"/><path d="m21 16-4.5-4.5L8 19"/></svg>';
@@ -691,14 +697,10 @@ function renderGallery() {
     card.dataset.id = item.id;
 
     const thumb = document.createElement('div');
-    thumb.className = 'thumb' + (item.thumb || item.thumbDone ? '' : ' loading');
-    if (item.thumb) {
-      const img = document.createElement('img');
-      img.src = item.thumb;
-      img.alt = item.file.name;
-      img.decoding = 'async';
-      thumb.append(img);
-    } else if (item.thumbDone) {
+    thumb.className = 'thumb';
+    if (browserPreviewable.has(item.format)) {
+      thumb.append(createLazyThumbImage(item, item.file.name));
+    } else {
       const none = document.createElement('div');
       none.className = 'no-preview';
       none.textContent = 'Sem prévia';
@@ -840,12 +842,8 @@ function renderGroupMembersList() {
 
     const thumb = document.createElement('div');
     thumb.className = 'group-order-thumb';
-    if (item.thumb) {
-      const img = document.createElement('img');
-      img.src = item.thumb;
-      img.alt = '';
-      img.decoding = 'async';
-      thumb.append(img);
+    if (browserPreviewable.has(item.format)) {
+      thumb.append(createLazyThumbImage(item, ''));
     }
 
     const name = document.createElement('span');
@@ -1187,7 +1185,7 @@ if (selRemoveBtn) {
     });
     if (!ok) return;
     const removedIds = new Set(chosen.map(x => x.id));
-    chosen.forEach(releaseItem);
+    await Promise.all(chosen.map(releaseItem));
     state.groups.forEach(g => {
       g.memberIds = g.memberIds.filter(id => !removedIds.has(id));
     });
@@ -1200,9 +1198,11 @@ if (selRemoveBtn) {
   };
 }
 
-function releaseItem(item) {
-  if (item.thumb) URL.revokeObjectURL(item.thumb);
-  item.sourceBytes = null;
+async function releaseItem(item) {
+  if (item.stagedRef) {
+    await removeStagedGalleryFile(item.stagedRef);
+    item.stagedRef = null;
+  }
 }
 
 enableReorder($('#gallery'), (orderIds, focusId) => {
@@ -1270,26 +1270,28 @@ if (sortEl) {
 
 /* ---- Visualizador ---- */
 let viewerUrl = null;
-function openViewer(id) {
+async function openViewer(id) {
   const item = state.items.find(x => x.id === id);
   const viewer = $('#viewer');
   if (!item || !viewer || typeof viewer.showModal !== 'function') return;
-  if (['heic', 'heif', 'tif', 'tiff'].includes(item.format)) {
+  if (!browserPreviewable.has(item.format)) {
     toast('Este formato não tem visualização no navegador.');
     return;
   }
-  const srcFile = item.sourceBytes
-    ? new File([item.sourceBytes], item.file.name, { type: item.file.type || 'image/jpeg', lastModified: item.file.lastModified })
-    : item.file;
-  viewerUrl = URL.createObjectURL(srcFile);
-  const img = $('#viewerImg');
-  const cap = $('#viewerCaption');
-  if (img) {
-    img.src = viewerUrl;
-    img.alt = item.file.name;
+  try {
+    const srcFile = await resolveReadableSourceFile(item);
+    viewerUrl = URL.createObjectURL(srcFile);
+    const img = $('#viewerImg');
+    const cap = $('#viewerCaption');
+    if (img) {
+      img.src = viewerUrl;
+      img.alt = item.file.name;
+    }
+    if (cap) cap.textContent = `${item.file.name} · ${dateLine(item).text}`;
+    viewer.showModal();
+  } catch (err) {
+    toast(friendlyError(err.message).text, 'error');
   }
-  if (cap) cap.textContent = `${item.file.name} · ${dateLine(item).text}`;
-  viewer.showModal();
 }
 
 const viewerClose = $('#viewerClose');
@@ -1306,7 +1308,7 @@ onEvent(viewerEl, 'close', () => {
 });
 
 /* ---- Importação ---- */
-async function addFiles(entries, handlesByKey = new Map()) {
+async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } = {}) {
   const newlyAdded = [];
 
   for (const entry of entries) {
@@ -1326,10 +1328,9 @@ async function addFiles(entries, handlesByKey = new Map()) {
     const item = {
       id: crypto.randomUUID(),
       file,
-      sourceBytes: null,
+      source,
+      stagedRef: null,
       format,
-      thumb: null,
-      thumbDone: false,
       relativePath,
       selected: false,
       metadataDate: null,
@@ -1354,28 +1355,28 @@ async function addFiles(entries, handlesByKey = new Map()) {
   renderGallery();
   updateChrome();
 
-  // Lê os bytes de todos os itens recém-selecionados logo de início para reduzir risco de perda em segundo plano
-  for (let i = 0; i < newlyAdded.length; i++) {
-    const item = newlyAdded[i];
-    loadProgress.set((i / newlyAdded.length) * 0.35, `Lendo ${i + 1} de ${newlyAdded.length} · ${item.file.name}`);
-    try {
-      await materializeSourceFile(item);
-    } catch (readErr) {
-      item.metadataError = readErr.message;
+  // Grava em disco privado apenas fotos vindas da galeria (evita perda após segundo plano sem estourar RAM)
+  if (source === 'gallery') {
+    for (let i = 0; i < newlyAdded.length; i++) {
+      const item = newlyAdded[i];
+      loadProgress.set((i / newlyAdded.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${newlyAdded.length} · ${item.file.name}`);
+      try {
+        item.stagedRef = await stageGalleryFile(item.id, item.file);
+      } catch (stageErr) {
+        item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
+      }
     }
   }
 
+  const baseFraction = source === 'gallery' ? 0.4 : 0;
+  const spanFraction = 1 - baseFraction;
+
   for (let n = 0; n < newlyAdded.length; n++) {
     const item = newlyAdded[n];
-    loadProgress.set(0.35 + (n / newlyAdded.length) * 0.65, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
-    let readableFile = item.file;
-    try {
-      readableFile = await materializeSourceFile(item);
-    } catch (readErr) {
-      item.metadataError = item.metadataError || readErr.message;
-    }
+    loadProgress.set(baseFraction + (n / newlyAdded.length) * spanFraction, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
 
     try {
+      const readableFile = await resolveReadableSourceFile(item);
       const meta = await readPhotoMetadata(readableFile);
       if (meta.date) {
         item.metadataDate = meta.date;
@@ -1396,8 +1397,7 @@ async function addFiles(entries, handlesByKey = new Map()) {
         item.metadataError = item.metadataError || err.message;
       }
     }
-    item.thumb = await makeThumb(readableFile);
-    item.thumbDone = true;
+
     const card = $(`.photo[data-id="${item.id}"]`);
     if (card) {
       const line = dateLine(item);
@@ -1407,8 +1407,6 @@ async function addFiles(entries, handlesByKey = new Map()) {
         dateEl.classList.toggle('missing', line.missing);
       }
     }
-    setThumb(item);
-    if (findGroupContainingItem(item.id)) renderGallery();
   }
 
   state.loading = false;
@@ -1442,7 +1440,7 @@ if (!isAndroid && 'showOpenFilePicker' in window) {
         for (const handle of handles) {
           entries.push({ file: await handle.getFile(), handle, relativePath: handle.name });
         }
-        await addFiles(entries);
+        await addFiles(entries, new Map(), { source: 'files' });
       } catch (err) {
         if (err.name !== 'AbortError') toast(`Não foi possível abrir o seletor: ${err.message}`, 'error');
       }
@@ -1451,15 +1449,15 @@ if (!isAndroid && 'showOpenFilePicker' in window) {
 }
 
 onEvent($('#files'), 'change', e => {
-  addFiles([...(e.target.files || [])]);
+  addFiles([...(e.target.files || [])], new Map(), { source: 'files' });
   e.target.value = '';
 });
 onEvent($('#galeria'), 'change', e => {
-  addFiles([...(e.target.files || [])]);
+  addFiles([...(e.target.files || [])], new Map(), { source: 'gallery' });
   e.target.value = '';
 });
 onEvent($('#folderFiles'), 'change', e => {
-  addFiles([...(e.target.files || [])]);
+  addFiles([...(e.target.files || [])], new Map(), { source: 'folder' });
   e.target.value = '';
 });
 
@@ -1476,7 +1474,7 @@ async function importDirectoryHandle(dirHandle) {
     }
   }
   await walk(dirHandle);
-  await addFiles(files);
+  await addFiles(files, new Map(), { source: 'folder' });
 }
 
 $$('.js-pick-folder').forEach(button => {
@@ -1804,11 +1802,8 @@ function renderReview() {
 
     const thumb = document.createElement('div');
     thumb.className = 'review-thumb';
-    if (item.thumb) {
-      const img = document.createElement('img');
-      img.src = item.thumb;
-      img.alt = '';
-      thumb.append(img);
+    if (browserPreviewable.has(item.format)) {
+      thumb.append(createLazyThumbImage(item, ''));
     }
 
     const info = document.createElement('div');
@@ -1939,7 +1934,7 @@ async function outputDirectoryFor(item) {
 const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExifStamp(date));
 
 async function saveCopyToDirectory(item, date, onStage) {
-  const sourceFile = await materializeSourceFile(item);
+  const sourceFile = await resolveReadableSourceFile(item);
   const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
   if (permission !== 'granted') {
     const requested = await destinationHandle.requestPermission({ mode: 'readwrite' });
@@ -1986,7 +1981,7 @@ async function saveCopyToDirectory(item, date, onStage) {
 }
 
 async function downloadCopy(item, date, onStage) {
-  const sourceFile = await materializeSourceFile(item);
+  const sourceFile = await resolveReadableSourceFile(item);
   const result = await writePhotoDate(sourceFile, date, onStage);
   onStage('save');
   const url = URL.createObjectURL(result.file);
@@ -2046,7 +2041,7 @@ async function exportReplace(results) {
         const permission = await item.handle.requestPermission({ mode: 'readwrite' });
         if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
       }
-      const sourceFile = await materializeSourceFile(item);
+      const sourceFile = await resolveReadableSourceFile(item);
       backup = await sourceFile.arrayBuffer();
       const result = await writePhotoDate(sourceFile, date, stage =>
         saveProgress.set(
@@ -2063,7 +2058,6 @@ async function exportReplace(results) {
         throw new Error('A verificação após substituição não confirmou a data.');
       }
       item.file = reread;
-      item.sourceBytes = await reread.arrayBuffer();
       item.metadataDate = check.date;
       item.dateFromName = false;
       results.push({ ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
@@ -2129,17 +2123,6 @@ async function startExport() {
 }
 
 /* ---- Resultado ---- */
-function formatFailureReason(rawError) {
-  const text = String(rawError || '');
-  if (text.includes('Falha ao ler o arquivo de origem') || text.includes('could not be read')) {
-    return {
-      text: 'Não foi possível ler a foto original após o navegador ficar em segundo plano.',
-      tip: 'Selecione a foto novamente pela galeria ou por “Escolher fotos” e conclua o salvamento sem deixar o navegador em segundo plano.'
-    };
-  }
-  return friendlyError(text);
-}
-
 function renderResult() {
   const { list, mode, destination } = state.results;
   const okList = list.filter(r => r.ok);
@@ -2198,7 +2181,7 @@ function renderResult() {
     const ul = document.createElement('ul');
     ul.className = 'result-list';
     for (const r of failList) {
-      const f = formatFailureReason(r.error);
+      const f = friendlyError(r.error);
       const li = document.createElement('li');
       li.className = 'fail';
       li.innerHTML = '<div class="r-name"></div><div class="r-sub"></div>';
@@ -2242,7 +2225,7 @@ function downloadReport() {
     r.newDate,
     r.confirmed,
     r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
-    r.ok ? '' : formatFailureReason(r.error).text + ' | ' + r.error
+    r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
   ]);
   const blob = new Blob([toCsv(headers, rows)], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -2253,8 +2236,8 @@ function downloadReport() {
   setTimeout(() => URL.revokeObjectURL(url), 8000);
 }
 
-function resetSession() {
-  state.items.forEach(releaseItem);
+async function resetSession() {
+  await clearAllStagedGalleryFiles();
   state.items = [];
   state.groups = [];
   state.entries = [];
@@ -2275,6 +2258,7 @@ function resetSession() {
    ============================================================ */
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   onEvent(window, 'load', () => {
+    clearAllStagedGalleryFiles().catch(() => {});
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}service-worker.js`, { scope: import.meta.env.BASE_URL })
       .catch(() => {});
