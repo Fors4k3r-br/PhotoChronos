@@ -198,15 +198,6 @@
         </label>
       </div>
 
-      <div id="copyDestination" class="card destination">
-        <div class="dest-head">
-          <div>
-            <strong>Pasta de destino</strong>
-            <p id="destinationLabel" class="muted">Nenhuma pasta escolhida. As cópias serão baixadas pelo navegador, uma a uma.</p>
-          </div>
-        </div>
-        <button type="button" id="chooseDestinationBtn" class="btn secondary">Escolher pasta</button>
-      </div>
       <details id="namingOptions" class="card naming-options">
         <summary>
           <span><strong>Nome dos arquivos</strong><small class="muted">Defina como as cópias serão nomeadas</small></span>
@@ -225,10 +216,36 @@
             <span>Modelo do nome</span>
             <input id="namingPattern" type="text" maxlength="200" value="{original}_datada" autocomplete="off" spellcheck="false">
           </label>
-          <p class="muted small-note">Campos disponíveis: <code>{original}</code>, <code>{data}</code>, <code>{hora}</code>, <code>{ano}</code>, <code>{mes}</code>, <code>{dia}</code>, <code>{n}</code> e <code>{antes}</code>.</p>
+          <div class="token-bar">
+            <span class="muted small-note">Campos disponíveis (clique para inserir):</span>
+            <div id="namingTokens" class="token-chips" role="group" aria-label="Campos disponíveis para o modelo do nome">
+              <button type="button" class="token-chip" data-token="{original}">{original}</button>
+              <button type="button" class="token-chip" data-token="{data}">{data}</button>
+              <button type="button" class="token-chip" data-token="{hora}">{hora}</button>
+              <button type="button" class="token-chip" data-token="{ano}">{ano}</button>
+              <button type="button" class="token-chip" data-token="{mes}">{mes}</button>
+              <button type="button" class="token-chip" data-token="{dia}">{dia}</button>
+              <button type="button" class="token-chip" data-token="{n}">{n}</button>
+              <button type="button" class="token-chip" data-token="{antes}">{antes}</button>
+            </div>
+          </div>
           <div class="field-row">
-            <label class="field"><span>Número inicial</span><input id="namingSeqStart" type="number" min="0" max="999999" value="1"></label>
-            <label class="field"><span>Dígitos da sequência</span><input id="namingSeqDigits" type="number" min="1" max="8" value="3"></label>
+            <div class="field">
+              <label for="namingSeqStart">Número inicial</label>
+              <div class="stepper-input">
+                <button type="button" class="step-num-btn" data-target="namingSeqStart" data-dir="-1" aria-label="Diminuir número inicial">−</button>
+                <input id="namingSeqStart" type="number" min="0" max="999999" value="1" inputmode="numeric">
+                <button type="button" class="step-num-btn" data-target="namingSeqStart" data-dir="1" aria-label="Aumentar número inicial">+</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="namingSeqDigits">Quantidade de digito da sequência</label>
+              <div class="stepper-input">
+                <button type="button" class="step-num-btn" data-target="namingSeqDigits" data-dir="-1" aria-label="Diminuir quantidade de digito da sequência">−</button>
+                <input id="namingSeqDigits" type="number" min="1" max="8" value="3" inputmode="numeric">
+                <button type="button" class="step-num-btn" data-target="namingSeqDigits" data-dir="1" aria-label="Aumentar quantidade de digito da sequência">+</button>
+              </div>
+            </div>
           </div>
           <label class="field">
             <span>Extensão dos arquivos</span>
@@ -255,6 +272,16 @@
           <p id="namingPreview" class="naming-preview" aria-live="polite">Prévia: —</p>
         </div>
       </details>
+
+      <div id="copyDestination" class="card destination">
+        <div class="dest-head">
+          <div>
+            <strong>Pasta de destino</strong>
+            <p id="destinationLabel" class="muted">Nenhuma pasta escolhida. As cópias serão baixadas pelo navegador, uma a uma.</p>
+          </div>
+        </div>
+        <button type="button" id="chooseDestinationBtn" class="btn secondary">Escolher pasta</button>
+      </div>
     </div>
   </section>
 
