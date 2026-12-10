@@ -48,7 +48,13 @@ jobs:
       - name: Instalar dependências npm e Capacitor Android
         run: |
           npm install
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          # Instalar todos os pacotes usados no build Android em uma única operação.
+          # Uma segunda instalação --no-save poderia remover o Capacitor CLI instalado antes.
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets sharp
+          test -x node_modules/.bin/cap || {
+            echo "ERRO: executável local do Capacitor CLI não foi instalado (node_modules/.bin/cap)."
+            exit 1
+          }
 
       - name: Validar sintaxe e compilar aplicação web (dist)
         run: |
@@ -57,11 +63,10 @@ jobs:
 
       - name: Gerar projeto Android (Capacitor)
         run: |
-          npx cap add android
+          ./node_modules/.bin/cap add android
 
       - name: Gerar ícones e tela de abertura nativos do PhotoChronos
         run: |
-          npm install --no-save @capacitor/assets sharp
           rm -rf resources
           mkdir -p resources
 
@@ -99,7 +104,8 @@ jobs:
           NODE
 
           BEFORE_HASH=$(sha256sum android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png | awk '{print $1}')
-          npx @capacitor/assets generate --android --assetPath resources \
+          CAP_ASSETS_BIN=$(node -e "const pkg = require('./node_modules/@capacitor/assets/package.json'); const bin = typeof pkg.bin === 'string' ? pkg.bin : Object.values(pkg.bin || {})[0]; console.log(require('path').join('node_modules/@capacitor/assets', bin));")
+          node "$CAP_ASSETS_BIN" generate --android --assetPath resources \
             --iconBackgroundColor '#172033' \
             --iconBackgroundColorDark '#0d1420' \
             --splashBackgroundColor '#172033' \
@@ -254,7 +260,7 @@ jobs:
 
       - name: Sincronizar assets e plugins Capacitor no Android
         run: |
-          npx cap sync android
+          ./node_modules/.bin/cap sync android
       - name: Compilar APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
