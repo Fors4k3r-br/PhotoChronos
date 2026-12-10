@@ -1,9 +1,7 @@
 import { isJpegName, readJpegDates, patchJpegDates } from './jpegExif.js';
+import { readPngMetadataFast, readWebpMetadataFast } from './imageMetaFast.js';
 
-// Todas as chamadas ao ExifTool passam por uma fila (uma por vez). O worker é reaproveitado
-// por algumas fotos (evita baixar/compilar o WASM de 27 MB a cada operação) e é recriado
-// após qualquer erro ou travamento, para nunca reutilizar uma instância corrompida.
-const STALL_MS = 90000; // sem nenhuma atividade do worker
+const STALL_MS = 90000;
 const MAX_OPS_PER_WORKER = 6;
 let queue = Promise.resolve();
 let worker = null;
@@ -78,7 +76,6 @@ function runExif(payload) {
     try {
       return await runInWorker(payload);
     } catch (first) {
-      // Uma nova tentativa, já com worker e instância limpos.
       return await runInWorker(payload).catch(() => {
         throw first;
       });
@@ -95,7 +92,13 @@ export function extensionOf(name) {
 }
 
 export function isSupportedImage(file) {
-  return SUPPORTED.has(extensionOf(file.name));
+  const format = extensionOf(file.name);
+  if (SUPPORTED.has(format)) return true;
+  if (file.type && file.type.toLowerCase().startsWith('image/')) {
+    const sub = file.type.slice('image/'.length).toLowerCase();
+    return SUPPORTED.has(sub === 'jpeg' ? 'jpg' : sub);
+  }
+  return false;
 }
 
 function normalizeWasmError(err) {
@@ -132,14 +135,40 @@ export async function readPhotoMetadata(file) {
     throw new Error(`Formato não suportado: ${file.name}`);
   }
 
-  // JPEG usa primeiro o leitor leve. O ExifTool só entra quando o bloco está
-  // incompleto/fora do padrão ou quando a leitura rápida não encontra uma data.
+  const ext = extensionOf(file.name);
   let fastError = '';
-  if (isJpegName(file.name)) {
+
+  if (isJpegName(file.name) || file.type === 'image/jpeg') {
     try {
       const fast = await readJpegDates(file);
       if (fast.date) return fast;
       fastError = 'nenhum campo de data foi encontrado na leitura rápida';
+    } catch (err) {
+      fastError = err?.message || String(err);
+    }
+  }
+
+  if (ext === 'png' || file.type === 'image/png') {
+    try {
+      const pngFast = await readPngMetadataFast(file);
+      if (pngFast.date) return { tags: pngFast.tags, date: pngFast.date };
+      if (pngFast.scannedAll && !pngFast.sawMetaChunk) {
+        return { tags: pngFast.tags, date: null };
+      }
+      fastError = 'PNG sem data nos chunks iniciais; consultando ExifTool';
+    } catch (err) {
+      fastError = err?.message || String(err);
+    }
+  }
+
+  if (ext === 'webp' || file.type === 'image/webp') {
+    try {
+      const webpFast = await readWebpMetadataFast(file);
+      if (webpFast.date) return { tags: webpFast.tags, date: webpFast.date };
+      if (webpFast.scannedAll) {
+        return { tags: webpFast.tags, date: null };
+      }
+      fastError = 'WEBP sem data nos chunks iniciais; consultando ExifTool';
     } catch (err) {
       fastError = err?.message || String(err);
     }
@@ -177,7 +206,16 @@ function toExifDate(date) {
   return `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export async function writePhotoDate(file, date, onStage = () => {}) {
+function verifyAllThreeExifFields(tags, stamp) {
+  if (!tags || typeof tags !== 'object') return false;
+  const norm = v => String(v || '').trim().replaceAll('-', ':');
+  const dto = norm(tags['EXIF:DateTimeOriginal'] || tags['DateTimeOriginal']);
+  const dtd = norm(tags['EXIF:DateTimeDigitized'] || tags['DateTimeDigitized'] || tags['EXIF:CreateDate'] || tags['CreateDate']);
+  const dt = norm(tags['IFD0:ModifyDate'] || tags['ModifyDate']);
+  return dto.startsWith(stamp) && dtd.startsWith(stamp) && dt.startsWith(stamp);
+}
+
+export async function writePhotoDate(file, date, onStage = () => {}, { preserveLastModified = false } = {}) {
   if (!isSupportedImage(file)) {
     throw new Error(`Formato não suportado: ${file.name}`);
   }
@@ -186,23 +224,27 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
   }
   const stamp = toExifDate(date);
   const xmpStamp = `${stamp.slice(0, 10).replaceAll(':', '-')}T${stamp.slice(11)}`;
+  const targetLastModified =
+    preserveLastModified && Number.isFinite(file.lastModified) && file.lastModified > 0
+      ? file.lastModified
+      : date.getTime();
 
   const tzMinutes = -date.getTimezoneOffset();
   const tzAbs = Math.abs(tzMinutes);
   const offsetText = `${tzMinutes < 0 ? '-' : '+'}${String(Math.floor(tzAbs / 60)).padStart(2, '0')}:${String(tzAbs % 60).padStart(2, '0')}`;
   let fastError = '';
-  if (isJpegName(file.name)) {
+  if (isJpegName(file.name) || file.type === 'image/jpeg') {
     try {
       onStage('write');
       const patched = await patchJpegDates(file, stamp, xmpStamp, file.type || mimeFor(file.name), offsetText);
       if (patched) {
         onStage('verify');
         const check = await readJpegDates(patched);
-        if (check.date && String(check.date).startsWith(stamp)) {
-          const modified = new File([patched], file.name, { type: patched.type, lastModified: date.getTime() });
+        if (verifyAllThreeExifFields(check.tags, stamp)) {
+          const modified = new File([patched], file.name, { type: patched.type, lastModified: targetLastModified });
           return { file: modified, date: stamp, warnings: '' };
         }
-        fastError = 'a verificação da data gravada falhou';
+        fastError = 'a verificação dos 3 campos EXIF (DateTimeOriginal, DateTimeDigitized, DateTime) falhou';
       } else {
         fastError = 'bloco EXIF sem espaço para as datas';
       }
@@ -217,7 +259,10 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
       op: 'write',
       file,
       tags: {
-        AllDates: stamp,
+        DateTimeOriginal: stamp,
+        DateTimeDigitized: stamp,
+        CreateDate: stamp,
+        ModifyDate: stamp,
         'XMP:DateCreated': xmpStamp,
         'XMP:CreateDate': xmpStamp,
         'XMP:ModifyDate': xmpStamp
@@ -229,7 +274,7 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
     const bytes = result.data instanceof Uint8Array ? result.data : new Uint8Array(result.data);
     const modified = new File([bytes], file.name, {
       type: file.type || mimeFor(file.name),
-      lastModified: date.getTime()
+      lastModified: targetLastModified
     });
     onStage('verify');
     const check = await readPhotoMetadata(modified);
@@ -242,7 +287,9 @@ export async function writePhotoDate(file, date, onStage = () => {}) {
     }
     return { file: modified, date: stamp, warnings: result.warnings || '' };
   } catch (err) {
-    throw normalizeWasmError(err);
+    const error = normalizeWasmError(err);
+    if (fastError) error.message += ` (gravação direta JPEG: ${fastError})`;
+    throw error;
   }
 }
 

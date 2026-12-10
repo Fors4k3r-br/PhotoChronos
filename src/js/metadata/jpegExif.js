@@ -3,7 +3,7 @@
 // lugar: nada é recomprimido e o restante do arquivo (miniatura, MakerNote, pixels) fica
 // idêntico. A leitura rápida cobre 192 KB; se os segmentos não couberem, o ExifTool assume.
 
-const HEAD_BYTES = 196608; // 192 KB: EXIF e XMP ficam no início do arquivo
+const HEAD_BYTES = 524288; // 512 KB: cobre blocos ICC/APP extensos antes do EXIF sem recompressão
 const XMP_HEADER = 'http://ns.adobe.com/xap/1.0/\0';
 const TAG = {
   ModifyDate: 0x0132,
