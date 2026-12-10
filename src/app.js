@@ -34,6 +34,7 @@ const browserPreviewable = new Set(['jpg', 'jpeg', 'png', 'webp']);
 const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
 const isAndroid = /Android/i.test(navigator.userAgent);
+if (window.Capacitor?.isNativePlatform?.() && window.Capacitor?.getPlatform?.() === 'android') document.documentElement.classList.add('capacitor-android');
 
 function isSupportedImageFile(file) {
   const format = ext(file.name);
@@ -48,7 +49,7 @@ function isSupportedImageFile(file) {
 const INFO_MESSAGES = {
   pickFiles: 'Escolher fotos: abre o seletor de arquivos do aparelho e adiciona apenas fotos compatíveis.',
   pickGallery: 'Escolher da galeria: abre o seletor de imagens da galeria do aparelho para importar fotos rapidamente.',
-  pickFolder: 'Escolher pasta: importa fotos de uma pasta (e subpastas) e permite substituir originais quando houver permissão de gravação.'
+  pickFolder: 'Escolher pasta: importa fotos da pasta selecionada. No Android, usa o seletor nativo de pastas.'
 };
 
 function defaultDateParts() {
@@ -448,50 +449,60 @@ async function resolveReadableSourceFile(item) {
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
   img.alt = altText;
-  img.loading = 'lazy';
+  // A grade é pequena e as imagens são miniaturas: carregamento eager evita
+  // falhas/reaparições do lazy loader dentro do WebView Android ao reconstruir cards.
+  img.loading = 'eager';
   img.decoding = 'async';
-
-  let activeUrl = null;
-  const revoke = () => {
-    if (activeUrl) {
-      URL.revokeObjectURL(activeUrl);
-      activeUrl = null;
-    }
-  };
-
-  img.onload = revoke;
   img.onerror = () => {
-    revoke();
     const box = img.parentElement;
     img.remove();
     if (box && !$('.no-preview', box)) {
       const none = document.createElement('div');
       none.className = 'no-preview';
-      none.textContent = 'Sem prévia';
+      none.textContent = 'Prévia indisponível';
       box.append(none);
     }
   };
 
-  if (item.source === 'gallery' && item.stagedRef) {
+  const applyFile = file => {
+    if (!file) return;
+    if (!item.thumbnailUrl) {
+      item.thumbnailUrl = URL.createObjectURL(file);
+      item.thumbnailFile = file;
+    }
+    img.src = item.thumbnailUrl;
+  };
+
+  if (item.thumbnailUrl) {
+    img.src = item.thumbnailUrl;
+  } else if (item.source === 'gallery' && item.stagedRef) {
     readStagedGalleryFile(item.stagedRef, {
       name: item.file.name,
       type: item.file.type,
       lastModified: item.file.lastModified
-    })
-      .then(file => {
-        if (!file || !img.isConnected) return;
-        activeUrl = URL.createObjectURL(file);
-        img.src = activeUrl;
-      })
-      .catch(() => {
-        img.dispatchEvent(new Event('error'));
-      });
+    }).then(applyFile).catch(() => {
+      if (!img.isConnected) return;
+      const box = img.parentElement;
+      img.remove();
+      if (box && !$('.no-preview', box)) {
+        const none = document.createElement('div');
+        none.className = 'no-preview';
+        none.textContent = 'Prévia indisponível';
+        box.append(none);
+      }
+    });
   } else {
-    activeUrl = URL.createObjectURL(item.file);
-    img.src = activeUrl;
+    applyFile(item.file);
   }
-
   return img;
+}
+
+function releaseThumbnail(item) {
+  if (item?.thumbnailUrl) {
+    URL.revokeObjectURL(item.thumbnailUrl);
+    item.thumbnailUrl = null;
+    item.thumbnailFile = null;
+  }
 }
 
 /* ============================================================
@@ -1253,6 +1264,7 @@ if (selRemoveBtn) {
 }
 
 async function releaseItem(item) {
+  releaseThumbnail(item);
   if (item.stagedRef) {
     await removeStagedGalleryFile(item.stagedRef);
     item.stagedRef = null;
@@ -1394,7 +1406,8 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } 
       metadataDate: null,
       dateFromName: false,
       metadataError: null,
-      handle: handle || null
+      handle: handle || entry.handle || null,
+      safUri: entry.safUri || null
     };
     state.items.push(item);
     state.entries.push({ kind: 'photo', id: item.id });
@@ -1535,10 +1548,49 @@ async function importDirectoryHandle(dirHandle) {
   await addFiles(files, new Map(), { source: 'folder' });
 }
 
+async function importSafDirectory() {
+  const bridge = getSafBridge();
+  if (!bridge?.pickDirectory || !bridge?.listFiles || !bridge?.readFileBase64) {
+    throw new Error('O seletor de pastas SAF não está disponível nesta versão do APK.');
+  }
+  const picked = await bridge.pickDirectory();
+  if (!picked?.uri) return;
+  const listing = await bridge.listFiles({ treeUri: picked.uri, recursive: false });
+  const files = listing?.files || [];
+  if (!files.length) {
+    toast('Nenhuma foto compatível encontrada diretamente nesta pasta.', 'error');
+    return;
+  }
+  const entries = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      const source = files[i];
+      loadProgress.set(i / files.length, `Lendo ${i + 1} de ${files.length} · ${source.name}`);
+      const result = await bridge.readFileBase64({ uri: source.uri });
+      if (!result?.base64) continue;
+      const binary = atob(result.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+      const file = new File([bytes], source.name, {
+        type: source.mimeType || 'application/octet-stream',
+        lastModified: Number(source.lastModified || 0)
+      });
+      entries.push({ file, relativePath: source.relativePath || source.name, safUri: source.uri });
+    }
+  } catch (error) {
+    loadProgress.hide();
+    throw error;
+  }
+  if (entries.length) await addFiles(entries, new Map(), { source: 'folder' });
+}
+
 $$('.js-pick-folder').forEach(button => {
   button.onclick = async () => {
     try {
-      if ('showDirectoryPicker' in window) {
+      const caps = describeFileAccessCapabilities();
+      if (caps.androidSaf) {
+        await importSafDirectory();
+      } else if ('showDirectoryPicker' in window) {
         await importDirectoryHandle(await window.showDirectoryPicker({ mode: 'read' }));
       } else {
         $('#folderFiles')?.click();
@@ -2419,6 +2471,7 @@ async function exportReplace(results) {
       if (!confirmsDate(check.date, date)) {
         throw new Error('A verificação após substituição não confirmou a data.');
       }
+      releaseThumbnail(item);
       item.file = reread;
       item.metadataDate = check.date;
       item.dateFromName = false;
@@ -2609,6 +2662,7 @@ function downloadReport() {
 async function resetSession() {
   await clearAllStagedGalleryFiles();
   const defs = defaultDateParts();
+  state.items.forEach(releaseThumbnail);
   state.items = [];
   state.groups = [];
   state.entries = [];

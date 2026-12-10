@@ -199,6 +199,18 @@ button, input, select { font: inherit; color: inherit; }
 .stepper li.active button { color: var(--text); }
 .stepper li.done .dot { background: var(--primary-weak); border-color: var(--primary); color: var(--primary); }
 .stepper button:disabled { cursor: default; opacity: 0.7; }
+.progress-dock {
+  position: sticky;
+  top: 74px;
+  z-index: 19;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 16px;
+  pointer-events: none;
+}
+.progress-dock .progress { pointer-events: auto; margin: 0 0 10px; padding: 12px 14px; }
+.progress-dock .progress-track { height: 8px; }
+.progress-dock .small-note { margin: 7px 0 0; }
 
 /* ===== Layout ===== */
 main { max-width: 760px; margin: 0 auto; padding: 18px 16px calc(var(--bar-h) + 40px + var(--safe-bottom)); }
@@ -530,10 +542,10 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 .action-bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: var(--surface);
   border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.08);
-  padding: 12px 16px calc(12px + var(--safe-bottom));
+  padding: 8px 14px calc(8px + var(--safe-bottom));
 }
-.action-inner { max-width: 760px; margin: 0 auto; display: flex; gap: 12px; }
-.action-inner .btn { min-height: 52px; font-size: 1rem; }
+.action-inner { max-width: 760px; margin: 0 auto; display: flex; gap: 10px; }
+.action-inner .btn { min-height: 48px; font-size: 0.96rem; }
 #backBtn { flex: 0 0 34%; }
 #nextBtn { flex: 1; }
 #backBtn[hidden] { display: none !important; }
@@ -699,3 +711,8 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
   margin-top: 2px;
   flex: 0 0 auto;
 }
+
+/* No APK, a área segura inferior é fornecida pelo Android; evita somar espaçamentos. */
+html.capacitor-android { --safe-bottom: 0px; --bar-h: 62px; }
+html.capacitor-android .action-bar { padding: 7px 12px 7px; }
+html.capacitor-android .action-inner .btn { min-height: 46px; }

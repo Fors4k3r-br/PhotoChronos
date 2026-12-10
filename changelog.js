@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.20';
-export const APP_BUILD = 20;
+export const APP_VERSION = '0.6.21';
+export const APP_BUILD = 21;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.21',
+    build: 21,
+    date: '2026-12-10',
+    changes: [
+      'Implementa seleção de pastas de origem e destino no APK Android pelo Storage Access Framework (SAF).',
+      'Mantém URLs das miniaturas estáveis durante a organização e evita recarregamentos lazy instáveis no WebView.',
+      'Posiciona as barras de carregamento e revisão imediatamente abaixo das abas e compacta a barra inferior no APK.'
+    ]
+  },
   {
     version: '0.6.20',
     build: 20,

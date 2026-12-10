@@ -1,6 +1,8 @@
 package br.com.photochronos.saf;
 
 import android.content.ContentResolver;
+import android.app.Activity;
+import androidx.activity.result.ActivityResult;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -12,6 +14,7 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
@@ -19,6 +22,91 @@ import java.io.InputStream;
 
 @CapacitorPlugin(name = "PhotoChronosSAF")
 public class PhotoChronosSAFPlugin extends Plugin {
+
+
+    @PluginMethod
+    public void pickDirectory(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        startActivityForResult(call, intent, "directoryPickerResult");
+    }
+
+    @ActivityCallback
+    private void directoryPickerResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null
+            || result.getData().getData() == null) {
+            call.resolve();
+            return;
+        }
+        Intent data = result.getData();
+        Uri treeUri = data.getData();
+        int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        try {
+            getContext().getContentResolver().takePersistableUriPermission(treeUri, flags);
+        } catch (SecurityException ignored) {
+            // Alguns provedores não oferecem permissão persistente; a permissão desta sessão ainda pode valer.
+        }
+        DocumentFile directory = DocumentFile.fromTreeUri(getContext(), treeUri);
+        JSObject ret = new JSObject();
+        ret.put("uri", treeUri.toString());
+        ret.put("name", directory != null && directory.getName() != null ? directory.getName() : "Pasta escolhida");
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void listFiles(PluginCall call) {
+        String treeUriStr = call.getString("treeUri");
+        boolean recursive = call.getBoolean("recursive", false);
+        if (treeUriStr == null || treeUriStr.isEmpty()) {
+            call.reject("URI da pasta ausente");
+            return;
+        }
+        try {
+            DocumentFile root = DocumentFile.fromTreeUri(getContext(), Uri.parse(treeUriStr));
+            if (root == null || !root.canRead()) {
+                call.reject("Não foi possível ler a pasta selecionada");
+                return;
+            }
+            JSObject ret = new JSObject();
+            com.getcapacitor.JSArray files = new com.getcapacitor.JSArray();
+            collectTreeFiles(root, "", recursive, files);
+            ret.put("files", files);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Erro ao listar arquivos da pasta SAF: " + e.getMessage(), e);
+        }
+    }
+
+    private void collectTreeFiles(DocumentFile directory, String prefix, boolean recursive,
+                                  com.getcapacitor.JSArray output) throws Exception {
+        for (DocumentFile child : directory.listFiles()) {
+            String name = child.getName() != null ? child.getName() : "";
+            if (child.isDirectory()) {
+                if (recursive) collectTreeFiles(child, prefix.isEmpty() ? name : prefix + "/" + name, true, output);
+                continue;
+            }
+            if (!child.isFile() || !isSupportedPhotoName(name)) continue;
+            JSObject row = new JSObject();
+            row.put("uri", child.getUri().toString());
+            row.put("name", name);
+            row.put("relativePath", prefix.isEmpty() ? name : prefix + "/" + name);
+            row.put("size", child.length());
+            row.put("lastModified", child.lastModified());
+            row.put("mimeType", child.getType() != null ? child.getType() : "application/octet-stream");
+            output.put(row);
+        }
+    }
+
+    private boolean isSupportedPhotoName(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png")
+            || lower.endsWith(".heic") || lower.endsWith(".heif") || lower.endsWith(".tif")
+            || lower.endsWith(".tiff") || lower.endsWith(".webp");
+    }
 
     @PluginMethod
     public void ensureWritePermission(PluginCall call) {
@@ -32,6 +120,13 @@ public class PhotoChronosSAFPlugin extends Plugin {
             int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
             getContext().getContentResolver().takePersistableUriPermission(uri, flags);
         } catch (SecurityException ignored) {
+        }
+        if (DocumentsContract.isTreeUri(uri)) {
+            DocumentFile tree = DocumentFile.fromTreeUri(getContext(), uri);
+            JSObject ret = new JSObject();
+            ret.put("granted", tree != null && tree.canWrite());
+            call.resolve(ret);
+            return;
         }
         try (ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(uri, "rw")) {
             JSObject ret = new JSObject();

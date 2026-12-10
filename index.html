@@ -66,6 +66,18 @@
   </ol>
 </nav>
 
+<div id="progressDock" class="progress-dock" aria-live="polite">
+  <div id="loadProgress" class="card progress" hidden>
+    <div class="progress-head"><span class="label">Carregando…</span><strong class="pct">0%</strong></div>
+    <div class="progress-track"><div class="bar"></div></div>
+  </div>
+  <div id="saveProgress" class="card progress" hidden>
+    <div class="progress-head"><span class="label">Processando…</span><strong class="pct">0%</strong></div>
+    <div class="progress-track"><div class="bar"></div></div>
+    <p class="muted small-note">Mantenha esta tela aberta até o fim.</p>
+  </div>
+</div>
+
 <main>
 
   <!-- ETAPA 1 · FOTOS -->
@@ -92,10 +104,6 @@
       </div>
     </div>
 
-    <div id="loadProgress" class="card progress" hidden aria-live="polite">
-      <div class="progress-head"><span class="label">Carregando…</span><strong class="pct">0%</strong></div>
-      <div class="progress-track"><div class="bar"></div></div>
-    </div>
 
     <div id="listArea" hidden>
       <div id="listToolbar" class="list-toolbar">
@@ -303,11 +311,6 @@
     <div id="reviewNotice" class="notice" hidden></div>
     <ul id="reviewList" class="review-list"></ul>
 
-    <div id="saveProgress" class="card progress" hidden aria-live="polite">
-      <div class="progress-head"><span class="label">Processando…</span><strong class="pct">0%</strong></div>
-      <div class="progress-track"><div class="bar"></div></div>
-      <p class="muted small-note">Mantenha esta tela aberta até o fim.</p>
-    </div>
     <div id="resultCard" class="card result" hidden aria-live="polite"></div>
   </section>
 
