@@ -684,3 +684,18 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  margin-top: 2px;
+  flex: 0 0 auto;
+}
