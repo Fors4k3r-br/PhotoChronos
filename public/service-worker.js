@@ -1,46 +1,30 @@
-import { APP_VERSION, APP_BUILD } from './changelog.js';
+const SHELL_CACHE = 'photochronos-shell';
+const ASSET_CACHE = 'photochronos-assets';
 
-const CACHE_PREFIX = 'photochronos-shell-v';
-const SHELL_CACHE = `${CACHE_PREFIX}${APP_BUILD ?? APP_VERSION}`;
-const DATA_CACHE = 'photochronos-data-v1';
+const SCOPE = new URL(self.registration.scope);
+const BASE_PATH = SCOPE.pathname.endsWith('/') ? SCOPE.pathname : `${SCOPE.pathname}/`;
 
-const ESSENTIAL_ASSETS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './changelog.js'
-];
-
-const OPTIONAL_ASSETS = [
-  './icon-192.png',
-  './icon-512.png'
-];
-
-async function cacheIndividually(cache, urls) {
-  await Promise.allSettled(
-    urls.map(async url => {
-      try {
-        const req = new Request(url, { cache: 'reload' });
-        const res = await fetch(req);
-        if (res.ok) {
-          await cache.put(req, res);
-        }
-      } catch {
-        // Ignora falha individual em recurso opcional para não abortar a instalação
-      }
-    })
+function isNetworkFirstPath(pathname) {
+  return (
+    pathname === BASE_PATH ||
+    pathname === `${BASE_PATH}index.html` ||
+    pathname === `${BASE_PATH}changelog.js` ||
+    pathname === `${BASE_PATH}service-worker.js` ||
+    pathname.endsWith('/index.html') ||
+    pathname.endsWith('/changelog.js') ||
+    pathname.endsWith('/service-worker.js')
   );
 }
 
+function isCacheableAsset(url) {
+  if (url.origin !== self.location.origin) return false;
+  if (!url.pathname.startsWith(BASE_PATH)) return false;
+  if (isNetworkFirstPath(url.pathname)) return false;
+  return /\.(?:js|css|svg|png|jpg|jpeg|webp|ico|woff2?|wasm)$/i.test(url.pathname);
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(
-    (async () => {
-      const cache = await caches.open(SHELL_CACHE);
-      await cache.addAll(ESSENTIAL_ASSETS);
-      await cacheIndividually(cache, OPTIONAL_ASSETS);
-      await self.skipWaiting();
-    })()
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', event => {
@@ -49,7 +33,7 @@ self.addEventListener('activate', event => {
       const keys = await caches.keys();
       await Promise.all(
         keys
-          .filter(k => k.startsWith(CACHE_PREFIX) && k !== SHELL_CACHE)
+          .filter(k => k !== SHELL_CACHE && k !== ASSET_CACHE)
           .map(k => caches.delete(k))
       );
       await self.clients.claim();
@@ -58,58 +42,44 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  const { request } = event;
-  if (request.method !== 'GET') return;
+  const req = event.request;
+  if (req.method !== 'GET') return;
 
-  const url = new URL(request.url);
+  const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Dados JSON em segundo plano sem bloquear ou disparar alertas
-  if (url.pathname.endsWith('.json')) {
+  if (req.mode === 'navigate' || isNetworkFirstPath(url.pathname)) {
     event.respondWith(
-      caches.open(DATA_CACHE).then(async cache => {
-        const cached = await cache.match(request);
-        const networkPromise = fetch(request)
-          .then(res => {
-            if (res.ok) cache.put(request, res.clone());
-            return res;
-          })
-          .catch(() => null);
-        return cached || (await networkPromise) || new Response('{}', { status: 503 });
-      })
+      (async () => {
+        try {
+          const fresh = await fetch(new Request(req, { cache: 'no-store' }));
+          if (fresh && fresh.ok && req.mode === 'navigate') {
+            const cache = await caches.open(SHELL_CACHE);
+            cache.put(req, fresh.clone()).catch(() => {});
+          }
+          return fresh;
+        } catch {
+          const cached = await caches.match(req);
+          if (cached) return cached;
+          throw new Error('Offline e sem cache disponível para a página inicial.');
+        }
+      })()
     );
     return;
   }
 
-  // Navegação: network-first com fallback para index.html em cache
-  if (request.mode === 'navigate') {
+  if (isCacheableAsset(url)) {
     event.respondWith(
-      fetch(request)
-        .then(async res => {
-          if (res.ok) {
-            const cache = await caches.open(SHELL_CACHE);
-            cache.put('./index.html', res.clone());
-          }
-          return res;
-        })
-        .catch(async () => (await caches.match('./index.html')) || (await caches.match('./')))
+      (async () => {
+        const cache = await caches.open(ASSET_CACHE);
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const resp = await fetch(req);
+        if (resp && resp.ok) {
+          cache.put(req, resp.clone()).catch(() => {});
+        }
+        return resp;
+      })()
     );
-    return;
   }
-
-  // Assets estáticos: cache-first com atualização em segundo plano
-  event.respondWith(
-    caches.match(request).then(cached => {
-      const fetched = fetch(request)
-        .then(async res => {
-          if (res.ok) {
-            const cache = await caches.open(SHELL_CACHE);
-            cache.put(request, res.clone());
-          }
-          return res;
-        })
-        .catch(() => null);
-      return cached || fetched;
-    })
-  );
 });
