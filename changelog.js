@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.21';
-export const APP_BUILD = 21;
+export const APP_VERSION = '0.6.22';
+export const APP_BUILD = 22;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.22',
+    build: 22,
+    date: '2026-12-10',
+    changes: [
+      'Adiciona a aba Início com apresentação, recursos, privacidade e versão dinâmica.',
+      'O PWA no Chrome Android carrega miniaturas sob demanda, preservando o comportamento eager do APK e do desktop.',
+      'Após salvamento totalmente bem-sucedido, bloqueia Alterar configurações; em caso de falha ou resultado parcial, permite corrigir e tentar novamente.'
+    ]
+  },
   {
     version: '0.6.21',
     build: 21,

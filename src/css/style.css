@@ -179,7 +179,7 @@ button, input, select { font: inherit; color: inherit; }
   position: sticky; top: 0; z-index: 20; background: var(--surface);
   border-bottom: 1px solid var(--line); padding: 10px 12px 8px;
 }
-.stepper ol { list-style: none; margin: 0 auto; padding: 0; max-width: 720px; display: grid; grid-template-columns: repeat(4, 1fr); }
+.stepper ol { list-style: none; margin: 0 auto; padding: 0; max-width: 720px; display: grid; grid-template-columns: repeat(5, 1fr); }
 .stepper li { position: relative; }
 .stepper li:not(:last-child)::after {
   content: ''; position: absolute; top: 14px; left: calc(50% + 18px); right: calc(-50% + 18px);
@@ -716,3 +716,23 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
 html.capacitor-android { --safe-bottom: 0px; --bar-h: 62px; }
 html.capacitor-android .action-bar { padding: 7px 12px 7px; }
 html.capacitor-android .action-inner .btn { min-height: 46px; }
+
+
+/* ===== Aba Início ===== */
+.home-section { max-width: 760px; margin: 18px auto 36px; padding: 0 14px; }
+.home-hero { text-align: center; padding: 28px 22px; }
+.home-mark { width: 58px; height: 58px; margin: 0 auto 12px; border-radius: 18px; display: grid; place-items: center; background: var(--primary-weak); color: var(--primary); font-size: 2.2rem; font-weight: 700; }
+.home-hero h2 { margin: 0 0 8px; font-size: clamp(1.35rem, 4vw, 1.8rem); }
+.home-hero p { max-width: 520px; margin: 0 auto 18px; }
+.home-hero .btn { min-width: 170px; }
+.home-section > h3 { margin: 24px 2px 12px; }
+.home-feature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.home-feature { padding: 16px; }
+.home-feature p { margin: 6px 0 0; font-size: .88rem; }
+.home-privacy { margin-top: 14px; padding: 18px; }
+.home-privacy h3 { margin: 0 0 6px; }
+.home-privacy p { margin: 0; }
+.home-version { text-align: center; margin: 18px 0 0; font-size: .82rem; }
+.home-nav.active .dot { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.home-nav.active button { color: var(--text); }
+@media (max-width: 420px) { .home-feature-grid { grid-template-columns: 1fr; } .stepper .label { font-size: .68rem; } }

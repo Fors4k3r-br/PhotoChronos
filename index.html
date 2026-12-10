@@ -59,6 +59,7 @@
 
 <nav class="stepper" aria-label="Etapas">
   <ol>
+    <li class="home-nav"><button type="button" data-home="true"><span class="dot">⌂</span><span class="label">Início</span></button></li>
     <li><button type="button" data-step="1"><span class="dot">1</span><span class="label">Fotos</span></button></li>
     <li><button type="button" data-step="2"><span class="dot">2</span><span class="label">Datas</span></button></li>
     <li><button type="button" data-step="3"><span class="dot">3</span><span class="label">Salvar</span></button></li>
@@ -79,6 +80,24 @@
 </div>
 
 <main>
+
+  <section id="homeSection" class="home-section" aria-labelledby="homeTitle" hidden>
+    <div class="card home-hero">
+      <div class="home-mark" aria-hidden="true">◷</div>
+      <h2 id="homeTitle">Organize as datas das suas fotos</h2>
+      <p class="muted">Ajuste datas e horários de várias imagens de uma só vez, com controle sobre os arquivos e o destino.</p>
+      <button type="button" id="startFromHome" class="btn primary">Começar</button>
+    </div>
+    <h3>O que você pode fazer</h3>
+    <div class="home-feature-grid">
+      <article class="card home-feature"><strong>Datas e horários</strong><p class="muted">Ajuste a data de captura e distribua horários entre as fotos.</p></article>
+      <article class="card home-feature"><strong>Processamento em lote</strong><p class="muted">Organize várias fotos e grupos em uma única sessão.</p></article>
+      <article class="card home-feature"><strong>Nomes e pastas</strong><p class="muted">Personalize nomes e escolha onde salvar as cópias.</p></article>
+      <article class="card home-feature"><strong>Copiar ou substituir</strong><p class="muted">Escolha criar cópias ou atualizar os arquivos originais, quando permitido.</p></article>
+    </div>
+    <div class="card home-privacy"><h3>Privacidade em primeiro lugar</h3><p class="muted">As fotos são processadas no próprio aparelho. Os arquivos não são enviados a servidores externos.</p></div>
+    <p class="home-version muted">PhotoChronos · <span id="appVersion"></span></p>
+  </section>
 
   <!-- ETAPA 1 · FOTOS -->
   <section id="step1" class="step" aria-labelledby="t1">
@@ -314,10 +333,7 @@
     <div id="resultCard" class="card result" hidden aria-live="polite"></div>
   </section>
 
-  <footer class="app-footer">
-    <p><strong>Privacidade:</strong> as fotos são processadas no próprio aparelho e não são enviadas a nenhum servidor.</p>
-    <p class="muted">PhotoChronos · <span id="appVersion"></span></p>
-  </footer>
+
 </main>
 
 <div class="action-bar">

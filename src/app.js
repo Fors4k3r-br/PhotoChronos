@@ -34,7 +34,8 @@ const browserPreviewable = new Set(['jpg', 'jpeg', 'png', 'webp']);
 const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
 const isAndroid = /Android/i.test(navigator.userAgent);
-if (window.Capacitor?.isNativePlatform?.() && window.Capacitor?.getPlatform?.() === 'android') document.documentElement.classList.add('capacitor-android');
+const isNativeAndroid = Boolean(window.Capacitor?.isNativePlatform?.() && window.Capacitor?.getPlatform?.() === 'android');
+if (isNativeAndroid) document.documentElement.classList.add('capacitor-android');
 
 function isSupportedImageFile(file) {
   const format = ext(file.name);
@@ -77,6 +78,7 @@ const state = {
   namingSettings: normalizeSettings(DEFAULT_NAMING_SETTINGS),
   results: null
 };
+let homeView = true;
 
 let destinationHandle = null;
 
@@ -264,6 +266,11 @@ setEngineListener(m => {
    Navegação entre etapas
    ============================================================ */
 function goTo(step, { scroll = true } = {}) {
+  homeView = false;
+  const home = $('#homeSection');
+  if (home) home.hidden = true;
+  const actionBar = $('.action-bar');
+  if (actionBar) actionBar.hidden = false;
   state.step = step;
   state.maxStep = Math.max(state.maxStep, step);
   $$('.step').forEach(section => {
@@ -277,7 +284,9 @@ function goTo(step, { scroll = true } = {}) {
 }
 
 function updateChrome() {
-  $$('.stepper li').forEach((li, index) => {
+  const homeNav = $('.home-nav');
+  if (homeNav) homeNav.classList.toggle('active', homeView);
+  $$('.stepper li:not(.home-nav)').forEach((li, index) => {
     const n = index + 1;
     const button = $('button', li);
     const dot = $('.dot', li);
@@ -317,7 +326,10 @@ function updateChrome() {
       break;
     case 4:
       if (state.results) {
+        const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
         back.textContent = 'Alterar configurações';
+        back.disabled = allSucceeded;
+        back.title = allSucceeded ? 'O salvamento foi concluído com sucesso. Inicie uma nova sessão para alterar as configurações.' : 'Permite corrigir as configurações após uma falha.';
         next.textContent = 'Nova sessão';
       } else if (state.exporting) {
         back.disabled = true;
@@ -333,7 +345,22 @@ function updateChrome() {
   }
 }
 
-$$('.stepper button').forEach(button => {
+const homeNavButton = $('[data-home]');
+function showHome() {
+  homeView = true;
+  $$('.step').forEach(section => { section.hidden = true; });
+  const home = $('#homeSection');
+  if (home) home.hidden = false;
+  const actionBar = $('.action-bar');
+  if (actionBar) actionBar.hidden = true;
+  updateChrome();
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+if (homeNavButton) homeNavButton.onclick = showHome;
+const startFromHome = $('#startFromHome');
+if (startFromHome) startFromHome.onclick = () => goTo(1);
+
+$$('.stepper button[data-step]').forEach(button => {
   button.onclick = () => {
     const target = Number(button.dataset.step);
     if (state.exporting || target > state.maxStep || target === state.step) return;
@@ -346,6 +373,8 @@ if (backBtn) {
   backBtn.onclick = () => {
     if (state.exporting) return;
     if (state.step === 4 && state.results) {
+      const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
+      if (allSucceeded) return;
       state.results = null;
       showSaveForm();
       goTo(3);
@@ -451,7 +480,9 @@ function createLazyThumbImage(item, altText = '') {
   img.alt = altText;
   // A grade é pequena e as imagens são miniaturas: carregamento eager evita
   // falhas/reaparições do lazy loader dentro do WebView Android ao reconstruir cards.
-  img.loading = 'eager';
+  // No PWA Android, o carregamento gradual reduz decodificações simultâneas;
+  // no APK mantemos eager, comportamento já validado no WebView.
+  img.loading = (isAndroid && !isNativeAndroid) ? 'lazy' : 'eager';
   img.decoding = 'async';
   img.onerror = () => {
     const box = img.parentElement;
@@ -2714,5 +2745,5 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 renderGallery();
-goTo(1, { scroll: false });
+showHome();
 window.__appReady = true;
