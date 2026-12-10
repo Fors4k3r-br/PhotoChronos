@@ -55,10 +55,9 @@ jobs:
           npm run check
           npm run build
 
-      - name: Gerar e sincronizar projeto Android (Capacitor)
+      - name: Gerar projeto Android (Capacitor)
         run: |
           npx cap add android
-          npx cap sync android
 
       - name: Gerar ícones e tela de abertura nativos do PhotoChronos
         run: |
@@ -253,6 +252,9 @@ jobs:
             echo "BUILD_TYPE=debug" >> "$GITHUB_ENV"
           fi
 
+      - name: Sincronizar assets e plugins Capacitor no Android
+        run: |
+          npx cap sync android
       - name: Compilar APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -334,7 +336,7 @@ jobs:
           const raw = fs.readFileSync('changelog.js', 'utf8');
           const verMatch = raw.match(/APP_VERSION\s*=\s*'([^']+)'/);
           const ver = verMatch ? verMatch[1] : '0.6.17';
-          const blockMatch = raw.match(new RegExp("version:\\\\s*'" + ver.replace(/\./g, '\\\\.') + "'[\\\\s\\\\S]*?changes:\\\\s*\\\\[([\\\\s\\\\S]*?)\\\\]"));
+          const blockMatch = raw.match(new RegExp("version:\\s*'" + ver.replace(/\./g, '\\\\.') + "'[\\s\\S]*?changes:\\s*\\[([\\s\\S]*?)\\]"));
           let notes = [];
           if (blockMatch) {
             notes = [...blockMatch[1].matchAll(/'((?:\\'|[^'])*)'/g)].map(m => '- ' + m[1].replace(/\\'/g, "'"));
