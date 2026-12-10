@@ -57,7 +57,7 @@ jobs:
 
       - name: Gerar projeto Android (Capacitor)
         run: |
-          ./node_modules/.bin/cap add android
+          node ./node_modules/@capacitor/cli/bin/capacitor add android
 
       - name: Gerar ícones e tela de abertura nativos do PhotoChronos
         run: |
@@ -99,7 +99,7 @@ jobs:
           NODE
 
           BEFORE_HASH=$(sha256sum android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png | awk '{print $1}')
-          ./node_modules/.bin/capacitor-assets generate --android --assetPath resources \
+          node ./node_modules/@capacitor/assets/bin/index.js generate --android --assetPath resources \
             --iconBackgroundColor '#172033' \
             --iconBackgroundColorDark '#0d1420' \
             --splashBackgroundColor '#172033' \
@@ -254,8 +254,7 @@ jobs:
 
       - name: Sincronizar assets e plugins Capacitor no Android
         run: |
-          ./node_modules/.bin/cap sync android
-
+          node ./node_modules/@capacitor/cli/bin/capacitor sync android
       - name: Compilar APK
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -337,7 +336,7 @@ jobs:
           const raw = fs.readFileSync('changelog.js', 'utf8');
           const verMatch = raw.match(/APP_VERSION\s*=\s*'([^']+)'/);
           const ver = verMatch ? verMatch[1] : '0.6.17';
-          const blockMatch = raw.match(new RegExp("version:\\\\s*'" + ver.replace(/\./g, '\\\\.') + "'[\\\\s\\\\S]*?changes:\\\\s*\\\\[([\\\\s\\\\S]*?)\\\\]"));
+          const blockMatch = raw.match(new RegExp("version:\\s*'" + ver.replace(/\./g, '\\\\.') + "'[\\s\\S]*?changes:\\s*\\[([\\s\\S]*?)\\]"));
           let notes = [];
           if (blockMatch) {
             notes = [...blockMatch[1].matchAll(/'((?:\\'|[^'])*)'/g)].map(m => '- ' + m[1].replace(/\\'/g, "'"));
