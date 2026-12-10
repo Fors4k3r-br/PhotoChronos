@@ -1,4 +1,12 @@
 import { APP_VERSION } from '../changelog.js';
+import {
+  canPickDestinationFolder,
+  describeFileAccessCapabilities,
+  ensureWritablePermission,
+  getSafBridge,
+  overwriteTargetFile,
+  readUpdatedFileFromTarget
+} from './js/platform/fileAccess.js';
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { enableReorder } from './js/reorder.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
@@ -64,11 +72,33 @@ const state = {
   loading: false,
   exporting: false,
   mode: 'copy',
+  preserveLastModified: false,
   namingSettings: normalizeSettings(DEFAULT_NAMING_SETTINGS),
   results: null
 };
 
 let destinationHandle = null;
+
+function getPreserveLastModified() {
+  const el = $('#preserveLastModified');
+  if (el) {
+    state.preserveLastModified = Boolean(el.checked);
+  }
+  return Boolean(state.preserveLastModified);
+}
+
+function getDestinationLabelText(target) {
+  if (!target) return null;
+  if (target.kind === 'saf-tree') {
+    return target.name || target.displayName || 'Pasta SAF escolhida';
+  }
+  return target.name || 'Pasta escolhida';
+}
+
+function hasWritableItemTarget(item) {
+  return Boolean(item?.handle || item?.safUri);
+}
+
 let editingGroupId = null;
 let draftGroupMemberIds = [];
 let modalGroupMode = 'interval';
@@ -144,6 +174,8 @@ onEvent(document, 'click', e => {
   if (msg) toast(msg, 'info', 6500);
 }, true);
 
+let activeConfirmResolver = null;
+
 function confirmDialog({ title, text, okLabel }) {
   return new Promise(resolve => {
     const dialog = $('#confirmDialog');
@@ -151,11 +183,25 @@ function confirmDialog({ title, text, okLabel }) {
       resolve(window.confirm(`${title}\n\n${text}`));
       return;
     }
-    $('#confirmTitle').textContent = title;
-    $('#confirmText').textContent = text;
-    $('#confirmOk').textContent = okLabel;
+    if (activeConfirmResolver) {
+      activeConfirmResolver(false);
+      activeConfirmResolver = null;
+    }
+    const titleEl = $('#confirmTitle');
+    const textEl = $('#confirmText');
+    const okEl = $('#confirmOk');
+    if (titleEl) titleEl.textContent = title;
+    if (textEl) textEl.textContent = text;
+    if (okEl) okEl.textContent = okLabel;
     dialog.returnValue = 'cancel';
-    onEvent(dialog, 'close', () => resolve(dialog.returnValue === 'ok'), { once: true });
+    activeConfirmResolver = accepted => {
+      activeConfirmResolver = null;
+      resolve(Boolean(accepted));
+    };
+    const onClose = () => {
+      if (activeConfirmResolver) activeConfirmResolver(dialog.returnValue === 'ok');
+    };
+    dialog.addEventListener('close', onClose, { once: true });
     dialog.showModal();
   });
 }
@@ -1288,6 +1334,10 @@ async function openViewer(id) {
   }
   try {
     const srcFile = await resolveReadableSourceFile(item);
+    if (viewerUrl) {
+      URL.revokeObjectURL(viewerUrl);
+      viewerUrl = null;
+    }
     viewerUrl = URL.createObjectURL(srcFile);
     const img = $('#viewerImg');
     const cap = $('#viewerCaption');
@@ -1724,10 +1774,10 @@ function refreshTimeline() {
   }
 }
 
-function computePreview() {
+function computePreview({ silent = false } = {}) {
   const evalRes = evaluateQueuePreview();
   if (evalRes.error) {
-    toast(evalRes.error, 'error');
+    if (!silent) toast(evalRes.error, 'error');
     return false;
   }
   state.showSeconds = evalRes.anySeconds;
@@ -1783,10 +1833,13 @@ function renderReview() {
     const modeLine = document.createElement('p');
     modeLine.textContent = state.mode === 'copy' ? 'Modo: criar cópias' : 'Modo: substituir originais (nomes preservados)';
     saveSummary.append(modeLine);
+    const keepModLine = document.createElement('p');
+    keepModLine.textContent = `Data do sistema de arquivos: ${getPreserveLastModified() ? 'manter original' : 'atualizar para nova data'}`;
+    saveSummary.append(keepModLine);
     if (state.mode === 'copy') {
       const destinationLine = document.createElement('p');
       destinationLine.textContent = destinationHandle
-        ? `Destino: ${destinationHandle.name}`
+        ? `Destino: ${getDestinationLabelText(destinationHandle)}`
         : 'Destino: downloads do navegador';
       saveSummary.append(destinationLine);
       const settings = normalizeSettings(state.namingSettings);
@@ -1878,6 +1931,12 @@ function renderReview() {
   });
 }
 
+
+onEvent($('#preserveLastModified'), 'change', e => {
+  state.preserveLastModified = Boolean(e.target?.checked);
+  renderReview();
+});
+
 /* ============================================================
    Etapa 4 · Salvar (seguindo a fila)
    ============================================================ */
@@ -1891,7 +1950,18 @@ $$('input[name="mode"]').forEach(radio =>
 );
 
 function refreshSaveStep() {
-  const canReplace = state.items.length > 0 && state.items.every(x => x.handle);
+  const caps = describeFileAccessCapabilities();
+  const canPickDest = canPickDestinationFolder();
+  const canReplace =
+    state.items.length > 0 &&
+    state.items.every(x => Boolean(x.handle) || (caps.androidSaf && Boolean(x.safUri)));
+
+  const preserveEl = $('#preserveLastModified');
+  if (preserveEl) {
+    preserveEl.checked = Boolean(state.preserveLastModified);
+    preserveEl.disabled = Boolean(state.exporting);
+  }
+
   const replaceOption = $('#replaceOption');
   const replaceInput = replaceOption ? $('input', replaceOption) : null;
   if (replaceInput) replaceInput.disabled = !canReplace;
@@ -1900,10 +1970,13 @@ function refreshSaveStep() {
   if (hint) {
     hint.textContent = canReplace
       ? 'Grava as novas datas diretamente nos arquivos. Cada original é restaurado se algo falhar.'
-      : 'Indisponível neste aparelho ou navegador. Exige fotos escolhidas por “Escolher pasta” com permissão de gravação (em geral, no computador).';
+      : caps.androidNative
+        ? 'Indisponível para estes itens. No Android SAF, exige arquivos com URI gravável concedida.'
+        : 'Indisponível neste aparelho ou navegador. Exige fotos escolhidas por “Escolher pasta” com permissão de gravação (em geral, no computador).';
   }
   if (!canReplace && state.mode === 'replace') {
     state.mode = 'copy';
+  state.preserveLastModified = false;
     const copyRadio = $('input[name="mode"][value="copy"]');
     if (copyRadio) copyRadio.checked = true;
   }
@@ -1914,22 +1987,33 @@ function refreshSaveStep() {
   const namingOptions = $('#namingOptions');
   if (namingOptions) namingOptions.hidden = state.mode !== 'copy';
   const namingFolders = $('#namingFolders');
-  const canChooseDestination = 'showDirectoryPicker' in window;
-  if (namingFolders && !canChooseDestination) {
+  if (namingFolders && !canPickDest) {
     namingFolders.disabled = true;
     namingFolders.value = 'flat';
     const folderHelp = $('#namingFolderHelp');
     if (folderHelp) folderHelp.textContent = 'Este navegador não permite escolher uma pasta; os downloads serão salvos sem subpastas.';
+  } else if (namingFolders) {
+    namingFolders.disabled = state.mode !== 'copy';
   }
   refreshNamingPreview();
-  if (!('showDirectoryPicker' in window)) {
-    const destLabel = $('#destinationLabel');
-    const destBtn = $('#chooseDestinationBtn');
+  const destLabel = $('#destinationLabel');
+  const destBtn = $('#chooseDestinationBtn');
+  if (!canPickDest) {
     if (destLabel) {
       destLabel.textContent =
         'Este navegador não permite escolher uma pasta. As cópias serão baixadas pelo navegador, uma a uma.';
     }
     if (destBtn) destBtn.hidden = true;
+  } else {
+    if (destBtn) {
+      destBtn.hidden = false;
+      destBtn.textContent = destinationHandle ? 'Trocar pasta' : 'Escolher pasta';
+    }
+    if (destLabel && !destinationHandle) {
+      destLabel.textContent = caps.androidSaf
+        ? 'Nenhuma pasta SAF escolhida. Escolha uma pasta no Android ou deixe para baixar/compartilhar.'
+        : 'Nenhuma pasta escolhida. Por padrão, as cópias serão enviadas aos downloads do navegador.';
+    }
   }
   updateChrome();
 }
@@ -1964,7 +2048,7 @@ function refreshNamingPreview() {
     namingPreviewEl.textContent = 'Prévia indisponível até corrigir o modelo.';
     return;
   }
-  const pairs = getOrderedExportPairs();
+  const pairs = getOrderedExportPairs({ silent: true });
   if (!pairs.length) {
     namingPreviewEl.textContent = 'Prévia: importe fotos e calcule as datas para visualizar o nome.';
     return;
@@ -2087,9 +2171,32 @@ const chooseDestinationBtn = $('#chooseDestinationBtn');
 if (chooseDestinationBtn) {
   chooseDestinationBtn.onclick = async () => {
     try {
+      const caps = describeFileAccessCapabilities();
+      if (caps.androidSaf) {
+        const bridge = getSafBridge();
+        if (typeof bridge?.pickDirectory === 'function') {
+          const picked = await bridge.pickDirectory();
+          if (!picked?.uri) return;
+          const okPerm = await ensureWritablePermission({ uri: picked.uri, writable: true });
+          if (!okPerm) throw new Error('Permissão de gravação não concedida para a pasta SAF escolhida.');
+          const label = picked.name || picked.displayName || 'Pasta SAF';
+          destinationHandle = { kind: 'saf-tree', uri: picked.uri, name: label, writable: true };
+          refreshNamingPreview();
+          const destLabel = $('#destinationLabel');
+          if (destLabel) {
+            destLabel.textContent = `Pasta SAF escolhida: ${label}. As cópias são gravadas nela, sem sobrescrever arquivos existentes.`;
+          }
+          chooseDestinationBtn.textContent = 'Trocar pasta';
+          toast(`Destino SAF pronto: ${label}`, 'ok');
+          return;
+        }
+      }
+      if (typeof window.showDirectoryPicker !== 'function') {
+        throw new Error('Seletor de pasta indisponível neste ambiente.');
+      }
       const selected = await window.showDirectoryPicker({ id: 'photo-organizer-output', mode: 'readwrite' });
-      const permission = await selected.requestPermission({ mode: 'readwrite' });
-      if (permission !== 'granted') throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
+      const okPerm = await ensureWritablePermission(selected);
+      if (!okPerm) throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
       destinationHandle = selected;
       refreshNamingPreview();
       const destLabel = $('#destinationLabel');
@@ -2142,12 +2249,47 @@ const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExi
 
 async function saveCopyToDirectory(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
-  const permission = await destinationHandle.queryPermission({ mode: 'readwrite' });
-  if (permission !== 'granted') {
-    const requested = await destinationHandle.requestPermission({ mode: 'readwrite' });
-    if (requested !== 'granted') throw new Error('Permissão de gravação na pasta revogada ou negada.');
+  const preserveLastModified = getPreserveLastModified();
+
+  if (destinationHandle?.kind === 'saf-tree') {
+    const okPerm = await ensureWritablePermission(destinationHandle);
+    if (!okPerm) throw new Error('Permissão de gravação na pasta SAF revogada ou negada.');
+    const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
+    onStage('save');
+    const bridge = getSafBridge();
+    if (!bridge || typeof bridge.writeCopyToTree !== 'function') {
+      throw new Error('Ponte Android SAF indisponível para gravar na pasta escolhida.');
+    }
+    const bytes = new Uint8Array(await result.file.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + 8192)));
+    }
+    const folderParts = String(output.folder || '').split('/').filter(Boolean);
+    const relFolder = folderParts.join('/');
+    const written = await bridge.writeCopyToTree({
+      treeUri: destinationHandle.uri,
+      relativeFolder: relFolder,
+      fileName: output.name,
+      mimeType: result.file.type || item.file?.type || 'image/jpeg',
+      base64: btoa(binary)
+    });
+    if (!written?.ok || !written?.uri) {
+      throw new Error(written?.error || 'Falha ao gravar cópia na pasta via Android SAF.');
+    }
+    onStage('check');
+    const saved = await readUpdatedFileFromTarget({ safUri: written.uri, file: result.file });
+    const check = await readPhotoMetadata(saved);
+    if (!confirmsDate(check.date, date)) {
+      throw new Error('A cópia gravada via SAF não passou na verificação da data.');
+    }
+    const savedName = written.displayName || output.name;
+    return { savedAs: [relFolder, savedName].filter(Boolean).join('/'), confirmed: check.date };
   }
-  const result = await writePhotoDate(sourceFile, date, onStage);
+
+  const okPerm = await ensureWritablePermission(destinationHandle);
+  if (!okPerm) throw new Error('Permissão de gravação na pasta revogada ou negada.');
+  const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
   onStage('save');
   const { directory, relativeFolder } = await outputDirectoryFor(output.folder);
   const name = await unusedNameInDirectory(directory, output.name);
@@ -2160,7 +2302,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     await writable.write(result.file);
     await writable.close();
     writable = null;
-    const saved = await handle.getFile();
+    const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
     if (saved.size !== result.file.size) {
       throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
     }
@@ -2189,7 +2331,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
 
 async function downloadCopy(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
-  const result = await writePhotoDate(sourceFile, date, onStage);
+  const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified: getPreserveLastModified() });
   onStage('save');
   const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');
@@ -2200,8 +2342,10 @@ async function downloadCopy(item, date, output, onStage) {
   return { savedAs: a.download, confirmed: result.date };
 }
 
-function getOrderedExportPairs() {
-  if (state.preview.length !== state.items.length) computePreview();
+function getOrderedExportPairs({ silent = false } = {}) {
+  if (state.preview.length !== state.items.length) {
+    if (!computePreview({ silent })) return [];
+  }
   const itemById = new Map(state.items.map(item => [item.id, item]));
   return state.preview
     .map(p => ({ item: itemById.get(p.id), date: p.date }))
@@ -2249,30 +2393,28 @@ async function exportCopies(results) {
 async function exportReplace(results) {
   const pairs = getOrderedExportPairs();
   const total = pairs.length;
+  const preserveLastModified = getPreserveLastModified();
   for (let i = 0; i < total; i++) {
     const { item, date } = pairs[i];
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     let backup = null;
     try {
-      if (
-        item.handle.queryPermission &&
-        (await item.handle.queryPermission({ mode: 'readwrite' })) !== 'granted'
-      ) {
-        const permission = await item.handle.requestPermission({ mode: 'readwrite' });
-        if (permission !== 'granted') throw new Error('Permissão de escrita não concedida.');
-      }
+      const targetRef = item.handle || (item.safUri ? { uri: item.safUri, writable: true } : null);
+      const okPerm = await ensureWritablePermission(targetRef);
+      if (!okPerm) throw new Error('Permissão de escrita não concedida.');
       const sourceFile = await resolveReadableSourceFile(item);
-      backup = await sourceFile.arrayBuffer();
-      const result = await writePhotoDate(sourceFile, date, stage =>
-        saveProgress.set(
-          (i + (stage === 'write' ? 0 : 0.5)) / total,
-          `Foto ${i + 1} de ${total} · ${item.file.name} — ${stage === 'write' ? 'gravando a data' : 'verificando'}`
-        )
+      backup = new Uint8Array(await sourceFile.arrayBuffer());
+      const result = await writePhotoDate(
+        sourceFile,
+        date,
+        stage =>
+          saveProgress.set(
+            (i + (stage === 'write' ? 0 : 0.5)) / total,
+            `Foto ${i + 1} de ${total} · ${item.file.name} — ${stage === 'write' ? 'gravando a data' : 'verificando'}`
+          ),
+        { preserveLastModified }
       );
-      const writable = await item.handle.createWritable();
-      await writable.write(result.file);
-      await writable.close();
-      const reread = await item.handle.getFile();
+      const reread = await overwriteTargetFile(item, result.file, sourceFile);
       const check = await readPhotoMetadata(reread);
       if (!confirmsDate(check.date, date)) {
         throw new Error('A verificação após substituição não confirmou a data.');
@@ -2285,9 +2427,7 @@ async function exportReplace(results) {
       let message = `${err.message} (original restaurado)`;
       try {
         if (backup) {
-          const rollback = await item.handle.createWritable();
-          await rollback.write(backup);
-          await rollback.close();
+          await overwriteTargetFile(item, backup, item.file);
         }
       } catch (rollbackErr) {
         message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}`;
@@ -2320,8 +2460,8 @@ async function startExport() {
     });
     if (!ok) return;
   } else if (destinationHandle) {
-    const permission = await destinationHandle.requestPermission({ mode: 'readwrite' });
-    if (permission !== 'granted') {
+    const okPerm = await ensureWritablePermission(destinationHandle);
+    if (!okPerm) {
       toast('A pasta não concedeu permissão de gravação.', 'error');
       return;
     }
@@ -2468,15 +2608,36 @@ function downloadReport() {
 
 async function resetSession() {
   await clearAllStagedGalleryFiles();
+  const defs = defaultDateParts();
   state.items = [];
   state.groups = [];
   state.entries = [];
   state.preview = [];
+  state.dateMode = 'interval';
+  state.intervalChoice = '5';
+  state.showSeconds = false;
+  state.loading = false;
+  state.exporting = false;
+  state.mode = 'copy';
   state.results = null;
   state.maxStep = 1;
-  state.exporting = false;
+  destinationHandle = null;
+  endDateTouched = false;
   currentSortValue = 'manual';
   if ($('#sort')) $('#sort').value = 'manual';
+  if ($('#startDate')) $('#startDate').value = defs.date;
+  if ($('#endDate')) $('#endDate').value = defs.date;
+  if ($('#startTime')) $('#startTime').value = defs.time;
+  if ($('#endTime')) $('#endTime').value = '13:00:00';
+  if ($('#interval')) $('#interval').value = '5';
+  const copyRadio = $('input[name="mode"][value="copy"]');
+  if (copyRadio) copyRadio.checked = true;
+  if ($('#chooseDestinationBtn')) $('#chooseDestinationBtn').textContent = 'Escolher pasta';
+  if ($('#destinationLabel') && 'showDirectoryPicker' in window) {
+    $('#destinationLabel').textContent = 'Nenhuma pasta escolhida. Por padrão, as cópias serão enviadas aos downloads do navegador.';
+  }
+  syncChips();
+  syncMode();
   showSaveForm();
   renderGallery();
   goTo(1);
