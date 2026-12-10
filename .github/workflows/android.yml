@@ -99,7 +99,8 @@ jobs:
           NODE
 
           BEFORE_HASH=$(sha256sum android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png | awk '{print $1}')
-          node ./node_modules/@capacitor/assets/bin/index.js generate --android --assetPath resources \
+          CAP_ASSETS_BIN=$(node -e "const pkg = require('./node_modules/@capacitor/assets/package.json'); const bin = typeof pkg.bin === 'string' ? pkg.bin : Object.values(pkg.bin || {})[0]; console.log(require('path').join('node_modules/@capacitor/assets', bin));")
+          node "$CAP_ASSETS_BIN" generate --android --assetPath resources \
             --iconBackgroundColor '#172033' \
             --iconBackgroundColorDark '#0d1420' \
             --splashBackgroundColor '#172033' \
