@@ -100,7 +100,11 @@ jobs:
           NODE
 
           BEFORE_HASH=$(sha256sum android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png | awk '{print $1}')
-          npx @capacitor/assets generate --android --assetPath resources             --iconBackgroundColor '#172033'             --iconBackgroundColorDark '#0d1420'             --splashBackgroundColor '#172033'             --splashBackgroundColorDark '#0d1420'
+          npx @capacitor/assets generate --android --assetPath resources \
+            --iconBackgroundColor '#172033' \
+            --iconBackgroundColorDark '#0d1420' \
+            --splashBackgroundColor '#172033' \
+            --splashBackgroundColorDark '#0d1420'
           AFTER_HASH=$(sha256sum android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png | awk '{print $1}')
           echo "ic_launcher.png (xxxhdpi) hash antes=${BEFORE_HASH} depois=${AFTER_HASH}"
           if [ "${BEFORE_HASH}" = "${AFTER_HASH}" ]; then
@@ -130,8 +134,7 @@ jobs:
           if (!gradle.includes('androidx.documentfile:documentfile')) {
             gradle = gradle.replace(
               /(dependencies\s*\{)/,
-              '$1
-    implementation "androidx.documentfile:documentfile:1.0.1"'
+              '$1\n    implementation "androidx.documentfile:documentfile:1.0.1"'
             );
           }
 
@@ -146,11 +149,9 @@ jobs:
               '        }',
               '    }',
               '    buildTypes {'
-            ].join('
-');
+            ].join('\n');
             gradle = gradle.replace(/buildTypes\s*\{/, signingBlock);
-            gradle = gradle.replace(/(buildTypes\s*\{\s*release\s*\{)/, '$1
-            signingConfig signingConfigs.release');
+            gradle = gradle.replace(/(buildTypes\s*\{\s*release\s*\{)/, '$1\n            signingConfig signingConfigs.release');
             if (!/signingConfig\s+signingConfigs\.release/.test(gradle)) {
               throw new Error('Não foi possível configurar signingConfig no build.gradle');
             }
@@ -333,7 +334,7 @@ jobs:
           const raw = fs.readFileSync('changelog.js', 'utf8');
           const verMatch = raw.match(/APP_VERSION\s*=\s*'([^']+)'/);
           const ver = verMatch ? verMatch[1] : '0.6.17';
-          const blockMatch = raw.match(new RegExp("version:\s*'" + ver.replace(/\./g, '\\.') + "'[\s\S]*?changes:\s*\[([\s\S]*?)\]"));
+          const blockMatch = raw.match(new RegExp("version:\\\\s*'" + ver.replace(/\./g, '\\\\.') + "'[\\\\s\\\\S]*?changes:\\\\s*\\\\[([\\\\s\\\\S]*?)\\\\]"));
           let notes = [];
           if (blockMatch) {
             notes = [...blockMatch[1].matchAll(/'((?:\\'|[^'])*)'/g)].map(m => '- ' + m[1].replace(/\\'/g, "'"));
