@@ -1,10 +1,10 @@
-name: Gerar APK Android
+name: Gerar APK Android (Pro)
 
 on:
   workflow_dispatch:
     inputs:
       publicar_release:
-        description: "Publicar o APK em Releases"
+        description: "Publicar o APK Pro em Releases"
         type: boolean
         default: false
       release_rascunho:
@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
+  build-apk-pro:
     runs-on: ubuntu-latest
 
     steps:
@@ -48,18 +48,46 @@ jobs:
       - name: Instalar dependências npm e Capacitor Android
         run: |
           npm install
-          # Instalar todos os pacotes usados no build Android em uma única operação.
-          # Uma segunda instalação --no-save poderia remover o Capacitor CLI instalado antes.
           npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets sharp
           test -x node_modules/.bin/cap || {
             echo "ERRO: executável local do Capacitor CLI não foi instalado (node_modules/.bin/cap)."
             exit 1
           }
 
-      - name: Validar sintaxe e compilar aplicação web (dist)
+      - name: Validar sintaxe e compilar aplicação web (dist) - Edição Pro
+        env:
+          VITE_APP_EDITION: pro
         run: |
           npm run check
           npm run build
+
+      - name: Configurar identificador Pro no Capacitor antes de gerar projeto Android
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+
+          if (fs.existsSync('capacitor.config.json')) {
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            if (cfg.appId && !cfg.appId.endsWith('.pro')) {
+              cfg.appId = `${cfg.appId}.pro`;
+            }
+            if (cfg.appName && !cfg.appName.includes('Pro')) {
+              cfg.appName = `${cfg.appName} Pro`;
+            }
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2), 'utf8');
+            console.log('capacitor.config.json atualizado:', cfg.appId, '|', cfg.appName);
+          } else if (fs.existsSync('capacitor.config.ts')) {
+            let ts = fs.readFileSync('capacitor.config.ts', 'utf8');
+            ts = ts.replace(/(appId\s*:\s*['"])([^'"]+)(['"])/, (_, p1, id, p3) =>
+              id.endsWith('.pro') ? `${p1}${id}${p3}` : `${p1}${id}.pro${p3}`
+            );
+            ts = ts.replace(/(appName\s*:\s*['"])([^'"]+)(['"])/, (_, p1, name, p3) =>
+              name.includes('Pro') ? `${p1}${name}${p3}` : `${p1}${name} Pro${p3}`
+            );
+            fs.writeFileSync('capacitor.config.ts', ts, 'utf8');
+            console.log('capacitor.config.ts atualizado para edição Pro.');
+          }
+          NODE
 
       - name: Gerar projeto Android (Capacitor)
         run: |
@@ -117,7 +145,7 @@ jobs:
             exit 1
           fi
 
-      - name: Sincronizar versão (changelog.js), plugin SAF e assinatura
+      - name: Sincronizar versão (changelog.js), plugin SAF, ID Pro e assinatura
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
@@ -129,12 +157,15 @@ jobs:
           const ver = (cl.match(/APP_VERSION\s*=\s*'([^']+)'/) || cl.match(/version\s*:\s*'([^']+)'/) || [])[1] || '0.6.17';
           const build = Number((cl.match(/APP_BUILD\s*=\s*(\d+)/) || cl.match(/build\s*:\s*(\d+)/) || [])[1] || 17);
 
-          // 1. Atualiza versionCode e versionName e adiciona androidx.documentfile:documentfile
+          // 1. Atualiza versionCode, versionName, applicationId (.pro) e dependências
           const gradlePath = 'android/app/build.gradle';
           let gradle = fs.readFileSync(gradlePath, 'utf8');
           gradle = gradle
             .replace(/versionCode\s+\d+/, `versionCode ${build}`)
-            .replace(/versionName\s+"[^"]*"/, `versionName "${ver}"`);
+            .replace(/versionName\s+"[^"]*"/, `versionName "${ver}"`)
+            .replace(/applicationId\s+"([^"]+)"/, (_, id) =>
+              id.endsWith('.pro') ? `applicationId "${id}"` : `applicationId "${id}.pro"`
+            );
 
           if (!gradle.includes('androidx.documentfile:documentfile')) {
             gradle = gradle.replace(
@@ -162,9 +193,20 @@ jobs:
             }
           }
           fs.writeFileSync(gradlePath, gradle, 'utf8');
-          console.log(`Android build.gradle atualizado: versionName=${ver}, versionCode=${build}`);
+          console.log(`Android build.gradle (Pro) atualizado: versionName=${ver}, versionCode=${build}`);
 
-          // 2. Ajusta AndroidManifest.xml (allowBackup=false e adjustResize)
+          // 2. Garante nome "PhotoChronos Pro" em strings.xml
+          const stringsPath = 'android/app/src/main/res/values/strings.xml';
+          if (fs.existsSync(stringsPath)) {
+            let stringsXml = fs.readFileSync(stringsPath, 'utf8');
+            stringsXml = stringsXml.replace(
+              /(<string name="app_name">)([^<]+)(<\/string>)/,
+              (_, open, name, close) => name.includes('Pro') ? `${open}${name}${close}` : `${open}${name} Pro${close}`
+            );
+            fs.writeFileSync(stringsPath, stringsXml, 'utf8');
+          }
+
+          // 3. Ajusta AndroidManifest.xml (allowBackup=false e adjustResize)
           const manifestPath = 'android/app/src/main/AndroidManifest.xml';
           let manifest = fs.readFileSync(manifestPath, 'utf8');
           if (/android:allowBackup="[^"]*"/.test(manifest)) {
@@ -179,7 +221,7 @@ jobs:
           }
           fs.writeFileSync(manifestPath, manifest, 'utf8');
 
-          // 3. Localiza MainActivity.java e copia PhotoChronosSAFPlugin.java
+          // 4. Localiza MainActivity.java e copia PhotoChronosSAFPlugin.java
           function findMainActivity(dir) {
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
               const full = path.join(dir, entry.name);
@@ -196,7 +238,6 @@ jobs:
           if (!mainActivityPath) {
             throw new Error('MainActivity.java não encontrado em android/app/src/main/java');
           }
-          const mainDir = path.dirname(mainActivityPath);
 
           const safSourcePath = 'android-saf-bridge/PhotoChronosSAFPlugin.java';
           if (fs.existsSync(safSourcePath)) {
@@ -208,7 +249,7 @@ jobs:
 
           const origMain = fs.readFileSync(mainActivityPath, 'utf8');
           const pkgMatch = origMain.match(/^package\s+([^;]+);/m);
-          const pkgLine = pkgMatch ? pkgMatch[0] : 'package br.com.photochronos.app;';
+          const pkgLine = pkgMatch ? pkgMatch[0] : 'package br.com.photochronos.app.pro;';
 
           const patchedMain = `${pkgLine}
 
@@ -261,7 +302,8 @@ jobs:
       - name: Sincronizar assets e plugins Capacitor no Android
         run: |
           ./node_modules/.bin/cap sync android
-      - name: Compilar APK
+
+      - name: Compilar APK Pro
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -273,7 +315,7 @@ jobs:
             keytool -list -keystore app/release.keystore \
               -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
               -alias "${ANDROID_KEY_ALIAS}" > /dev/null || {
-              echo "ERRO: keystore inválido. Confira os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD e ANDROID_KEY_ALIAS."
+              echo "ERRO: keystore Pro inválido. Confira os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD e ANDROID_KEY_ALIAS."
               exit 1
             }
             ./gradlew assembleRelease
@@ -293,12 +335,12 @@ jobs:
             --print-certs \
             android/app/build/outputs/apk/release/app-release.apk
 
-      - name: Ler versão do changelog.js e preparar APK
+      - name: Ler versão do changelog.js e preparar APK Pro
         run: |
           APP_VERSION=$(node -e "const fs = require('fs'); const s = fs.readFileSync('changelog.js', 'utf8'); const m = s.match(/APP_VERSION\s*=\s*'([^']+)'/); console.log(m ? m[1] : '0.6.17');")
           SRC="$(ls android/app/build/outputs/apk/${BUILD_TYPE}/*.apk | head -n1)"
-          SUFFIX=""
-          if [ "${BUILD_TYPE}" = "debug" ]; then SUFFIX="_debug"; fi
+          SUFFIX="_Pro"
+          if [ "${BUILD_TYPE}" = "debug" ]; then SUFFIX="_Pro_debug"; fi
           BASENAME="PhotoChronos_v${APP_VERSION}${SUFFIX}"
           mkdir -p dist-apk
           cp "$SRC" "dist-apk/${BASENAME}.apk"
@@ -306,7 +348,7 @@ jobs:
           echo "APK_BASENAME=${BASENAME}" >> "$GITHUB_ENV"
           ls -lah dist-apk
 
-      - name: Publicar APK nos Artifacts (zip)
+      - name: Publicar APK Pro nos Artifacts (zip)
         if: ${{ !inputs.apk_direto }}
         uses: actions/upload-artifact@v7
         with:
@@ -315,7 +357,7 @@ jobs:
           archive: true
           if-no-files-found: error
 
-      - name: Publicar APK nos Artifacts (APK direto)
+      - name: Publicar APK Pro nos Artifacts (APK direto)
         if: ${{ inputs.apk_direto }}
         uses: actions/upload-artifact@v7
         with:
@@ -325,7 +367,7 @@ jobs:
 
       - name: Aviso - Release só com APK assinado
         if: ${{ inputs.publicar_release && env.BUILD_TYPE != 'release' }}
-        run: echo "::warning::Release não publicada, porque este build é de debug. Configure os Secrets do keystore para release."
+        run: echo "::warning::Release não publicada, porque este build Pro é de debug. Configure os Secrets do keystore para release."
 
       - name: Publicar em Releases
         if: ${{ inputs.publicar_release && env.BUILD_TYPE == 'release' }}
@@ -357,7 +399,7 @@ jobs:
           fi
 
           if [ -n "${EXISTENTE}" ] && [ "${REL_DRAFT}" = "false" ]; then
-            echo "Já existe uma Release pública ${TAG}: substituindo só o APK anexado."
+            echo "Já existe uma Release pública ${TAG}: anexando/substituindo apenas o APK Pro."
             gh release upload "${TAG}" "${ASSET}" --clobber
           else
             if [ -n "${EXISTENTE}" ]; then
@@ -368,4 +410,4 @@ jobs:
             if [ "${RASCUNHO}" = "true" ]; then ARGS+=(--draft); fi
             gh release create "${TAG}" "${ASSET}" "${ARGS[@]}"
           fi
-          echo "Release ${TAG} publicada (rascunho=${RASCUNHO})." >> "$GITHUB_STEP_SUMMARY"
+          echo "Release ${TAG} (Pro) publicada (rascunho=${RASCUNHO})." >> "$GITHUB_STEP_SUMMARY"
