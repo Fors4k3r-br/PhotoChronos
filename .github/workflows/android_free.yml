@@ -45,12 +45,10 @@ jobs:
             yes | "$SDKMANAGER" --licenses > /dev/null || true
           fi
 
-      - name: Instalar dependências npm e Capacitor Android
+      - name: Instalar dependências npm, Capacitor Android e AdMob
         run: |
           npm install
-          # Instalar todos os pacotes usados no build Android em uma única operação.
-          # Uma segunda instalação --no-save poderia remover o Capacitor CLI instalado antes.
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets sharp
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets @capacitor-community/admob@7 sharp
           test -x node_modules/.bin/cap || {
             echo "ERRO: executável local do Capacitor CLI não foi instalado (node_modules/.bin/cap)."
             exit 1
@@ -59,6 +57,7 @@ jobs:
       - name: Validar sintaxe e compilar aplicação web (dist) - Edição Free
         env:
           VITE_APP_EDITION: free
+          VITE_ADMOB_REWARDED_UNIT_ID: ${{ secrets.ADMOB_REWARDED_UNIT_ID_FREE || vars.ADMOB_REWARDED_UNIT_ID_FREE || 'ca-app-pub-3940256099942544/5224354917' }}
         run: |
           npm run check
           npm run build
@@ -147,9 +146,10 @@ jobs:
             exit 1
           fi
 
-      - name: Sincronizar versão (changelog.js), plugin SAF, ID Free e assinatura
+      - name: Sincronizar versão (changelog.js), AdMob, plugin SAF, ID Free e assinatura
         env:
-          ANDROID_KEYSTORE_BASE64_FREE: ${{ secrets.ANDROID_KEYSTORE_BASE64_FREE }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ADMOB_APP_ID_FREE: ${{ secrets.ADMOB_APP_ID_FREE || vars.ADMOB_APP_ID_FREE || 'ca-app-pub-3940256099942544~3347511713' }}
         run: |
           node - <<'NODE'
           const fs = require('fs');
@@ -176,14 +176,14 @@ jobs:
             );
           }
 
-          if (process.env.ANDROID_KEYSTORE_BASE64_FREE && !gradle.includes('signingConfigs')) {
+          if (process.env.ANDROID_KEYSTORE_BASE64 && !gradle.includes('signingConfigs')) {
             const signingBlock = [
               '    signingConfigs {',
               '        release {',
               '            storeFile file("release.keystore")',
-              '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD_FREE")',
-              '            keyAlias System.getenv("ANDROID_KEY_ALIAS_FREE")',
-              '            keyPassword System.getenv("ANDROID_KEY_PASSWORD_FREE")',
+              '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")',
+              '            keyAlias System.getenv("ANDROID_KEY_ALIAS")',
+              '            keyPassword System.getenv("ANDROID_KEY_PASSWORD")',
               '        }',
               '    }',
               '    buildTypes {'
@@ -197,7 +197,8 @@ jobs:
           fs.writeFileSync(gradlePath, gradle, 'utf8');
           console.log(`Android build.gradle (Free) atualizado: versionName=${ver}, versionCode=${build}`);
 
-          // 2. Garante nome "PhotoChronos Free" em strings.xml
+          // 2. Garante nome "PhotoChronos Free" e admob_app_id em strings.xml
+          const admobAppId = (process.env.ADMOB_APP_ID_FREE || 'ca-app-pub-3940256099942544~3347511713').trim();
           const stringsPath = 'android/app/src/main/res/values/strings.xml';
           if (fs.existsSync(stringsPath)) {
             let stringsXml = fs.readFileSync(stringsPath, 'utf8');
@@ -205,16 +206,33 @@ jobs:
               /(<string name="app_name">)([^<]+)(<\/string>)/,
               (_, open, name, close) => name.includes('Free') ? `${open}${name}${close}` : `${open}${name} Free${close}`
             );
+            if (/<string name="admob_app_id">/.test(stringsXml)) {
+              stringsXml = stringsXml.replace(
+                /<string name="admob_app_id">[^<]*<\/string>/,
+                `<string name="admob_app_id">${admobAppId}</string>`
+              );
+            } else {
+              stringsXml = stringsXml.replace(
+                /<\/resources>/,
+                `    <string name="admob_app_id">${admobAppId}</string>\n</resources>`
+              );
+            }
             fs.writeFileSync(stringsPath, stringsXml, 'utf8');
           }
 
-          // 3. Ajusta AndroidManifest.xml (allowBackup=false e adjustResize)
+          // 3. Ajusta AndroidManifest.xml (allowBackup=false, adjustResize e meta-data AdMob)
           const manifestPath = 'android/app/src/main/AndroidManifest.xml';
           let manifest = fs.readFileSync(manifestPath, 'utf8');
           if (/android:allowBackup="[^"]*"/.test(manifest)) {
             manifest = manifest.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"');
           } else {
             manifest = manifest.replace('<application', '<application android:allowBackup="false"');
+          }
+          if (!/com\.google\.android\.gms\.ads\.APPLICATION_ID/.test(manifest)) {
+            manifest = manifest.replace(
+              /<\/application>/,
+              `        <meta-data\n            android:name="com.google.android.gms.ads.APPLICATION_ID"\n            android:value="@string/admob_app_id" />\n    </application>`
+            );
           }
           if (!/android:windowSoftInputMode=/.test(manifest)) {
             manifest = manifest.replace('<activity', '<activity android:windowSoftInputMode="adjustResize"');
@@ -290,10 +308,10 @@ jobs:
           console.log(`MainActivity.java atualizado em ${mainActivityPath}`);
           NODE
 
-          if [ -n "${ANDROID_KEYSTORE_BASE64_FREE}" ]; then
-            B64=$(printf '%s' "${ANDROID_KEYSTORE_BASE64_FREE}" | tr -d ' \r\n\t"')
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            B64=$(printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d ' \r\n\t"')
             printf '%s' "${B64}" | base64 -d > android/app/release.keystore || {
-              echo "ERRO: o secret ANDROID_KEYSTORE_BASE64_FREE não é um Base64 válido."
+              echo "ERRO: o secret ANDROID_KEYSTORE_BASE64 não é um Base64 válido."
               exit 1
             }
             echo "BUILD_TYPE=release" >> "$GITHUB_ENV"
@@ -307,17 +325,17 @@ jobs:
 
       - name: Compilar APK Free
         env:
-          ANDROID_KEYSTORE_PASSWORD_FREE: ${{ secrets.ANDROID_KEYSTORE_PASSWORD_FREE }}
-          ANDROID_KEY_ALIAS_FREE: ${{ secrets.ANDROID_KEY_ALIAS_FREE }}
-          ANDROID_KEY_PASSWORD_FREE: ${{ secrets.ANDROID_KEY_PASSWORD_FREE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
           chmod +x gradlew
           if [ "${BUILD_TYPE}" = "release" ]; then
             keytool -list -keystore app/release.keystore \
-              -storepass "${ANDROID_KEYSTORE_PASSWORD_FREE}" \
-              -alias "${ANDROID_KEY_ALIAS_FREE}" > /dev/null || {
-              echo "ERRO: keystore Free inválido. Confira os secrets ANDROID_KEYSTORE_BASE64_FREE, ANDROID_KEYSTORE_PASSWORD_FREE e ANDROID_KEY_ALIAS_FREE."
+              -storepass "${ANDROID_KEYSTORE_PASSWORD}" \
+              -alias "${ANDROID_KEY_ALIAS}" > /dev/null || {
+              echo "ERRO: keystore Free inválido. Confira os secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD e ANDROID_KEY_ALIAS."
               exit 1
             }
             ./gradlew assembleRelease
@@ -369,7 +387,7 @@ jobs:
 
       - name: Aviso - Release só com APK assinado
         if: ${{ inputs.publicar_release && env.BUILD_TYPE != 'release' }}
-        run: echo "::warning::Release não publicada, porque este build Free é de debug. Configure os Secrets *_FREE do keystore para release."
+        run: echo "::warning::Release não publicada, porque este build Free é de debug. Configure os Secrets do keystore para release."
 
       - name: Publicar em Releases
         if: ${{ inputs.publicar_release && env.BUILD_TYPE == 'release' }}
@@ -413,4 +431,3 @@ jobs:
             gh release create "${TAG}" "${ASSET}" "${ARGS[@]}"
           fi
           echo "Release ${TAG} (Free) publicada (rascunho=${RASCUNHO})." >> "$GITHUB_STEP_SUMMARY"
-
