@@ -6,7 +6,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0",
-    "check": "node --check changelog.js && node --check src/app.js && node --check src/js/galleryStore.js && node --check src/js/naming.js && node --check src/js/platform/fileAccess.js && node --check src/js/metadata/engine.js && node --check src/js/metadata/jpegExif.js && node --check src/js/metadata/imageMetaFast.js && node --check src/js/metadata/recoveryStore.js && node --check src/js/metadata/exif.worker.js && node --check src/js/zip.js && node --check src/js/reorder.js && node --check src/js/utils.js && node --check public/service-worker.js && node --check vite.config.js"
+    "check": "node --check changelog.js && node --check src/app.js && node --check src/js/galleryStore.js && node --check src/js/naming.js && node --check src/js/platform/fileAccess.js && node --check src/js/metadata/engine.js && node --check src/js/metadata/jpegExif.js && node --check src/js/metadata/imageMetaFast.js && node --check src/js/metadata/recoveryStore.js && node --check src/js/metadata/exif.worker.js && node --check src/js/zip.js && node --check src/js/reorder.js && node --check src/js/utils.js && node --check public/service-worker.js && node --check vite.config.js && node --check scripts/check-changelog.mjs && node scripts/check-changelog.mjs"
   },
   "dependencies": {
     "@colorhythm/exiftool-wasm": "1.0.10"

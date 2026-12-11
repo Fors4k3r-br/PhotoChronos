@@ -2601,9 +2601,18 @@ function renderResult() {
 
   const where = document.createElement('p');
   where.className = 'where muted';
-  if (mode === 'replace') where.textContent = 'As datas foram gravadas diretamente nos arquivos originais.';
-  else if (destination) where.textContent = `As cópias estão na pasta “${destination}”.`;
-  else where.textContent = 'As cópias foram enviadas aos downloads do navegador.';
+  if (failList.length > 0) {
+    const firstFriendly = friendlyError(failList[0].error);
+    const reason = firstFriendly?.text ? ` Causa principal: ${firstFriendly.text}` : '';
+    where.textContent =
+      `${okList.length} de ${list.length} ${list.length === 1 ? 'foto processada' : 'fotos processadas'} sem erro.${reason} Use "Alterar configurações" para ajustar e tentar novamente.`;
+  } else if (mode === 'replace') {
+    where.textContent = 'As datas foram gravadas diretamente nos arquivos originais.';
+  } else if (destination) {
+    where.textContent = `As cópias estão na pasta “${destination}”.`;
+  } else {
+    where.textContent = 'As cópias foram enviadas aos downloads do navegador.';
+  }
 
   const stats = document.createElement('div');
   stats.className = 'stats';

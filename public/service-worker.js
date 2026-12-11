@@ -24,7 +24,15 @@ function isCacheableAsset(url) {
 }
 
 self.addEventListener('install', event => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    (async () => {
+      try {
+        const cache = await caches.open(SHELL_CACHE);
+        await cache.add(`${BASE_PATH}index.html`);
+      } catch {}
+      await self.skipWaiting();
+    })()
+  );
 });
 
 self.addEventListener('activate', event => {
@@ -56,12 +64,19 @@ self.addEventListener('fetch', event => {
           if (fresh && fresh.ok && req.mode === 'navigate') {
             const cache = await caches.open(SHELL_CACHE);
             cache.put(req, fresh.clone()).catch(() => {});
+            cache.put(`${BASE_PATH}index.html`, fresh.clone()).catch(() => {});
           }
           return fresh;
         } catch {
           const cached = await caches.match(req);
           if (cached) return cached;
-          throw new Error('Offline e sem cache disponível para a página inicial.');
+          if (req.mode === 'navigate') {
+            const shellFallback =
+              (await caches.match(`${BASE_PATH}index.html`)) ||
+              (await caches.match(BASE_PATH));
+            if (shellFallback) return shellFallback;
+          }
+          throw new Error('Offline e sem cache disponível para o recurso solicitado.');
         }
       })()
     );

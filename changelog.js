@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.22';
-export const APP_BUILD = 22;
+export const APP_VERSION = '0.6.23';
+export const APP_BUILD = 23;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.23',
+    build: 23,
+    date: '2026-12-10',
+    changes: [
+      'Adiciona validação automática de versão, build e integridade do changelog.js no fluxo de build e deploy.',
+      'Torna o Service Worker mais resiliente offline, usando o index.html em cache como fallback em falhas de navegação.',
+      'Exibe resumo detalhado em falhas de lote com o placar de acertos, a causa principal do erro e orientação para tentar novamente.'
+    ]
+  },
   {
     version: '0.6.22',
     build: 22,
