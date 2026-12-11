@@ -20,9 +20,20 @@ function copyChangelogPlugin() {
   };
 }
 
+const includeNativeAdMob = process.env.VITE_ADMOB_NATIVE_PLUGIN === 'true';
+
 export default defineConfig({
   base: './',
   plugins: [copyChangelogPlugin()],
+  resolve: {
+    // PWA e edição Pro não precisam instalar nem empacotar o plugin nativo.
+    // O workflow Android Free ativa a inclusão após instalar o pacote.
+    alias: includeNativeAdMob
+      ? {}
+      : {
+          '@capacitor-community/admob': resolve(__dirname, 'src/js/platform/admobPluginStub.js')
+        }
+  },
   build: {
     outDir: 'dist',
     target: 'es2022'

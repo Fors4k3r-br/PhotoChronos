@@ -1,7 +1,27 @@
-export const APP_VERSION = '0.6.23';
-export const APP_BUILD = 23;
+export const APP_VERSION = '0.6.25';
+export const APP_BUILD = 25;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.25',
+    build: 25,
+    date: '2026-12-11',
+    changes: [
+      'Corrige a concessão da recompensa AdMob: fotos extras só são liberadas após confirmação válida do anúncio premiado.',
+      'Mantém a cota diária Free no PWA sem conceder recompensa automática fora do Android nativo.',
+      'Contabiliza cada foto imediatamente após a confirmação do salvamento, inclusive em lotes parcialmente concluídos.',
+      'Isola o plugin AdMob no build Android Free e impede IDs de teste em APKs assinados de produção.'
+    ]
+  },
+  {
+    version: '0.6.24',
+    build: 24,
+    date: '2026-12-11',
+    changes: [
+      'Integra anúncio premiado (Rewarded Ad) do AdMob na edição Free no Android nativo sem alterar a edição Pro.',
+      'Aplica limite diário de 10 fotos na edição Free com opção de liberar fotos extras via anúncio premiado.'
+    ]
+  },
   {
     version: '0.6.23',
     build: 23,
@@ -30,40 +50,6 @@ export const CHANGELOG = [
       'Implementa seleção de pastas de origem e destino no APK Android pelo Storage Access Framework (SAF).',
       'Mantém URLs das miniaturas estáveis durante a organização e evita recarregamentos lazy instáveis no WebView.',
       'Posiciona as barras de carregamento e revisão imediatamente abaixo das abas e compacta a barra inferior no APK.'
-    ]
-  },
-  {
-    version: '0.6.20',
-    build: 20,
-    date: '2026-12-10',
-    changes: [
-      'Usa ./node_modules/.bin/cap e ./node_modules/.bin/capacitor-assets no workflow android.yml evitando "could not determine executable to run" no npx.'
-    ]
-  },
-  {
-    version: '0.6.19',
-    build: 19,
-    date: '2026-12-10',
-    changes: [
-      'Corrige quebras de linha e escapes no workflow .github/workflows/android.yml e executa npx cap sync android após ajustar build.gradle e o plugin SAF.'
-    ]
-  },
-  {
-    version: '0.6.18',
-    build: 18,
-    date: '2026-12-10',
-    changes: [
-      'Adiciona o workflow .github/workflows/android.yml para compilar e gerar o APK Android via Capacitor no GitHub Actions.',
-      'Adiciona capacitor.config.json com webDir apontando para dist e integra PhotoChronosSAFPlugin no build Android.'
-    ]
-  },
-  {
-    version: '0.6.17',
-    build: 17,
-    date: '2026-12-10',
-    changes: [
-      'Liga o controle preserveLastModified na interface e na exportação de cópias e substituição de originais em src/app.js.',
-      'Integra os fluxos de fileAccess.js (File System Access API e ponte Android SAF) na seleção de pasta, permissões, leitura e gravação.'
     ]
   }
 ];

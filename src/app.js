@@ -1,5 +1,15 @@
 import { APP_VERSION } from '../changelog.js';
 import {
+  FREE_DAILY_PHOTO_LIMIT,
+  FREE_REWARD_BONUS_PHOTOS,
+  getFreeDailyRemainingCount,
+  getFreeDailyUsedCount,
+  isFreeEdition,
+  isNativeAndroidApp,
+  recordFreePhotosProcessed,
+  showFreeRewardedAd
+} from './js/platform/admobFree.js';
+import {
   canPickDestinationFolder,
   describeFileAccessCapabilities,
   ensureWritablePermission,
@@ -76,7 +86,8 @@ const state = {
   mode: 'copy',
   preserveLastModified: false,
   namingSettings: normalizeSettings(DEFAULT_NAMING_SETTINGS),
-  results: null
+  results: null,
+  freeQuotaBonus: 0
 };
 let homeView = true;
 
@@ -136,7 +147,8 @@ if (themeBtn) {
 
 const verEl = $('#appVersion');
 if (verEl) verEl.textContent = APP_VERSION;
-document.title = `PhotoChronos · ${APP_VERSION}`;
+const editionSuffix = isFreeEdition() ? ' Free' : '';
+document.title = `PhotoChronos${editionSuffix} · ${APP_VERSION}`;
 
 let toastTimer;
 function hideToast() {
@@ -2448,8 +2460,9 @@ function getNamedExportPairs() {
   return pairs.map((pair, index) => ({ ...pair, output: names[index] }));
 }
 
-async function exportCopies(results) {
-  const pairs = getNamedExportPairs();
+async function exportCopies(results, maxCount = null) {
+  const allPairs = getNamedExportPairs();
+  const pairs = Number.isInteger(maxCount) && maxCount >= 0 ? allPairs.slice(0, maxCount) : allPairs;
   const total = pairs.length;
   const stages = destinationHandle
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
@@ -2466,6 +2479,7 @@ async function exportCopies(results) {
     try {
       const out = destinationHandle ? await saveCopyToDirectory(item, date, pairs[i].output, onStage) : await downloadCopy(item, date, pairs[i].output, onStage);
       results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
+      if (isFreeEdition()) recordFreePhotosProcessed(1);
     } catch (err) {
       results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
     }
@@ -2473,8 +2487,9 @@ async function exportCopies(results) {
   }
 }
 
-async function exportReplace(results) {
-  const pairs = getOrderedExportPairs();
+async function exportReplace(results, maxCount = null) {
+  const allPairs = getOrderedExportPairs();
+  const pairs = Number.isInteger(maxCount) && maxCount >= 0 ? allPairs.slice(0, maxCount) : allPairs;
   const total = pairs.length;
   const preserveLastModified = getPreserveLastModified();
   for (let i = 0; i < total; i++) {
@@ -2507,6 +2522,7 @@ async function exportReplace(results) {
       item.metadataDate = check.date;
       item.dateFromName = false;
       results.push({ ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
+      if (isFreeEdition()) recordFreePhotosProcessed(1);
     } catch (err) {
       let message = `${err.message} (original restaurado)`;
       try {
@@ -2536,6 +2552,70 @@ async function startExport() {
   }
   if (state.preview.length !== state.items.length && !computePreview()) return;
 
+  let allowedBatchCount = state.items.length;
+  if (isFreeEdition()) {
+    const usedToday = getFreeDailyUsedCount();
+    const baseRemaining = getFreeDailyRemainingCount(FREE_DAILY_PHOTO_LIMIT);
+    const effectiveRemaining = Math.max(0, baseRemaining + (state.freeQuotaBonus || 0));
+
+    if (state.items.length > effectiveRemaining) {
+      // Rewarded ads are available only in the native Android Free APK.
+      // PWA Free keeps the same daily quota and never grants a web fallback reward.
+      if (!isNativeAndroidApp()) {
+        if (effectiveRemaining <= 0) {
+          await confirmDialog({
+            title: 'Limite diário gratuito atingido',
+            text: `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. A cota será renovada amanhã.`,
+            okLabel: 'Entendi',
+          });
+          return;
+        }
+        const onlyRemaining = await confirmDialog({
+          title: `Limite diário Free: ${effectiveRemaining} fotos restantes`,
+          text: `Este lote tem ${state.items.length} fotos. No PWA, a cota é de ${FREE_DAILY_PHOTO_LIMIT} fotos por dia e não há anúncio premiado. Você pode salvar apenas as ${effectiveRemaining} primeiras fotos.`,
+          okLabel: `Salvar ${effectiveRemaining}`
+        });
+        if (!onlyRemaining) return;
+        allowedBatchCount = effectiveRemaining;
+      } else {
+        const wantAd = await confirmDialog({
+          title: effectiveRemaining <= 0
+            ? 'Limite diário gratuito atingido (10 fotos/dia)'
+            : `Limite diário Free: ${effectiveRemaining} de ${FREE_DAILY_PHOTO_LIMIT} fotos restantes hoje`,
+          text: effectiveRemaining <= 0
+            ? `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. Assista a um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos neste lote.`
+            : `Este lote tem ${state.items.length} fotos. Assista a um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos, ou salve apenas as ${effectiveRemaining} primeiras fotos disponíveis.`,
+          okLabel: 'Assistir anúncio'
+        });
+
+        if (wantAd) {
+          toast('Carregando anúncio…', 'info', 2500);
+          const adRes = await showFreeRewardedAd();
+          if (adRes.rewarded === true) {
+            state.freeQuotaBonus = (state.freeQuotaBonus || 0) + FREE_REWARD_BONUS_PHOTOS;
+            allowedBatchCount = Math.min(state.items.length, baseRemaining + state.freeQuotaBonus);
+            toast(`Recompensa confirmada! Liberadas até ${allowedBatchCount} fotos neste lote.`, 'info', 4500);
+          } else if (effectiveRemaining > 0) {
+            allowedBatchCount = effectiveRemaining;
+            toast('Não foi possível concluir o anúncio. Serão processadas apenas as fotos restantes da cota.', 'warn', 5000);
+          } else {
+            toast('Anúncio não concluído ou indisponível. O limite diário permanece ativo.', 'warn', 5000);
+            return;
+          }
+        } else {
+          if (effectiveRemaining <= 0) return;
+          const onlyRemaining = await confirmDialog({
+            title: `Processar apenas ${effectiveRemaining} ${effectiveRemaining === 1 ? 'foto' : 'fotos'}?`,
+            text: `Serão processadas as ${effectiveRemaining} primeiras fotos dentro da cota diária gratuita de ${FREE_DAILY_PHOTO_LIMIT} fotos.`,
+            okLabel: `Salvar ${effectiveRemaining}`
+          });
+          if (!onlyRemaining) return;
+          allowedBatchCount = effectiveRemaining;
+        }
+      }
+    }
+  }
+
   if (state.mode === 'replace') {
     const ok = await confirmDialog({
       title: `Substituir ${plural(state.items.length, 'original', 'originais')}?`,
@@ -2562,8 +2642,8 @@ async function startExport() {
 
   const results = [];
   try {
-    if (state.mode === 'replace') await exportReplace(results);
-    else await exportCopies(results);
+    if (state.mode === 'replace') await exportReplace(results, allowedBatchCount);
+    else await exportCopies(results, allowedBatchCount);
   } catch (err) {
     toast(`Erro inesperado: ${err.message}`, 'error', 7000);
   } finally {
