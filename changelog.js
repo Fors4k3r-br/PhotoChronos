@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.25';
-export const APP_BUILD = 25;
+export const APP_VERSION = '0.6.26';
+export const APP_BUILD = 26;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.26',
+    build: 26,
+    date: '2026-12-12',
+    changes: [
+      'Corrige a marcação da barra de navegação para que apenas a aba Início fique ativa na tela inicial.',
+      'Mantém a tela ativa (com esmaecimento padrão do sistema, sem bloqueio) durante o processamento e exportação de fotos no Android.',
+      'Aplica a nova regra de cota diária Free (10 fotos) sem bônus cumulativo entre lotes e com bloqueio de extras quando offline.'
+    ]
+  },
   {
     version: '0.6.25',
     build: 25,
