@@ -47,8 +47,8 @@ jobs:
 
       - name: Instalar dependências npm, Capacitor Android e AdMob
         run: |
-          npm install
-          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets @capacitor-community/admob@7.2.0 sharp
+          npm ci
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets @capacitor-community/admob@7.2.0 sharp
           test -x node_modules/.bin/cap || {
             echo "ERRO: executável local do Capacitor CLI não foi instalado (node_modules/.bin/cap)."
             exit 1
