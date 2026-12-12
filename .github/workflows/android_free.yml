@@ -10,9 +10,13 @@ on:
       release_rascunho:
         description: "Release como rascunho (só visível para você)"
         type: boolean
-        default: true
+        default: false
       apk_direto:
         description: "Artefato como APK direto (sem zip)"
+        type: boolean
+        default: false
+      permitir_ids_teste_apk_assinado:
+        description: "Permitir APK Free assinado usando os IDs oficiais de teste do Google AdMob"
         type: boolean
         default: false
 
@@ -61,12 +65,13 @@ jobs:
           VITE_ADMOB_REWARDED_UNIT_ID: ${{ secrets.ADMOB_REWARDED_UNIT_ID_FREE || vars.ADMOB_REWARDED_UNIT_ID_FREE || 'ca-app-pub-3940256099942544/5224354917' }}
           ADMOB_APP_ID_FREE: ${{ secrets.ADMOB_APP_ID_FREE || vars.ADMOB_APP_ID_FREE || 'ca-app-pub-3940256099942544~3347511713' }}
           ANDROID_KEYSTORE_BASE64_FREE: ${{ secrets.ANDROID_KEYSTORE_BASE64_FREE }}
+          PERMITIR_IDS_TESTE_APK_ASSINADO: ${{ inputs.permitir_ids_teste_apk_assinado }}
         run: |
-          # Builds assinados são de produção: não permitir IDs oficiais de teste.
-          if [ -n "$ANDROID_KEYSTORE_BASE64_FREE" ]; then
+          # Por padrão, APKs assinados exigem IDs reais. A opção manual libera IDs de teste.
+          if [ -n "$ANDROID_KEYSTORE_BASE64_FREE" ] && [ "$PERMITIR_IDS_TESTE_APK_ASSINADO" != "true" ]; then
             if [ "$VITE_ADMOB_REWARDED_UNIT_ID" = "ca-app-pub-3940256099942544/5224354917" ] || \
                [ "$ADMOB_APP_ID_FREE" = "ca-app-pub-3940256099942544~3347511713" ]; then
-              echo "ERRO: configure os IDs reais do AdMob Free antes de gerar um APK assinado."
+              echo "ERRO: APK Free assinado com IDs de teste bloqueado. Marque 'Permitir APK Free assinado usando os IDs oficiais de teste do Google AdMob' para liberar este build."
               exit 1
             fi
           fi
