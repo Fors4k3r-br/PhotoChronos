@@ -2675,19 +2675,18 @@ async function startExport() {
   if (state.preview.length !== state.items.length && !computePreview()) return;
 
   exportCancelRequested = false;
-  state.freeQuotaBonus = 0;
 
   let allowedBatchCount = state.items.length;
+  state.freeQuotaBonus = 0;
+
   if (isFreeEdition()) {
     const usedToday = getFreeDailyUsedCount();
     const baseRemaining = getFreeDailyRemainingCount(FREE_DAILY_PHOTO_LIMIT);
-    const effectiveRemaining = Math.max(0, baseRemaining + (state.freeQuotaBonus || 0));
+    const isOnline = typeof navigator === 'undefined' ? true : Boolean(navigator.onLine);
 
-    if (state.items.length > effectiveRemaining) {
-      // Rewarded ads are available only in the native Android Free APK.
-      // PWA Free keeps the same daily quota and never grants a web fallback reward.
+    if (state.items.length > baseRemaining) {
       if (!isNativeAndroidApp()) {
-        if (effectiveRemaining <= 0) {
+        if (baseRemaining <= 0) {
           await confirmDialog({
             title: 'Limite diário gratuito atingido',
             text: `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. A cota será renovada amanhã.`,
@@ -2696,47 +2695,72 @@ async function startExport() {
           return;
         }
         const onlyRemaining = await confirmDialog({
-          title: `Limite diário Free: ${effectiveRemaining} fotos restantes`,
-          text: `Este lote tem ${state.items.length} fotos. No PWA, a cota é de ${FREE_DAILY_PHOTO_LIMIT} fotos por dia e não há anúncio premiado. Você pode salvar apenas as ${effectiveRemaining} primeiras fotos.`,
-          okLabel: `Salvar ${effectiveRemaining}`
+          title: `Limite diário Free: ${baseRemaining} fotos restantes`,
+          text: `Este lote tem ${state.items.length} fotos. No PWA, a cota é de ${FREE_DAILY_PHOTO_LIMIT} fotos por dia e não há anúncio premiado. Você pode salvar apenas as ${baseRemaining} primeiras fotos.`,
+          okLabel: `Salvar ${baseRemaining}`
         });
         if (!onlyRemaining) return;
-        allowedBatchCount = effectiveRemaining;
-      } else {
-        const wantAd = await confirmDialog({
-          title: effectiveRemaining <= 0
-            ? 'Limite diário gratuito atingido (10 fotos/dia)'
-            : `Limite diário Free: ${effectiveRemaining} de ${FREE_DAILY_PHOTO_LIMIT} fotos restantes hoje`,
-          text: effectiveRemaining <= 0
-            ? `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. Assista a um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos neste lote.`
-            : `Este lote tem ${state.items.length} fotos. Assista a um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos, ou salve apenas as ${effectiveRemaining} primeiras fotos disponíveis.`,
-          okLabel: 'Assistir anúncio'
+        allowedBatchCount = baseRemaining;
+      } else if (!isOnline) {
+        if (baseRemaining <= 0) {
+          await confirmDialog({
+            title: 'Sem conexão com a internet',
+            text: `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. Você precisa estar online para assistir a um anúncio e liberar mais fotos.`,
+            okLabel: 'Entendi'
+          });
+          return;
+        }
+        const onlyRemaining = await confirmDialog({
+          title: `Modo offline: ${baseRemaining} de ${FREE_DAILY_PHOTO_LIMIT} fotos restantes`,
+          text: `Este lote tem ${state.items.length} fotos. Sem internet, apenas as ${baseRemaining} fotos restantes da cota gratuita podem ser processadas hoje. Você precisa estar online para assistir a anúncios e liberar o restante.`,
+          okLabel: `Salvar ${baseRemaining}`
         });
+        if (!onlyRemaining) return;
+        allowedBatchCount = baseRemaining;
+      } else {
+        let currentCapacity = baseRemaining;
+        let sessionBonus = 0;
 
-        if (wantAd) {
+        while (state.items.length > currentCapacity) {
+          const missingPhotos = state.items.length - currentCapacity;
+          const wantAd = await confirmDialog({
+            title: currentCapacity <= 0
+              ? 'Limite diário gratuito atingido'
+              : `Liberar mais fotos (${currentCapacity} de ${state.items.length} liberadas)`,
+            text: currentCapacity <= 0
+              ? `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. Assista a um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos neste lote (faltam ${missingPhotos} fotos).`
+              : `Foram liberadas ${currentCapacity} de ${state.items.length} fotos neste lote. Assista a mais um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos (faltam ${missingPhotos} fotos), ou salve apenas as ${currentCapacity} liberadas agora.`,
+            okLabel: 'Assistir anúncio'
+          });
+
+          if (!wantAd) {
+            if (currentCapacity <= 0) return;
+            const onlyCurrent = await confirmDialog({
+              title: `Processar apenas ${currentCapacity} ${currentCapacity === 1 ? 'foto' : 'fotos'}?`,
+              text: `Serão processadas apenas as ${currentCapacity} fotos liberadas até o momento (sem acúmulo de bônus para próximos lotes).`,
+              okLabel: `Salvar ${currentCapacity}`
+            });
+            if (!onlyCurrent) return;
+            break;
+          }
+
           toast('Carregando anúncio…', 'info', 2500);
           const adRes = await showFreeRewardedAd();
           if (adRes.rewarded === true) {
-            state.freeQuotaBonus = (state.freeQuotaBonus || 0) + FREE_REWARD_BONUS_PHOTOS;
-            allowedBatchCount = Math.min(state.items.length, baseRemaining + state.freeQuotaBonus);
-            toast(`Recompensa confirmada! Liberadas até ${allowedBatchCount} fotos neste lote.`, 'info', 4500);
-          } else if (effectiveRemaining > 0) {
-            allowedBatchCount = effectiveRemaining;
-            toast('Não foi possível concluir o anúncio. Serão processadas apenas as fotos restantes da cota.', 'warn', 5000);
+            sessionBonus += FREE_REWARD_BONUS_PHOTOS;
+            currentCapacity = baseRemaining + sessionBonus;
+            toast(`Recompensa confirmada! Capacidade atual deste lote: ${Math.min(state.items.length, currentCapacity)} fotos.`, 'info', 4000);
+          } else if (currentCapacity > 0) {
+            toast('Anúncio não concluído ou indisponível. Serão processadas apenas as fotos já liberadas.', 'warn', 5000);
+            break;
           } else {
             toast('Anúncio não concluído ou indisponível. O limite diário permanece ativo.', 'warn', 5000);
             return;
           }
-        } else {
-          if (effectiveRemaining <= 0) return;
-          const onlyRemaining = await confirmDialog({
-            title: `Processar apenas ${effectiveRemaining} ${effectiveRemaining === 1 ? 'foto' : 'fotos'}?`,
-            text: `Serão processadas as ${effectiveRemaining} primeiras fotos dentro da cota diária gratuita de ${FREE_DAILY_PHOTO_LIMIT} fotos.`,
-            okLabel: `Salvar ${effectiveRemaining}`
-          });
-          if (!onlyRemaining) return;
-          allowedBatchCount = effectiveRemaining;
         }
+
+        state.freeQuotaBonus = sessionBonus;
+        allowedBatchCount = Math.min(state.items.length, currentCapacity);
       }
     }
   }
