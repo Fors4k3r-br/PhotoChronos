@@ -262,23 +262,45 @@ const saveProgress = makeProgress($('#saveProgress'));
 
 let loadCancelRequested = false;
 const cancelLoadBtn = $('#cancelLoadBtn');
+
+async function requestCancelLoad() {
+  if (!state.loading || loadCancelRequested) return;
+  const ok = await confirmDialog({
+    title: 'Cancelar carregamento?',
+    text: 'As fotos já carregadas permanecem na lista e as restantes não serão processadas.',
+    okLabel: 'Sim, cancelar'
+  });
+  if (!ok || !state.loading || loadCancelRequested) return;
+  loadCancelRequested = true;
+  if (cancelLoadBtn) cancelLoadBtn.disabled = true;
+  toast('Cancelando carregamento…', 'info', 2500);
+}
+
 if (cancelLoadBtn) {
   cancelLoadBtn.onclick = () => {
-    if (!state.loading || loadCancelRequested) return;
-    loadCancelRequested = true;
-    cancelLoadBtn.disabled = true;
-    toast('Cancelando carregamento…', 'info', 2500);
+    void requestCancelLoad();
   };
 }
 
 let exportCancelRequested = false;
 const cancelSaveBtn = $('#cancelSaveBtn');
+
+async function requestCancelExport() {
+  if (!state.exporting || exportCancelRequested) return;
+  const ok = await confirmDialog({
+    title: 'Cancelar salvamento?',
+    text: 'As fotos já concluídas permanecem salvas e as próximas da fila não serão processadas.',
+    okLabel: 'Sim, cancelar'
+  });
+  if (!ok || !state.exporting || exportCancelRequested) return;
+  exportCancelRequested = true;
+  if (cancelSaveBtn) cancelSaveBtn.disabled = true;
+  toast('Cancelando processamento…', 'info', 2500);
+}
+
 if (cancelSaveBtn) {
   cancelSaveBtn.onclick = () => {
-    if (!state.exporting || exportCancelRequested) return;
-    exportCancelRequested = true;
-    cancelSaveBtn.disabled = true;
-    toast('Cancelando processamento…', 'info', 2500);
+    void requestCancelExport();
   };
 }
 
@@ -515,10 +537,6 @@ async function resolveReadableSourceFile(item) {
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
   img.alt = altText;
-  // A grade é pequena e as imagens são miniaturas: carregamento eager evita
-  // falhas/reaparições do lazy loader dentro do WebView Android ao reconstruir cards.
-  // No PWA Android, o carregamento gradual reduz decodificações simultâneas;
-  // no APK mantemos eager, comportamento já validado no WebView.
   img.loading = (isAndroid && !isNativeAndroid) ? 'lazy' : 'eager';
   img.decoding = 'async';
   img.onerror = () => {
