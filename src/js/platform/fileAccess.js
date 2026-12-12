@@ -110,3 +110,14 @@ export async function overwriteTargetFile(item, newFileBytes, fallbackFile) {
 
   throw new Error('Gravação direta indisponível neste dispositivo ou navegador.');
 }
+
+export async function setKeepScreenOn(enabled) {
+  const bridge = getSafBridge();
+  if (!bridge || typeof bridge.setKeepScreenOn !== 'function') return false;
+  try {
+    const res = await bridge.setKeepScreenOn({ enabled: Boolean(enabled) });
+    return Boolean(res?.ok ?? true);
+  } catch {
+    return false;
+  }
+}
