@@ -16,9 +16,11 @@ import {
   getSafBridge,
   overwriteTargetFile,
   readUpdatedFileFromTarget,
+  deleteSafUri,
   setKeepScreenOn
 } from './js/platform/fileAccess.js';
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
+import { savePendingBackup, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder } from './js/reorder.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
@@ -88,6 +90,8 @@ const state = {
   preserveLastModified: false,
   namingSettings: normalizeSettings(DEFAULT_NAMING_SETTINGS),
   results: null,
+  retryBaseResults: null,
+  retryIds: null,
   freeQuotaBonus: 0
 };
 let homeView = true;
@@ -434,6 +438,9 @@ if (backBtn) {
     if (state.step === 4 && state.results) {
       const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
       if (allSucceeded) return;
+      state.retryBaseResults = [...state.results.list];
+      const failedIds = state.results.list.filter(result => !result.ok).map(result => result.id).filter(Boolean);
+      state.retryIds = new Set(failedIds.length ? failedIds : state.items.map(item => item.id));
       state.results = null;
       showSaveForm();
       goTo(3);
@@ -597,6 +604,8 @@ function releaseThumbnail(item) {
 function invalidatePreview() {
   state.preview = [];
   state.results = null;
+  state.retryBaseResults = null;
+  state.retryIds = null;
   state.maxStep = 1;
 }
 
@@ -2500,7 +2509,9 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     }
     const folderParts = String(output.folder || '').split('/').filter(Boolean);
     const relFolder = folderParts.join('/');
-    const written = await bridge.writeCopyToTree({
+    let written = null;
+    try {
+    written = await bridge.writeCopyToTree({
       treeUri: destinationHandle.uri,
       relativeFolder: relFolder,
       fileName: output.name,
@@ -2518,6 +2529,13 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     }
     const savedName = written.displayName || output.name;
     return { savedAs: [relFolder, savedName].filter(Boolean).join('/'), confirmed: check.date };
+    } catch (err) {
+      if (written?.uri) {
+        try { await deleteSafUri(written.uri); }
+        catch (cleanupErr) { throw new Error(`${err.message} Além disso, não foi possível remover a cópia incompleta: ${cleanupErr.message}`); }
+      }
+      throw err;
+    }
   }
 
   const okPerm = await ensureWritablePermission(destinationHandle);
@@ -2598,10 +2616,17 @@ function getNamedExportPairs() {
   return pairs.map((pair, index) => ({ ...pair, output: names[index] }));
 }
 
+function upsertExportResult(results, result) {
+  const index = results.findIndex(existing => existing.id === result.id);
+  if (index >= 0) results[index] = result;
+  else results.push(result);
+}
+
 async function exportCopies(results, maxCount = null) {
-  const allPairs = getNamedExportPairs();
+  const allPairs = getNamedExportPairs().filter(pair => !state.retryIds || state.retryIds.has(pair.item.id));
   const pairs = Number.isInteger(maxCount) && maxCount >= 0 ? allPairs.slice(0, maxCount) : allPairs;
   const total = pairs.length;
+  let processed = 0;
   const stages = destinationHandle
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
     : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'enviando para download'] };
@@ -2614,34 +2639,42 @@ async function exportCopies(results, maxCount = null) {
       saveProgress.set((i + fraction) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — ${text}`);
     };
     onStage('write');
-    const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
+    const row = { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     try {
       const out = destinationHandle ? await saveCopyToDirectory(item, date, pairs[i].output, onStage) : await downloadCopy(item, date, pairs[i].output, onStage);
-      results.push({ ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
+      upsertExportResult(results, { ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
       if (isFreeEdition()) recordFreePhotosProcessed(1);
     } catch (err) {
-      results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
+      upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
+    processed = i + 1;
+  }
+  for (const { item, date } of allPairs.slice(processed)) {
+    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : 'Foto não processada nesta execução por limite de cota.' });
   }
 }
 
 async function exportReplace(results, maxCount = null) {
-  const allPairs = getOrderedExportPairs();
+  const allPairs = getOrderedExportPairs().filter(pair => !state.retryIds || state.retryIds.has(pair.item.id));
   const pairs = Number.isInteger(maxCount) && maxCount >= 0 ? allPairs.slice(0, maxCount) : allPairs;
   const total = pairs.length;
+  let processed = 0;
   const preserveLastModified = getPreserveLastModified();
   for (let i = 0; i < total; i++) {
     if (exportCancelRequested) break;
     const { item, date } = pairs[i];
-    const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
+    const row = { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     let backup = null;
+    let recoveryId = null;
     try {
       const targetRef = item.handle || (item.safUri ? { uri: item.safUri, writable: true } : null);
       const okPerm = await ensureWritablePermission(targetRef);
       if (!okPerm) throw new Error('Permissão de escrita não concedida.');
       const sourceFile = await resolveReadableSourceFile(item);
       backup = new Uint8Array(await sourceFile.arrayBuffer());
+      recoveryId = `replace-${item.id}-${Date.now()}`;
+      await savePendingBackup({ id: recoveryId, name: item.file.name, safUri: item.safUri || null, handle: item.handle || null, bytes: new Blob([backup], { type: sourceFile.type || 'application/octet-stream' }) });
       const result = await writePhotoDate(
         sourceFile,
         date,
@@ -2661,7 +2694,8 @@ async function exportReplace(results, maxCount = null) {
       item.file = reread;
       item.metadataDate = check.date;
       item.dateFromName = false;
-      results.push({ ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
+      await deleteBackup(recoveryId);
+      upsertExportResult(results, { ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
       if (isFreeEdition()) recordFreePhotosProcessed(1);
     } catch (err) {
       let message = `${err.message} (original restaurado)`;
@@ -2670,11 +2704,16 @@ async function exportReplace(results, maxCount = null) {
           await overwriteTargetFile(item, backup, item.file);
         }
       } catch (rollbackErr) {
-        message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}`;
+        message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}. O backup persistente foi mantido para recuperação na próxima abertura.`;
       }
-      results.push({ ...row, ok: false, savedAs: '', confirmed: '', error: message });
+      if (backup && !message.startsWith('FALHA CRÍTICA:')) { try { await deleteBackup(recoveryId); } catch {} }
+      upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', error: message });
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
+    processed = i + 1;
+  }
+  for (const { item, date } of allPairs.slice(processed)) {
+    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : 'Foto não processada nesta execução por limite de cota.' });
   }
 }
 
@@ -2694,7 +2733,8 @@ async function startExport() {
 
   exportCancelRequested = false;
 
-  let allowedBatchCount = state.items.length;
+  const pendingCount = state.retryIds ? state.retryIds.size : state.items.length;
+  let allowedBatchCount = pendingCount;
   state.freeQuotaBonus = 0;
 
   if (isFreeEdition()) {
@@ -2702,7 +2742,7 @@ async function startExport() {
     const baseRemaining = getFreeDailyRemainingCount(FREE_DAILY_PHOTO_LIMIT);
     const isOnline = typeof navigator === 'undefined' ? true : Boolean(navigator.onLine);
 
-    if (state.items.length > baseRemaining) {
+    if (pendingCount > baseRemaining) {
       if (!isNativeAndroidApp()) {
         if (baseRemaining <= 0) {
           await confirmDialog({
@@ -2714,7 +2754,7 @@ async function startExport() {
         }
         const onlyRemaining = await confirmDialog({
           title: `Limite diário Free: ${baseRemaining} fotos restantes`,
-          text: `Este lote tem ${state.items.length} fotos. No PWA, a cota é de ${FREE_DAILY_PHOTO_LIMIT} fotos por dia e não há anúncio premiado. Você pode salvar apenas as ${baseRemaining} primeiras fotos.`,
+          text: `Este lote tem ${pendingCount} fotos. No PWA, a cota é de ${FREE_DAILY_PHOTO_LIMIT} fotos por dia e não há anúncio premiado. Você pode salvar apenas as ${baseRemaining} primeiras fotos.`,
           okLabel: `Salvar ${baseRemaining}`
         });
         if (!onlyRemaining) return;
@@ -2730,7 +2770,7 @@ async function startExport() {
         }
         const onlyRemaining = await confirmDialog({
           title: `Modo offline: ${baseRemaining} de ${FREE_DAILY_PHOTO_LIMIT} fotos restantes`,
-          text: `Este lote tem ${state.items.length} fotos. Sem internet, apenas as ${baseRemaining} fotos restantes da cota gratuita podem ser processadas hoje. Você precisa estar online para assistir a anúncios e liberar o restante.`,
+          text: `Este lote tem ${pendingCount} fotos. Sem internet, apenas as ${baseRemaining} fotos restantes da cota gratuita podem ser processadas hoje. Você precisa estar online para assistir a anúncios e liberar o restante.`,
           okLabel: `Salvar ${baseRemaining}`
         });
         if (!onlyRemaining) return;
@@ -2739,12 +2779,12 @@ async function startExport() {
         let currentCapacity = baseRemaining;
         let sessionBonus = 0;
 
-        while (state.items.length > currentCapacity) {
-          const missingPhotos = state.items.length - currentCapacity;
+        while (pendingCount > currentCapacity) {
+          const missingPhotos = pendingCount - currentCapacity;
           const wantAd = await confirmDialog({
             title: currentCapacity <= 0
               ? 'Limite diário gratuito atingido'
-              : `Liberar mais fotos (${currentCapacity} de ${state.items.length} liberadas)`,
+              : `Liberar mais fotos (${currentCapacity} de ${pendingCount} liberadas)`,
             text: currentCapacity <= 0
               ? `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. Assista a um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos neste lote (faltam ${missingPhotos} fotos).`
               : `Foram liberadas ${currentCapacity} de ${state.items.length} fotos neste lote. Assista a mais um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos (faltam ${missingPhotos} fotos), ou salve apenas as ${currentCapacity} liberadas agora.`,
@@ -2767,7 +2807,7 @@ async function startExport() {
           if (adRes.rewarded === true) {
             sessionBonus += FREE_REWARD_BONUS_PHOTOS;
             currentCapacity = baseRemaining + sessionBonus;
-            toast(`Recompensa confirmada! Capacidade atual deste lote: ${Math.min(state.items.length, currentCapacity)} fotos.`, 'info', 4000);
+            toast(`Recompensa confirmada! Capacidade atual deste lote: ${Math.min(pendingCount, currentCapacity)} fotos.`, 'info', 4000);
           } else if (currentCapacity > 0) {
             toast('Anúncio não concluído ou indisponível. Serão processadas apenas as fotos já liberadas.', 'warn', 5000);
             break;
@@ -2778,15 +2818,15 @@ async function startExport() {
         }
 
         state.freeQuotaBonus = sessionBonus;
-        allowedBatchCount = Math.min(state.items.length, currentCapacity);
+        allowedBatchCount = Math.min(pendingCount, currentCapacity);
       }
     }
   }
 
   if (state.mode === 'replace') {
     const ok = await confirmDialog({
-      title: `Substituir ${plural(state.items.length, 'original', 'originais')}?`,
-      text: 'Os arquivos originais serão alterados. Cada um é mantido na memória e restaurado automaticamente se a gravação falhar.',
+      title: `Substituir ${plural(pendingCount, 'original', 'originais')}?`,
+      text: 'Antes de alterar cada original, o aplicativo salva um backup persistente. Se a gravação falhar, tenta restaurá-lo automaticamente; se o aplicativo for encerrado inesperadamente, oferecerá a recuperação na próxima abertura.',
       okLabel: 'Substituir originais'
     });
     if (!ok) return;
@@ -2812,7 +2852,7 @@ async function startExport() {
   updateChrome();
   window.scrollTo({ top: 0, behavior: 'auto' });
 
-  const results = [];
+  const results = state.retryBaseResults ? [...state.retryBaseResults] : [];
   const wasCancelled = () => exportCancelRequested;
   try {
     if (state.mode === 'replace') await exportReplace(results, allowedBatchCount);
@@ -2834,6 +2874,8 @@ async function startExport() {
     }
   }
   state.results = { list: results, mode: state.mode, destination: destinationHandle?.name || null };
+  state.retryBaseResults = null;
+  state.retryIds = null;
   saveProgress.hide();
   renderResult();
   updateChrome();
@@ -2869,7 +2911,7 @@ function renderResult() {
     const firstFriendly = friendlyError(failList[0].error);
     const reason = firstFriendly?.text ? ` Causa principal: ${firstFriendly.text}` : '';
     where.textContent =
-      `${okList.length} de ${list.length} ${list.length === 1 ? 'foto processada' : 'fotos processadas'} sem erro.${reason} Use "Alterar configurações" para ajustar e tentar novamente.`;
+      `${okList.length} de ${list.length} ${list.length === 1 ? 'foto processada' : 'fotos processadas'} sem erro.${reason} Use "Alterar configurações" para ajustar e tentar novamente apenas as fotos que falharam.`;
   } else if (mode === 'replace') {
     where.textContent = 'As datas foram gravadas diretamente nos arquivos originais.';
   } else if (destination) {
@@ -2990,6 +3032,8 @@ async function resetSession() {
   state.exporting = false;
   state.mode = 'copy';
   state.results = null;
+  state.retryBaseResults = null;
+  state.retryIds = null;
   state.maxStep = 1;
   destinationHandle = null;
   endDateTouched = false;
@@ -3014,6 +3058,47 @@ async function resetSession() {
   toast('Nova sessão iniciada.');
 }
 
+
+async function offerPendingOriginalRecovery() {
+  let pending = [];
+  try { pending = (await listBackups()).filter(record => record.status === 'pending'); }
+  catch (err) { console.warn('Não foi possível consultar backups de recuperação:', err); return; }
+  if (!pending.length) return;
+  const accepted = await confirmDialog({
+    title: 'Recuperação de originais pendente',
+    text: `Foi encontrado ${pending.length} backup(s) de segurança de uma substituição interrompida. Deseja restaurar os arquivos originais agora?`,
+    okLabel: 'Restaurar originais'
+  });
+  if (!accepted) { toast('Os backups de segurança foram mantidos para recuperação posterior.', 'warn', 6000); return; }
+  let restored = 0;
+  for (const record of pending) {
+    try {
+      const blob = record.bytes instanceof Blob ? record.bytes : new Blob([record.bytes]);
+      if (record.safUri) {
+        const bridge = getSafBridge();
+        if (!bridge?.writeFileBase64) throw new Error('Ponte Android SAF indisponível.');
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.length)));
+        const result = await bridge.writeFileBase64({ uri: record.safUri, base64: btoa(binary), mimeType: blob.type });
+        if (!result?.ok) throw new Error(result?.error || 'Falha ao restaurar arquivo SAF.');
+      } else if (record.handle?.createWritable) {
+        let permission = await record.handle.queryPermission?.({ mode: 'readwrite' });
+        if (permission !== 'granted' && typeof record.handle.requestPermission === 'function') permission = await record.handle.requestPermission({ mode: 'readwrite' });
+        if (permission !== 'granted') throw new Error('Permissão do arquivo não está disponível.');
+        const writable = await record.handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+      } else {
+        throw new Error('Não há referência gravável para restaurar este original.');
+      }
+      await deleteBackup(record.id);
+      restored++;
+    } catch (err) { console.error(`Falha na recuperação de ${record.name}:`, err); }
+  }
+  toast(`${restored} de ${pending.length} original(is) restaurado(s).`, restored === pending.length ? 'ok' : 'warn', 7000);
+}
+
 /* ============================================================
    Início
    ============================================================ */
@@ -3032,3 +3117,4 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 renderGallery();
 showHome();
 window.__appReady = true;
+setTimeout(() => offerPendingOriginalRecovery(), 0);
