@@ -302,12 +302,14 @@ function updateChrome() {
     const n = index + 1;
     const button = $('button', li);
     const dot = $('.dot', li);
-    li.classList.toggle('active', n === state.step);
-    li.classList.toggle('done', n < state.step);
-    if (dot) dot.textContent = n < state.step ? '✓' : String(n);
+    const isCurrentStep = !homeView && n === state.step;
+    const isDoneStep = !homeView && n < state.step;
+    li.classList.toggle('active', isCurrentStep);
+    li.classList.toggle('done', isDoneStep);
+    if (dot) dot.textContent = isDoneStep ? '✓' : String(n);
     if (button) {
       button.disabled = Boolean(state.exporting || n > state.maxStep || (state.results && n < 4));
-      if (n === state.step) button.setAttribute('aria-current', 'step');
+      if (isCurrentStep) button.setAttribute('aria-current', 'step');
       else button.removeAttribute('aria-current');
     }
   });
