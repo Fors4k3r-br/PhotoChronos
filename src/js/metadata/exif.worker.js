@@ -47,9 +47,12 @@ const wasmFetch = async () => {
 
 self.onmessage = async event => {
   const { op, file, args, tags } = event.data;
+  let heartbeat = null;
   try {
     await loadWasm();
     progress({ phase: 'run' });
+    // Mantém o watchdog da página informado durante operações longas do WASM.
+    heartbeat = setInterval(() => progress({ phase: 'run', heartbeat: true }), 15000);
     let result;
     if (op === 'parse') {
       result = await parseMetadata(file, { fetch: wasmFetch, args });
@@ -62,11 +65,13 @@ self.onmessage = async event => {
       if (!(data instanceof Uint8Array)) data = new Uint8Array(data);
       transfer.push(data.buffer);
     }
+    if (heartbeat) clearInterval(heartbeat);
     self.postMessage(
       { ok: true, result: { success: !!result?.success, data, error: result?.error, warnings: result?.warnings } },
       transfer
     );
   } catch (err) {
+    if (heartbeat) clearInterval(heartbeat);
     self.postMessage({ ok: false, error: err?.message || String(err) });
   }
 };
