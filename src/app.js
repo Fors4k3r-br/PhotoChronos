@@ -15,7 +15,8 @@ import {
   ensureWritablePermission,
   getSafBridge,
   overwriteTargetFile,
-  readUpdatedFileFromTarget
+  readUpdatedFileFromTarget,
+  setKeepScreenOn
 } from './js/platform/fileAccess.js';
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { enableReorder } from './js/reorder.js';
@@ -2634,6 +2635,7 @@ async function startExport() {
   }
 
   state.exporting = true;
+  await setKeepScreenOn(true);
   const saveForm = $('#saveForm');
   const resCard = $('#resultCard');
   if (saveForm) saveForm.hidden = true;
@@ -2650,6 +2652,7 @@ async function startExport() {
     toast(`Erro inesperado: ${err.message}`, 'error', 7000);
   } finally {
     state.exporting = false;
+    await setKeepScreenOn(false);
   }
   state.results = { list: results, mode: state.mode, destination: destinationHandle?.name || null };
   saveProgress.hide();
@@ -2782,6 +2785,7 @@ function downloadReport() {
 }
 
 async function resetSession() {
+  await setKeepScreenOn(false);
   await clearAllStagedGalleryFiles();
   const defs = defaultDateParts();
   state.items.forEach(releaseThumbnail);
