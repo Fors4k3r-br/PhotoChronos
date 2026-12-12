@@ -260,6 +260,28 @@ function makeProgress(root) {
 const loadProgress = makeProgress($('#loadProgress'));
 const saveProgress = makeProgress($('#saveProgress'));
 
+let loadCancelRequested = false;
+const cancelLoadBtn = $('#cancelLoadBtn');
+if (cancelLoadBtn) {
+  cancelLoadBtn.onclick = () => {
+    if (!state.loading || loadCancelRequested) return;
+    loadCancelRequested = true;
+    cancelLoadBtn.disabled = true;
+    toast('Cancelando carregamento…', 'info', 2500);
+  };
+}
+
+let exportCancelRequested = false;
+const cancelSaveBtn = $('#cancelSaveBtn');
+if (cancelSaveBtn) {
+  cancelSaveBtn.onclick = () => {
+    if (!state.exporting || exportCancelRequested) return;
+    exportCancelRequested = true;
+    cancelSaveBtn.disabled = true;
+    toast('Cancelando processamento…', 'info', 2500);
+  };
+}
+
 setEngineListener(m => {
   let suffix = '';
   if (m.phase === 'download' && m.loaded < m.total) {
@@ -1425,7 +1447,12 @@ onEvent(viewerEl, 'close', () => {
 
 /* ---- Importação ---- */
 async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } = {}) {
-  const newlyAdded = [];
+  if (state.loading) {
+    toast('Aguarde o carregamento atual terminar.');
+    return;
+  }
+
+  const candidateItems = [];
 
   for (const entry of entries) {
     const file = entry instanceof File ? entry : entry.file;
@@ -1441,7 +1468,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } 
     const handle =
       entry instanceof File ? handlesByKey.get(`${file.name}|${file.size}|${file.lastModified}`) : entry.handle;
 
-    const item = {
+    candidateItems.push({
       id: crypto.randomUUID(),
       file,
       source,
@@ -1454,87 +1481,145 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } 
       metadataError: null,
       handle: handle || entry.handle || null,
       safUri: entry.safUri || null
-    };
-    state.items.push(item);
-    state.entries.push({ kind: 'photo', id: item.id });
-    newlyAdded.push(item);
+    });
   }
 
-  if (!newlyAdded.length) {
+  if (!candidateItems.length) {
     toast('Nenhuma foto compatível encontrada (JPG, PNG, HEIC, TIFF ou WEBP).', 'error');
     return;
   }
 
-  invalidatePreview();
-  currentSortValue = 'manual';
-  if ($('#sort')) $('#sort').value = 'manual';
+  loadCancelRequested = false;
   state.loading = true;
-  renderGallery();
+  await setKeepScreenOn(true);
+  if (cancelLoadBtn) {
+    cancelLoadBtn.hidden = false;
+    cancelLoadBtn.disabled = false;
+  }
+  loadProgress.set(0, 'Iniciando carregamento…');
   updateChrome();
 
-  // Grava em disco privado apenas fotos vindas da galeria (evita perda após segundo plano sem estourar RAM)
-  if (source === 'gallery') {
-    for (let i = 0; i < newlyAdded.length; i++) {
-      const item = newlyAdded[i];
-      loadProgress.set((i / newlyAdded.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${newlyAdded.length} · ${item.file.name}`);
-      try {
-        item.stagedRef = await stageGalleryFile(item.id, item.file);
-      } catch (stageErr) {
-        item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
+  const addedItems = [];
+  let wasCancelled = false;
+
+  try {
+    // Grava em disco privado apenas fotos vindas da galeria (evita perda após segundo plano sem estourar RAM)
+    if (source === 'gallery') {
+      for (let i = 0; i < candidateItems.length; i++) {
+        if (loadCancelRequested) {
+          wasCancelled = true;
+          break;
+        }
+        const item = candidateItems[i];
+        loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
+        try {
+          item.stagedRef = await stageGalleryFile(item.id, item.file);
+        } catch (stageErr) {
+          item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
+        }
+        if (loadCancelRequested) {
+          if (item.stagedRef) {
+            await removeStagedGalleryFile(item.stagedRef).catch(() => {});
+            item.stagedRef = null;
+          }
+          wasCancelled = true;
+          break;
+        }
+        state.items.push(item);
+        state.entries.push({ kind: 'photo', id: item.id });
+        addedItems.push(item);
       }
+    } else {
+      state.items.push(...candidateItems);
+      state.entries.push(...candidateItems.map(item => ({ kind: 'photo', id: item.id })));
+      addedItems.push(...candidateItems);
     }
-  }
 
-  const baseFraction = source === 'gallery' ? 0.4 : 0;
-  const spanFraction = 1 - baseFraction;
+    if (addedItems.length > 0) {
+      invalidatePreview();
+      currentSortValue = 'manual';
+      if ($('#sort')) $('#sort').value = 'manual';
+      renderGallery();
+      updateChrome();
+    }
 
-  for (let n = 0; n < newlyAdded.length; n++) {
-    const item = newlyAdded[n];
-    loadProgress.set(baseFraction + (n / newlyAdded.length) * spanFraction, `Carregando ${n + 1} de ${newlyAdded.length} · ${item.file.name}`);
+    const baseFraction = source === 'gallery' ? 0.4 : 0;
+    const spanFraction = 1 - baseFraction;
 
-    try {
-      const readableFile = await resolveReadableSourceFile(item);
-      const meta = await readPhotoMetadata(readableFile);
-      if (meta.date) {
-        item.metadataDate = meta.date;
-        item.dateFromName = false;
-      } else {
+    for (let n = 0; n < addedItems.length; n++) {
+      if (loadCancelRequested) {
+        wasCancelled = true;
+        break;
+      }
+      const item = addedItems[n];
+      loadProgress.set(baseFraction + (n / addedItems.length) * spanFraction, `Carregando ${n + 1} de ${addedItems.length} · ${item.file.name}`);
+
+      try {
+        const readableFile = await resolveReadableSourceFile(item);
+        const meta = await readPhotoMetadata(readableFile);
+        if (meta.date) {
+          item.metadataDate = meta.date;
+          item.dateFromName = false;
+        } else {
+          const nameDate = extractDateFromFilename(item.file.name);
+          if (nameDate) {
+            item.metadataDate = nameDate;
+            item.dateFromName = true;
+          }
+        }
+      } catch (err) {
         const nameDate = extractDateFromFilename(item.file.name);
         if (nameDate) {
           item.metadataDate = nameDate;
           item.dateFromName = true;
+        } else {
+          item.metadataError = item.metadataError || err.message;
         }
       }
-    } catch (err) {
-      const nameDate = extractDateFromFilename(item.file.name);
-      if (nameDate) {
-        item.metadataDate = nameDate;
-        item.dateFromName = true;
-      } else {
-        item.metadataError = item.metadataError || err.message;
+
+      const card = $(`.photo[data-id="${item.id}"]`);
+      if (card) {
+        const line = dateLine(item);
+        const dateEl = $('.photo-date', card);
+        if (dateEl) {
+          dateEl.textContent = line.text;
+          dateEl.classList.toggle('missing', line.missing);
+        }
       }
     }
-
-    const card = $(`.photo[data-id="${item.id}"]`);
-    if (card) {
-      const line = dateLine(item);
-      const dateEl = $('.photo-date', card);
-      if (dateEl) {
-        dateEl.textContent = line.text;
-        dateEl.classList.toggle('missing', line.missing);
-      }
+  } finally {
+    state.loading = false;
+    loadCancelRequested = false;
+    if (cancelLoadBtn) {
+      cancelLoadBtn.hidden = true;
+      cancelLoadBtn.disabled = false;
+    }
+    if (!state.exporting) {
+      await setKeepScreenOn(false);
     }
   }
 
-  state.loading = false;
-  loadProgress.set(1, `${plural(newlyAdded.length, 'foto carregada', 'fotos carregadas')}`);
+  if (wasCancelled) {
+    loadProgress.hide();
+    renderGallery();
+    updateChrome();
+    toast(
+      addedItems.length
+        ? `Carregamento cancelado · ${plural(addedItems.length, 'foto adicionada', 'fotos adicionadas')}.`
+        : 'Carregamento cancelado.',
+      'info'
+    );
+    return;
+  }
+
+  loadProgress.set(1, `${plural(addedItems.length, 'foto carregada', 'fotos carregadas')}`);
   loadProgress.hide(1400);
   updateChrome();
-  const without = newlyAdded.filter(x => !x.metadataDate).length;
+  const without = addedItems.filter(x => !x.metadataDate).length;
   toast(
     without
-      ? `${plural(newlyAdded.length, 'foto adicionada', 'fotos adicionadas')} · ${without} sem data na foto.`
-      : `${plural(newlyAdded.length, 'foto adicionada', 'fotos adicionadas')}.`,
+      ? `${plural(addedItems.length, 'foto adicionada', 'fotos adicionadas')} · ${without} sem data na foto.`
+      : `${plural(addedItems.length, 'foto adicionada', 'fotos adicionadas')}.`,
     'ok'
   );
 }
@@ -1608,11 +1693,27 @@ async function importSafDirectory() {
     return;
   }
   const entries = [];
+  loadCancelRequested = false;
+  state.loading = true;
+  await setKeepScreenOn(true);
+  if (cancelLoadBtn) {
+    cancelLoadBtn.hidden = false;
+    cancelLoadBtn.disabled = false;
+  }
+  let wasCancelled = false;
   try {
     for (let i = 0; i < files.length; i++) {
+      if (loadCancelRequested) {
+        wasCancelled = true;
+        break;
+      }
       const source = files[i];
       loadProgress.set(i / files.length, `Lendo ${i + 1} de ${files.length} · ${source.name}`);
       const result = await bridge.readFileBase64({ uri: source.uri });
+      if (loadCancelRequested) {
+        wasCancelled = true;
+        break;
+      }
       if (!result?.base64) continue;
       const binary = atob(result.base64);
       const bytes = new Uint8Array(binary.length);
@@ -1626,6 +1727,22 @@ async function importSafDirectory() {
   } catch (error) {
     loadProgress.hide();
     throw error;
+  } finally {
+    state.loading = false;
+    loadCancelRequested = false;
+    if (cancelLoadBtn) {
+      cancelLoadBtn.hidden = true;
+      cancelLoadBtn.disabled = false;
+    }
+    if (!state.exporting) {
+      await setKeepScreenOn(false);
+    }
+    updateChrome();
+  }
+  if (wasCancelled) {
+    loadProgress.hide();
+    toast('Leitura da pasta cancelada.', 'info');
+    return;
   }
   if (entries.length) await addFiles(entries, new Map(), { source: 'folder' });
 }
@@ -2472,6 +2589,7 @@ async function exportCopies(results, maxCount = null) {
     : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'enviando para download'] };
 
   for (let i = 0; i < total; i++) {
+    if (exportCancelRequested) break;
     const { item, date } = pairs[i];
     const onStage = stage => {
       const [fraction, text] = stages[stage] || [0, stage];
@@ -2496,6 +2614,7 @@ async function exportReplace(results, maxCount = null) {
   const total = pairs.length;
   const preserveLastModified = getPreserveLastModified();
   for (let i = 0; i < total; i++) {
+    if (exportCancelRequested) break;
     const { item, date } = pairs[i];
     const row = { name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true) };
     let backup = null;
@@ -2554,6 +2673,9 @@ async function startExport() {
     }
   }
   if (state.preview.length !== state.items.length && !computePreview()) return;
+
+  exportCancelRequested = false;
+  state.freeQuotaBonus = 0;
 
   let allowedBatchCount = state.items.length;
   if (isFreeEdition()) {
@@ -2636,6 +2758,10 @@ async function startExport() {
 
   state.exporting = true;
   await setKeepScreenOn(true);
+  if (cancelSaveBtn) {
+    cancelSaveBtn.hidden = false;
+    cancelSaveBtn.disabled = false;
+  }
   const saveForm = $('#saveForm');
   const resCard = $('#resultCard');
   if (saveForm) saveForm.hidden = true;
@@ -2645,14 +2771,25 @@ async function startExport() {
   window.scrollTo({ top: 0, behavior: 'auto' });
 
   const results = [];
+  const wasCancelled = () => exportCancelRequested;
   try {
     if (state.mode === 'replace') await exportReplace(results, allowedBatchCount);
     else await exportCopies(results, allowedBatchCount);
   } catch (err) {
     toast(`Erro inesperado: ${err.message}`, 'error', 7000);
   } finally {
+    const cancelled = wasCancelled();
     state.exporting = false;
+    if (cancelSaveBtn) {
+      cancelSaveBtn.hidden = true;
+      cancelSaveBtn.disabled = false;
+    }
+    state.freeQuotaBonus = 0;
+    exportCancelRequested = false;
     await setKeepScreenOn(false);
+    if (cancelled) {
+      toast(`Processamento cancelado · ${plural(results.filter(r => r.ok).length, 'foto concluída', 'fotos concluídas')}.`, 'info');
+    }
   }
   state.results = { list: results, mode: state.mode, destination: destinationHandle?.name || null };
   saveProgress.hide();
@@ -2785,6 +2922,17 @@ function downloadReport() {
 }
 
 async function resetSession() {
+  loadCancelRequested = false;
+  exportCancelRequested = false;
+  if (cancelLoadBtn) {
+    cancelLoadBtn.hidden = true;
+    cancelLoadBtn.disabled = false;
+  }
+  if (cancelSaveBtn) {
+    cancelSaveBtn.hidden = true;
+    cancelSaveBtn.disabled = false;
+  }
+  state.freeQuotaBonus = 0;
   await setKeepScreenOn(false);
   await clearAllStagedGalleryFiles();
   const defs = defaultDateParts();
