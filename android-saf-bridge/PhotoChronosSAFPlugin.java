@@ -19,6 +19,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import android.view.WindowManager;
 
 @CapacitorPlugin(name = "PhotoChronosSAF")
 public class PhotoChronosSAFPlugin extends Plugin {
@@ -280,4 +281,27 @@ public class PhotoChronosSAFPlugin extends Plugin {
             call.reject("Falha ao remover arquivo temporário SAF: " + e.getMessage(), e);
         }
     }
+
+@PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        Activity activity = getActivity();
+        if (activity == null) {
+            JSObject ret = new JSObject();
+            ret.put("ok", false);
+            call.resolve(ret);
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            if (enabled) {
+                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        });
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("enabled", enabled);
+        call.resolve(ret);
+    }    
 }
