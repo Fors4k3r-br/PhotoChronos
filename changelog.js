@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.26';
-export const APP_BUILD = 26;
+export const APP_VERSION = '0.6.27';
+export const APP_BUILD = 27;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.27',
+    build: 27,
+    date: '2026-12-12',
+    changes: [
+      'Correções de segurança na substituição de originais, recuperação persistente e limpeza de cópias SAF.',
+      'Nova tentativa processa somente fotos que falharam; watchdog do ExifTool recebe sinais periódicos.',
+      'Opção controlada para permitir IDs oficiais de teste do AdMob em APK Free assinado.'
+    ]
+  },
   {
     version: '0.6.26',
     build: 26,
