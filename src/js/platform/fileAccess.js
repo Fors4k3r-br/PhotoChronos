@@ -121,3 +121,11 @@ export async function setKeepScreenOn(enabled) {
     return false;
   }
 }
+
+export async function deleteSafUri(uri) {
+  const bridge = getSafBridge();
+  if (!bridge || !uri || typeof bridge.deleteUri !== 'function') return false;
+  const result = await bridge.deleteUri({ uri });
+  if (!result?.ok) throw new Error(result?.error || 'O Android SAF não confirmou a remoção da cópia incompleta.');
+  return true;
+}
