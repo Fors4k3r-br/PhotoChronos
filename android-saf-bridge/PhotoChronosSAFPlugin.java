@@ -216,6 +216,7 @@ public class PhotoChronosSAFPlugin extends Plugin {
             call.reject("Parâmetros inválidos para copiar para pasta SAF");
             return;
         }
+        DocumentFile createdTarget = null;
         try {
             DocumentFile current = DocumentFile.fromTreeUri(getContext(), Uri.parse(treeUriStr));
             if (current == null || !current.canWrite()) {
@@ -241,27 +242,32 @@ public class PhotoChronosSAFPlugin extends Plugin {
                 candidate = stem + "_" + idx + ext;
                 idx++;
             }
-            DocumentFile target = current.createFile(mimeType, candidate);
-            if (target == null) {
+            createdTarget = current.createFile(mimeType, candidate);
+            if (createdTarget == null) {
                 call.reject("Falha ao criar arquivo na pasta de destino");
                 return;
             }
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-            try (var out = getContext().getContentResolver().openOutputStream(target.getUri(), "rwt")) {
-                if (out == null) {
-                    call.reject("Falha ao abrir fluxo de saída");
-                    return;
-                }
+            try (var out = getContext().getContentResolver().openOutputStream(createdTarget.getUri(), "rwt")) {
+                if (out == null) throw new IllegalStateException("Falha ao abrir fluxo de saída");
                 out.write(bytes);
                 out.flush();
             }
             JSObject ret = new JSObject();
             ret.put("ok", true);
-            ret.put("uri", target.getUri().toString());
-            ret.put("displayName", target.getName() != null ? target.getName() : candidate);
+            ret.put("uri", createdTarget.getUri().toString());
+            ret.put("displayName", createdTarget.getName() != null ? createdTarget.getName() : candidate);
             call.resolve(ret);
         } catch (Exception e) {
-            call.reject("Erro ao salvar cópia via SAF: " + e.getMessage(), e);
+            String cleanupError = "";
+            if (createdTarget != null) {
+                try {
+                    if (!createdTarget.delete()) cleanupError = " Não foi possível remover o arquivo incompleto criado no destino.";
+                } catch (Exception cleanup) {
+                    cleanupError = " Não foi possível remover o arquivo incompleto: " + cleanup.getMessage();
+                }
+            }
+            call.reject("Erro ao salvar cópia via SAF: " + e.getMessage() + cleanupError, e);
         }
     }
 
