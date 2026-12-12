@@ -212,6 +212,24 @@ button, input, select { font: inherit; color: inherit; }
 .progress-dock .progress-track { height: 8px; }
 .progress-dock .small-note { margin: 7px 0 0; }
 
+.progress-row { display: flex; align-items: center; gap: 10px; }
+.progress-row .progress-track { flex: 1; min-width: 0; }
+.progress-cancel-btn {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.progress-cancel-btn:disabled { opacity: 0.5; cursor: default; }
+
 /* ===== Layout ===== */
 main { max-width: 760px; margin: 0 auto; padding: 18px 16px calc(var(--bar-h) + 40px + var(--safe-bottom)); }
 .step-title { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.015em; margin-bottom: 14px; }
