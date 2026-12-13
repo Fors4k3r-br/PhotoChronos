@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.33';
-export const APP_BUILD = 33;
+export const APP_VERSION = '0.6.34';
+export const APP_BUILD = 34;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.34',
+    build: 34,
+    date: '2026-12-13',
+    changes: [
+      'Reforça a integridade do streaming SAF com conferência do tamanho total lido e gravado.',
+      'Permite cancelar cópias e substituições entre blocos e aborta a sessão em caso de cancelamento ou erro.',
+      'Padroniza o limite nativo dos blocos em 256 KiB e sincroniza o encerramento das sessões de gravação.'
+    ]
+  },
   {
     version: '0.6.33',
     build: 33,
