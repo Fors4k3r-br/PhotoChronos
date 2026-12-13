@@ -2538,7 +2538,8 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         relFolder,
         output.name,
         result.file.type || item.file?.type || 'image/jpeg',
-        result.file
+        result.file,
+        { shouldCancel: () => exportCancelRequested }
       );
       if (!written?.ok || !written?.uri) {
         throw new Error(written?.error || 'Falha ao gravar cópia na pasta via Android SAF.');
@@ -2724,7 +2725,7 @@ async function exportReplace(results, maxCount = null) {
           ),
         { preserveLastModified }
       );
-      const reread = await overwriteTargetFile(item, result.file, sourceFile);
+      const reread = await overwriteTargetFile(item, result.file, sourceFile, { shouldCancel: () => exportCancelRequested });
       const check = await readPhotoMetadata(reread);
       if (!confirmsDate(check.date, date)) {
         throw new Error('A verificação após substituição não confirmou a data.');
