@@ -5,6 +5,8 @@ import {
   getFreeDailyRemainingCount,
   getFreeDailyUsedCount,
   isFreeEdition,
+  isAppEditionConfigured,
+  assertFreeQuotaStorage,
   isNativeAndroidApp,
   recordFreePhotosProcessed,
   showFreeRewardedAd,
@@ -2752,6 +2754,20 @@ async function exportReplace(results, maxCount = null) {
 
 async function startExport() {
   if (state.exporting) return;
+  if (!isAppEditionConfigured()) {
+    toast('A edição deste aplicativo não foi identificada. A conversão foi bloqueada por segurança. Atualize o aplicativo ou reinstale a versão correta.', 'error', 6500);
+    console.error('[PhotoChronos] Edição ausente ou inválida; exportação bloqueada.');
+    return;
+  }
+  if (isFreeEdition()) {
+    try {
+      assertFreeQuotaStorage();
+    } catch (error) {
+      console.error('[PhotoChronos][Quota Free] Armazenamento indisponível:', error);
+      toast(error.message, 'error', 7000);
+      return;
+    }
+  }
   if (state.mode === 'copy') {
     collectNamingSettings();
     const namingValidation = validatePattern(state.namingSettings.pattern);
