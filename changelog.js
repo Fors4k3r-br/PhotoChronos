@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.31';
-export const APP_BUILD = 31;
+export const APP_VERSION = '0.6.32';
+export const APP_BUILD = 32;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.32',
+    build: 32,
+    date: '2026-12-13',
+    changes: [
+      'Corrige o registro do plugin nativo AdMob no APK Free, declarando-o para autodescoberta do Capacitor durante a geração do projeto Android.',
+      'Valida no workflow se o AdMob aparece no registro de plugins nativos antes de compilar o APK.',
+      'Preserva o diagnóstico de consentimento, a quota gratuita e a confirmação obrigatória da recompensa.'
+    ]
+  },
   {
     version: '0.6.31',
     build: 31,
