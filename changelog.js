@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.27';
-export const APP_BUILD = 27;
+export const APP_VERSION = '0.6.28';
+export const APP_BUILD = 28;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.28',
+    build: 28,
+    date: '2026-12-12',
+    changes: [
+      'Corrige a reordenação por arraste, mantendo a ordem visual e a ordem interna sincronizadas.',
+      'Padroniza menus suspensos e caixas de seleção com os temas claro e escuro do aplicativo.'
+    ]
+  },
   {
     version: '0.6.27',
     build: 27,
