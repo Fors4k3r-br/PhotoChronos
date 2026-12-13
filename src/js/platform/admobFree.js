@@ -16,11 +16,40 @@ let volatileUsageRecord = null;
 
 export function getAppEdition() {
   const raw = String(import.meta.env?.VITE_APP_EDITION || '').trim().toLowerCase();
-  return raw === 'free' ? 'free' : 'pro';
+  return raw === 'free' || raw === 'pro' ? raw : 'unknown';
 }
 
 export function isFreeEdition() {
   return getAppEdition() === 'free';
+}
+
+export function isAppEditionConfigured() {
+  return getAppEdition() !== 'unknown';
+}
+
+// A cota depende de armazenamento persistente. Se ele não estiver disponível
+// ou o registro estiver corrompido, o Free não inicia uma nova exportação.
+export function assertFreeQuotaStorage() {
+  if (!isFreeEdition()) return true;
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) throw new Error('Armazenamento local indisponível.');
+    const probeKey = `${STORAGE_KEY_DAILY}_probe`;
+    storage.setItem(probeKey, '1');
+    storage.removeItem(probeKey);
+    const raw = storage.getItem(STORAGE_KEY_DAILY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.date !== 'string' || !Number.isFinite(Number(parsed.count)) || Number(parsed.count) < 0) {
+        throw new Error('Registro da cota diária inválido.');
+      }
+    }
+    return true;
+  } catch (error) {
+    const wrapped = new Error(`Não foi possível validar a cota diária do PhotoChronos Free. Nenhuma foto foi processada. ${error?.message || ''}`.trim());
+    wrapped.code = 'free-quota-storage-unavailable';
+    throw wrapped;
+  }
 }
 
 export function isNativeAndroidApp() {
@@ -140,7 +169,17 @@ async function ensureConsentAllowsAds() {
         info = await AdMob.showConsentForm();
       }
       privacyOptionsRequired = info?.privacyOptionsRequirementStatus === 'REQUIRED';
-      return Boolean(info?.canRequestAds);
+      const canRequestAds = info?.canRequestAds === true;
+      console.info('[PhotoChronos][AdMob][UMP] Estado do consentimento:', {
+        status: info?.status ?? 'unknown',
+        isConsentFormAvailable: info?.isConsentFormAvailable === true,
+        canRequestAds,
+        privacyOptionsRequired
+      });
+      // Se UMP ainda não autorizou anúncios, não manter false em cache: uma
+      // nova tentativa poderá atualizar o estado após a conclusão do formulário.
+      if (!canRequestAds) consentInfoPromise = null;
+      return canRequestAds;
     })().catch(error => {
       consentInfoPromise = null;
       throw error;
