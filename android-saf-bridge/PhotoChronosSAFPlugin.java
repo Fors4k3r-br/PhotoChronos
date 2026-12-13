@@ -28,7 +28,7 @@ import android.view.WindowManager;
 @CapacitorPlugin(name = "PhotoChronosSAF")
 public class PhotoChronosSAFPlugin extends Plugin {
 
-    private static final int MAX_STREAM_CHUNK_BYTES = 512 * 1024;
+    private static final int MAX_STREAM_CHUNK_BYTES = 256 * 1024;
     private final Map<String, WriteSession> writeSessions = new HashMap<>();
     private final Map<String, InputStream> readSessions = new HashMap<>();
 
@@ -36,10 +36,14 @@ public class PhotoChronosSAFPlugin extends Plugin {
         final OutputStream output;
         final DocumentFile target;
         final String displayName;
-        WriteSession(OutputStream output, DocumentFile target, String displayName) {
+        final long expectedBytes;
+        long bytesWritten = 0L;
+        boolean closed = false;
+        WriteSession(OutputStream output, DocumentFile target, String displayName, long expectedBytes) {
             this.output = output;
             this.target = target;
             this.displayName = displayName;
+            this.expectedBytes = expectedBytes;
         }
     }
 
@@ -172,15 +176,18 @@ public class PhotoChronosSAFPlugin extends Plugin {
             String sessionId = UUID.randomUUID().toString();
             synchronized (readSessions) { readSessions.put(sessionId, input); }
             long lastMod = 0L;
-            try (Cursor c = getContext().getContentResolver().query(uri, new String[]{DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+            long fileSize = -1L;
+            try (Cursor c = getContext().getContentResolver().query(uri, new String[]{DocumentsContract.Document.COLUMN_LAST_MODIFIED, DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
                 if (c != null && c.moveToFirst()) {
                     int idx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
                     if (idx >= 0 && !c.isNull(idx)) lastMod = c.getLong(idx);
+                    int sizeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
+                    if (sizeIdx >= 0 && !c.isNull(sizeIdx)) fileSize = c.getLong(sizeIdx);
                 }
             } catch (Exception ignored) {
-                // Metadado de data é opcional; não deve deixar uma sessão de leitura aberta por falha na consulta.
+                // Metadados opcionais; a leitura do conteúdo continua válida.
             }
-            JSObject ret = new JSObject(); ret.put("sessionId", sessionId); ret.put("lastModified", lastMod); call.resolve(ret);
+            JSObject ret = new JSObject(); ret.put("sessionId", sessionId); ret.put("lastModified", lastMod); ret.put("size", fileSize); call.resolve(ret);
         } catch (Exception e) { call.reject("Erro ao iniciar leitura SAF: " + e.getMessage(), e); }
     }
 
@@ -225,15 +232,16 @@ public class PhotoChronosSAFPlugin extends Plugin {
     @PluginMethod
     public void beginWriteFile(PluginCall call) {
         String uriStr = call.getString("uri");
-        if (uriStr == null || uriStr.isEmpty()) {
-            call.reject("URI inválida para gravação SAF");
+        long expectedBytes = call.getData().optLong("expectedBytes", -1L);
+        if (uriStr == null || uriStr.isEmpty() || expectedBytes < 0) {
+            call.reject("URI ou tamanho esperado inválido para gravação SAF");
             return;
         }
         try {
             OutputStream output = getContext().getContentResolver().openOutputStream(Uri.parse(uriStr), "rwt");
             if (output == null) throw new IllegalStateException("Não foi possível abrir o arquivo para gravação");
             String sessionId = UUID.randomUUID().toString();
-            synchronized (writeSessions) { writeSessions.put(sessionId, new WriteSession(output, null, null)); }
+            synchronized (writeSessions) { writeSessions.put(sessionId, new WriteSession(output, null, null, expectedBytes)); }
             JSObject ret = new JSObject();
             ret.put("sessionId", sessionId);
             call.resolve(ret);
@@ -248,9 +256,10 @@ public class PhotoChronosSAFPlugin extends Plugin {
         String relativeFolder = call.getString("relativeFolder", "");
         String fileName = call.getString("fileName");
         String mimeType = call.getString("mimeType", "image/jpeg");
+        long expectedBytes = call.getData().optLong("expectedBytes", -1L);
         DocumentFile target = null;
         try {
-            if (treeUriStr == null || fileName == null || fileName.isEmpty()) throw new IllegalArgumentException("Parâmetros inválidos para cópia SAF");
+            if (treeUriStr == null || fileName == null || fileName.isEmpty() || expectedBytes < 0) throw new IllegalArgumentException("Parâmetros inválidos para cópia SAF");
             DocumentFile current = DocumentFile.fromTreeUri(getContext(), Uri.parse(treeUriStr));
             if (current == null || !current.canWrite()) throw new IllegalStateException("Pasta de destino sem permissão de gravação");
             for (String part : relativeFolder.split("/")) {
@@ -272,7 +281,7 @@ public class PhotoChronosSAFPlugin extends Plugin {
             OutputStream output = getContext().getContentResolver().openOutputStream(target.getUri(), "rwt");
             if (output == null) throw new IllegalStateException("Não foi possível abrir a cópia para gravação");
             String sessionId = UUID.randomUUID().toString();
-            synchronized (writeSessions) { writeSessions.put(sessionId, new WriteSession(output, target, candidate)); }
+            synchronized (writeSessions) { writeSessions.put(sessionId, new WriteSession(output, target, candidate, expectedBytes)); }
             JSObject ret = new JSObject();
             ret.put("sessionId", sessionId);
             ret.put("uri", target.getUri().toString());
@@ -295,8 +304,15 @@ public class PhotoChronosSAFPlugin extends Plugin {
             WriteSession session;
             synchronized (writeSessions) { session = writeSessions.get(sessionId); }
             if (session == null) throw new IllegalStateException("Sessão de gravação SAF não encontrada");
-            session.output.write(bytes);
-            JSObject ret = new JSObject(); ret.put("ok", true); ret.put("bytesWritten", bytes.length); call.resolve(ret);
+            long total;
+            synchronized (session) {
+                if (session.closed) throw new IllegalStateException("Sessão de gravação SAF já encerrada");
+                if (session.bytesWritten + bytes.length > session.expectedBytes) throw new IllegalStateException("Bloco excede o tamanho total esperado da gravação");
+                session.output.write(bytes);
+                session.bytesWritten += bytes.length;
+                total = session.bytesWritten;
+            }
+            JSObject ret = new JSObject(); ret.put("ok", true); ret.put("bytesWritten", bytes.length); ret.put("totalBytesWritten", total); call.resolve(ret);
         } catch (Exception e) { call.reject("Erro ao gravar bloco SAF: " + e.getMessage(), e); }
     }
 
@@ -316,8 +332,13 @@ public class PhotoChronosSAFPlugin extends Plugin {
         synchronized (writeSessions) { session = writeSessions.remove(sessionId); }
         if (session == null) { call.reject("Sessão de gravação SAF não encontrada"); return; }
         try {
-            session.output.flush();
-            session.output.close();
+            synchronized (session) {
+                if (session.closed) throw new IllegalStateException("Sessão de gravação SAF já encerrada");
+                if (session.bytesWritten != session.expectedBytes) throw new IllegalStateException("Gravação incompleta: esperado " + session.expectedBytes + " bytes, recebidos " + session.bytesWritten);
+                session.output.flush();
+                session.output.close();
+                session.closed = true;
+            }
             JSObject ret = new JSObject(); ret.put("ok", true);
             if (includeTarget && session.target != null) {
                 ret.put("uri", session.target.getUri().toString());
@@ -337,8 +358,10 @@ public class PhotoChronosSAFPlugin extends Plugin {
         WriteSession session;
         synchronized (writeSessions) { session = writeSessions.remove(sessionId); }
         if (session != null) {
-            try { session.output.close(); } catch (Exception ignored) {}
-            if (session.target != null) { try { session.target.delete(); } catch (Exception ignored) {} }
+            synchronized (session) {
+                if (!session.closed) { try { session.output.close(); } catch (Exception ignored) {} session.closed = true; }
+                if (session.target != null) { try { session.target.delete(); } catch (Exception ignored) {} }
+            }
         }
         JSObject ret = new JSObject(); ret.put("ok", true); call.resolve(ret);
     }
@@ -521,8 +544,10 @@ public class PhotoChronosSAFPlugin extends Plugin {
         }
         synchronized (writeSessions) {
             for (WriteSession session : writeSessions.values()) {
-                try { session.output.close(); } catch (Exception ignored) {}
-                if (session.target != null) { try { session.target.delete(); } catch (Exception ignored) {} }
+                synchronized (session) {
+                    if (!session.closed) { try { session.output.close(); } catch (Exception ignored) {} session.closed = true; }
+                    if (session.target != null) { try { session.target.delete(); } catch (Exception ignored) {} }
+                }
             }
             writeSessions.clear();
         }
