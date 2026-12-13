@@ -57,6 +57,11 @@ jobs:
             echo "ERRO: executável local do Capacitor CLI não foi instalado (node_modules/.bin/cap)."
             exit 1
           }
+          # O Capacitor descobre plugins nativos pelas dependências declaradas
+          # no package.json. --no-save instala em node_modules, mas não registra
+          # o plugin no manifesto; assim ele não era incluído no APK Free.
+          npm pkg set 'dependencies.@capacitor-community/admob=7.2.0'
+          node -e "const p=require('./package.json'); if(p.dependencies?.['@capacitor-community/admob']!=='7.2.0') process.exit(1); console.log('Plugin AdMob declarado para autodescoberta nativa:', p.dependencies['@capacitor-community/admob']);"
 
       - name: Validar sintaxe e compilar aplicação web (dist) - Edição Free
         env:
@@ -342,6 +347,22 @@ jobs:
       - name: Sincronizar assets e plugins Capacitor no Android
         run: |
           ./node_modules/.bin/cap sync android
+
+      - name: Verificar registro nativo do plugin AdMob
+        run: |
+          PLUGINS_JSON="android/app/src/main/assets/capacitor.plugins.json"
+          if [ ! -f "$PLUGINS_JSON" ]; then
+            echo "ERRO: Capacitor não gerou capacitor.plugins.json."
+            find android/app/src/main -iname '*capacitor*plugin*' -o -iname '*plugins*.json' || true
+            exit 1
+          fi
+          if ! grep -qi 'admob' "$PLUGINS_JSON"; then
+            echo "ERRO: o plugin AdMob não foi registrado no projeto Android."
+            cat "$PLUGINS_JSON"
+            exit 1
+          fi
+          echo "Registro nativo do AdMob confirmado:"
+          grep -in 'admob' "$PLUGINS_JSON"
 
       - name: Compilar APK Free
         env:
