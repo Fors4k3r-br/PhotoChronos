@@ -1,54 +1,38 @@
-// Reordenação por arrastar usando Pointer Events (funciona com mouse e toque).
-// O arraste só começa na alça (.grip), então rolar a página com o dedo continua normal.
-//
-// Durante o arraste os cartões NÃO são movidos no DOM (isso faria o navegador soltar a
-// captura do ponteiro); a ordem visual é alterada com a propriedade CSS "order".
+// Reordenação por arrastar usando Pointer Events (mouse e toque).
+// A ordem é atualizada diretamente no DOM durante o arraste. Isso evita
+// divergência entre a ordem visual do CSS Grid e a ordem real dos cartões.
 
 export function enableReorder(container, onReorder) {
   if (!container || typeof container.addEventListener !== 'function') return;
 
   let drag = null;
-
-  const cards = () => [...container.querySelectorAll('.photo')];
-
-  function applyOrder() {
-    const byId = new Map(cards().map(c => [c.dataset.id, c]));
-    drag.order.forEach((id, index) => {
-      const card = byId.get(id);
-      if (card) card.style.order = String(index);
-    });
-  }
+  const cards = () => [...container.querySelectorAll(':scope > .photo')];
 
   function moveOver(x, y) {
     if (!drag) return;
-    const hit = document.elementFromPoint(x, y)?.closest?.('.photo') || null;
-    for (const card of cards()) {
-      if (card === drag.card) continue;
-      const r = card.getBoundingClientRect();
-      const inside = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-      if (!inside && hit !== card) continue;
+    const target = document.elementFromPoint(x, y)?.closest?.('.photo') || null;
+    if (!target || target === drag.card || target.parentElement !== container) return;
 
-      // Se estiver arrastando uma foto individual sobre um grupo, não troca de lugar na grade
-      // (o app.js captura o soltar para confirmar e colocar a foto dentro do grupo).
-      const draggingIsGroup = (drag.id || '').startsWith('group:');
-      const targetIsGroup = (card.dataset.id || '').startsWith('group:');
-      if (!draggingIsGroup && targetIsGroup) return;
+    // Foto individual sobre grupo: preserva o gesto de soltar no grupo.
+    const draggingIsGroup = (drag.id || '').startsWith('group:');
+    const targetIsGroup = (target.dataset.id || '').startsWith('group:');
+    if (!draggingIsGroup && targetIsGroup) return;
 
-      const from = drag.order.indexOf(drag.id);
-      const to = drag.order.indexOf(card.dataset.id);
-      if (from < 0 || to < 0 || from === to) return;
-
-      drag.order.splice(from, 1);
-      drag.order.splice(to, 0, drag.id);
-      applyOrder();
-      return;
-    }
+    const rect = target.getBoundingClientRect();
+    // Em uma grade, usa o eixo dominante: vertical entre linhas e horizontal
+    // dentro da mesma linha. A posição é aplicada no DOM imediatamente.
+    const sameRow = y >= rect.top && y <= rect.bottom;
+    const insertBefore = sameRow ? x < rect.left + rect.width / 2 : y < rect.top + rect.height / 2;
+    const reference = insertBefore ? target : target.nextElementSibling;
+    if (reference === drag.card) return;
+    if (reference) container.insertBefore(drag.card, reference);
+    else container.appendChild(drag.card);
   }
 
   function autoScroll() {
     if (!drag) return;
-    const topEdge = 110; // abaixo das etapas
-    const bottomEdge = window.innerHeight - 130; // acima da barra de ações
+    const topEdge = 110;
+    const bottomEdge = window.innerHeight - 130;
     if (drag.y < topEdge) window.scrollBy(0, -16);
     else if (drag.y > bottomEdge) window.scrollBy(0, 16);
     else {
@@ -73,21 +57,12 @@ export function enableReorder(container, onReorder) {
     window.removeEventListener('pointercancel', finish);
     cancelAnimationFrame(drag.raf);
 
-    const { card, id, order, before } = drag;
+    const { card, id, before } = drag;
     drag = null;
     card.classList.remove('dragging');
     container.classList.remove('reordering');
 
-    const currentCards = cards();
-    currentCards.forEach(c => (c.style.order = ''));
-
-    // Reordena os nós no DOM seguindo a ordem visual final antes de notificar o app.
-    const byId = new Map(currentCards.map(c => [c.dataset.id, c]));
-    order.forEach(itemId => {
-      const el = byId.get(itemId);
-      if (el && el.parentElement === container) container.appendChild(el);
-    });
-
+    const order = cards().map(c => c.dataset.id);
     if (order.join() !== before) onReorder?.(order, id);
   };
 
@@ -96,13 +71,11 @@ export function enableReorder(container, onReorder) {
     if (!grip || drag) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const card = grip.closest('.photo');
-    if (!card) return;
+    if (!card || card.parentElement !== container) return;
 
     e.preventDefault();
     e.stopPropagation();
-    try {
-      grip.setPointerCapture(e.pointerId);
-    } catch {}
+    try { grip.setPointerCapture(e.pointerId); } catch {}
 
     const order = cards().map(c => c.dataset.id);
     drag = {
@@ -111,7 +84,6 @@ export function enableReorder(container, onReorder) {
       pointerId: e.pointerId,
       x: e.clientX,
       y: e.clientY,
-      order,
       before: order.join(),
       raf: 0
     };
