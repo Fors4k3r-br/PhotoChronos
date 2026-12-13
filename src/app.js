@@ -2857,11 +2857,27 @@ async function startExport() {
             sessionBonus += FREE_REWARD_BONUS_PHOTOS;
             currentCapacity = baseRemaining + sessionBonus;
             toast(`Recompensa confirmada! Capacidade atual deste lote: ${Math.min(pendingCount, currentCapacity)} fotos.`, 'info', 4000);
-          } else if (currentCapacity > 0) {
-            toast('Anúncio não concluído ou indisponível. Serão processadas apenas as fotos já liberadas.', 'warn', 5000);
-            break;
           } else {
-            toast('Anúncio não concluído ou indisponível. O limite diário permanece ativo.', 'warn', 5000);
+            const diagnostic = adRes.diagnostic;
+            const diagnosticText = diagnostic
+              ? [
+                  `Etapa: ${diagnostic.stage || 'não identificada'}`,
+                  `Código: ${diagnostic.code ?? 'não informado'}`,
+                  `Tipo: ${diagnostic.name || 'não informado'}`,
+                  `Mensagem: ${diagnostic.message || 'O SDK não informou detalhes.'}`
+                ].join('\n')
+              : `Motivo: ${adRes.reason || 'anúncio fechado sem recompensa confirmada'}`;
+            console.warn('[PhotoChronos][AdMob] Diagnóstico apresentado ao usuário:', {
+              reason: adRes.reason || null,
+              diagnostic: diagnostic || null
+            });
+            toast('Anúncio não concluído ou indisponível. Consulte os detalhes para identificar a causa.', 'warn', 6500);
+            await confirmDialog({
+              title: 'Diagnóstico do anúncio',
+              text: `${diagnosticText}\n\nNenhuma foto extra foi liberada. A cota gratuita permanece protegida.`,
+              okLabel: 'Fechar'
+            });
+            if (currentCapacity > 0) break;
             return;
           }
         }
