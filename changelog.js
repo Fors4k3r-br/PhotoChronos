@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.29';
-export const APP_BUILD = 29;
+export const APP_VERSION = '0.6.30';
+export const APP_BUILD = 30;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.30',
+    build: 30,
+    date: '2026-12-13',
+    changes: [
+      'Bloqueia exportações quando a edição do aplicativo está ausente ou inválida, evitando liberar o modo Pro por fallback.',
+      'Define explicitamente a edição Free no build do PWA e valida o armazenamento persistente antes de iniciar a cota diária.',
+      'Permite nova tentativa de atualização do consentimento UMP quando anúncios ainda não podem ser solicitados.'
+    ]
+  },
   {
     version: '0.6.29',
     build: 29,
