@@ -188,23 +188,6 @@ async function ensureConsentAllowsAds() {
   return consentInfoPromise;
 }
 
-async function ensureAdMobReady() {
-  const canRequestAds = await ensureConsentAllowsAds();
-  if (!canRequestAds) {
-    const error = new Error('O consentimento de anúncios ainda não permite solicitar anúncios.');
-    error.code = 'consent-not-granted';
-    throw error;
-  }
-  if (!admobInitPromise) {
-    admobInitPromise = AdMob.initialize({})
-      .catch(error => {
-        admobInitPromise = null;
-        throw error;
-      });
-  }
-  await admobInitPromise;
-}
-
 export async function showFreeRewardedAd() {
   if (!isFreeEdition()) {
     return { ok: false, rewarded: false, reason: 'not-free-edition' };
@@ -218,8 +201,36 @@ export async function showFreeRewardedAd() {
     return { ok: false, rewarded: false, reason: 'missing-ad-unit-id' };
   }
 
+  let stage = 'consent';
   try {
-    await ensureAdMobReady();
+    console.info('[PhotoChronos][AdMob] Iniciando solicitação de anúncio recompensado.', {
+      platform: 'android',
+      edition: getAppEdition(),
+      adUnitConfigured: Boolean(adId),
+      usingGoogleTestUnit: adId === DEFAULT_TEST_REWARDED_UNIT_ID,
+      online: typeof navigator === 'undefined' ? null : navigator.onLine
+    });
+
+    const canRequestAds = await ensureConsentAllowsAds();
+    if (!canRequestAds) {
+      const error = new Error('O consentimento UMP ainda não autorizou a solicitação de anúncios.');
+      error.code = 'consent-not-granted';
+      throw error;
+    }
+
+    stage = 'initialize';
+    console.info('[PhotoChronos][AdMob] Inicializando SDK nativo.', { stage });
+    if (!admobInitPromise) {
+      admobInitPromise = AdMob.initialize({})
+        .catch(error => {
+          admobInitPromise = null;
+          throw error;
+        });
+    }
+    await admobInitPromise;
+
+    stage = 'prepare';
+    console.info('[PhotoChronos][AdMob] Solicitando carregamento do anúncio.', { stage });
     await AdMob.prepareRewardVideoAd({
       adId,
       isTesting: adId === DEFAULT_TEST_REWARDED_UNIT_ID
@@ -227,18 +238,27 @@ export async function showFreeRewardedAd() {
 
     // O plugin resolve esta Promise somente quando a recompensa é concedida.
     // Fechamento sem recompensa e falhas rejeitam a Promise.
+    stage = 'show';
+    console.info('[PhotoChronos][AdMob] Anúncio carregado; solicitando exibição.', { stage });
     const reward = await AdMob.showRewardVideoAd();
     const rewarded = isValidReward(reward);
+    console.info('[PhotoChronos][AdMob] Resultado da exibição:', {
+      rewarded,
+      rewardType: rewarded ? reward.type : null,
+      rewardAmount: rewarded ? Number(reward.amount) : null
+    });
     return {
       ok: rewarded,
       rewarded,
       reward: rewarded ? { type: reward.type, amount: Number(reward.amount) } : null,
-      reason: rewarded ? null : 'invalid-reward-payload'
+      reason: rewarded ? null : 'invalid-reward-payload',
+      diagnostic: rewarded ? null : { stage: 'reward-validation', code: 'invalid-reward-payload', message: 'O SDK concluiu a exibição, mas não retornou uma recompensa válida.' }
     };
   } catch (error) {
     const diagnostic = {
-      code: error?.code ?? error?.errorCode ?? 'unknown',
-      message: error?.message || String(error),
+      stage,
+      code: error?.code ?? error?.errorCode ?? error?.codeString ?? 'unknown',
+      message: error?.message || error?.localizedDescription || String(error),
       name: error?.name || 'Error'
     };
     console.warn('[PhotoChronos][AdMob] Falha no anúncio premiado:', diagnostic, error);
