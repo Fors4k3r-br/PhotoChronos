@@ -1,7 +1,19 @@
-export const APP_VERSION = '0.6.28';
-export const APP_BUILD = 28;
+export const APP_VERSION = '0.6.29';
+export const APP_BUILD = 29;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.29',
+    build: 29,
+    date: '2026-12-13',
+    changes: [
+      'Integra o fluxo de consentimento UMP antes de solicitar anúncios na edição Free Android.',
+      'Disponibiliza opções de privacidade dos anúncios quando exigidas pelo UMP.',
+      'Preserva código, mensagem e detalhes dos erros do AdMob no console para diagnóstico.',
+      'Confere os bytes restaurados antes de apagar backups de recuperação de originais.',
+      'Remove fallbacks de versão/build dos workflows: changelog.js passa a ser obrigatório.'
+    ]
+  },
   {
     version: '0.6.28',
     build: 28,

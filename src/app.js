@@ -7,7 +7,10 @@ import {
   isFreeEdition,
   isNativeAndroidApp,
   recordFreePhotosProcessed,
-  showFreeRewardedAd
+  showFreeRewardedAd,
+  hasRequiredPrivacyOptions,
+  initializeFreeAdConsent,
+  showAdMobPrivacyOptions
 } from './js/platform/admobFree.js';
 import {
   canPickDestinationFolder,
@@ -173,6 +176,23 @@ function toast(message, kind = 'info', ms = 4200) {
 }
 
 onEvent($('#toastClose'), 'click', hideToast);
+
+const privacyOptionsBtn = $('#privacyOptionsBtn');
+if (privacyOptionsBtn && isFreeEdition() && isNativeAndroidApp()) {
+  privacyOptionsBtn.hidden = true;
+  onEvent(privacyOptionsBtn, 'click', async () => {
+    try {
+      await showAdMobPrivacyOptions();
+      privacyOptionsBtn.hidden = !hasRequiredPrivacyOptions();
+    } catch (error) {
+      console.warn('[PhotoChronos][AdMob][UMP] Falha ao abrir opções de privacidade:', error);
+      toast('Não foi possível abrir as opções de privacidade dos anúncios.', 'warn');
+    }
+  });
+  initializeFreeAdConsent().finally(() => {
+    privacyOptionsBtn.hidden = !hasRequiredPrivacyOptions();
+  });
+}
 
 function syncGalleryButtonVisibility() {
   const showGallery = Boolean(isAndroid);
@@ -2655,6 +2675,16 @@ async function exportCopies(results, maxCount = null) {
   }
 }
 
+async function matchesFileBytes(expected, actual) {
+  if (!expected || !actual || typeof expected.arrayBuffer !== 'function' || typeof actual.arrayBuffer !== 'function') return false;
+  const [expectedBuffer, actualBuffer] = await Promise.all([expected.arrayBuffer(), actual.arrayBuffer()]);
+  if (expectedBuffer.byteLength !== actualBuffer.byteLength) return false;
+  const a = new Uint8Array(expectedBuffer);
+  const b = new Uint8Array(actualBuffer);
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 async function exportReplace(results, maxCount = null) {
   const allPairs = getOrderedExportPairs().filter(pair => !state.retryIds || state.retryIds.has(pair.item.id));
   const pairs = Number.isInteger(maxCount) && maxCount >= 0 ? allPairs.slice(0, maxCount) : allPairs;
@@ -2701,7 +2731,10 @@ async function exportReplace(results, maxCount = null) {
       let message = `${err.message} (original restaurado)`;
       try {
         if (backup) {
-          await overwriteTargetFile(item, backup, item.file);
+          const restored = await overwriteTargetFile(item, backup, item.file);
+          if (!await matchesFileBytes(backup, restored)) {
+            throw new Error('A restauração foi gravada, mas a leitura de conferência não corresponde ao backup original.');
+          }
         }
       } catch (rollbackErr) {
         message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}. O backup persistente foi mantido para recuperação na próxima abertura.`;
@@ -3074,14 +3107,21 @@ async function offerPendingOriginalRecovery() {
   for (const record of pending) {
     try {
       const blob = record.bytes instanceof Blob ? record.bytes : new Blob([record.bytes]);
+      let restoredFile;
       if (record.safUri) {
         const bridge = getSafBridge();
-        if (!bridge?.writeFileBase64) throw new Error('Ponte Android SAF indisponível.');
+        if (!bridge?.writeFileBase64 || !bridge?.readFileBase64) throw new Error('Ponte Android SAF indisponível para gravar e validar a restauração.');
         const bytes = new Uint8Array(await blob.arrayBuffer());
         let binary = '';
         for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.length)));
         const result = await bridge.writeFileBase64({ uri: record.safUri, base64: btoa(binary), mimeType: blob.type });
         if (!result?.ok) throw new Error(result?.error || 'Falha ao restaurar arquivo SAF.');
+        const readback = await bridge.readFileBase64({ uri: record.safUri });
+        if (!readback?.base64) throw new Error('Não foi possível reler o original restaurado pelo SAF.');
+        const decoded = atob(readback.base64);
+        const readbackBytes = new Uint8Array(decoded.length);
+        for (let i = 0; i < decoded.length; i++) readbackBytes[i] = decoded.charCodeAt(i);
+        restoredFile = new Blob([readbackBytes], { type: blob.type });
       } else if (record.handle?.createWritable) {
         let permission = await record.handle.queryPermission?.({ mode: 'readwrite' });
         if (permission !== 'granted' && typeof record.handle.requestPermission === 'function') permission = await record.handle.requestPermission({ mode: 'readwrite' });
@@ -3089,8 +3129,12 @@ async function offerPendingOriginalRecovery() {
         const writable = await record.handle.createWritable();
         await writable.write(blob);
         await writable.close();
+        restoredFile = await record.handle.getFile();
       } else {
         throw new Error('Não há referência gravável para restaurar este original.');
+      }
+      if (!await matchesFileBytes(blob, restoredFile)) {
+        throw new Error('A restauração foi gravada, mas a conferência dos bytes não corresponde ao backup. O backup foi mantido.');
       }
       await deleteBackup(record.id);
       restored++;

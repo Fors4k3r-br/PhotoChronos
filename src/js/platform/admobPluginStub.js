@@ -4,7 +4,12 @@ const unavailable = async () => {
   throw new Error('O plugin AdMob nativo não está incluído nesta edição/build.');
 };
 
+export const AdmobConsentStatus = Object.freeze({ REQUIRED: 'REQUIRED', NOT_REQUIRED: 'NOT_REQUIRED', OBTAINED: 'OBTAINED', UNKNOWN: 'UNKNOWN' });
+
 export const AdMob = Object.freeze({
+  requestConsentInfo: unavailable,
+  showConsentForm: unavailable,
+  showPrivacyOptionsForm: unavailable,
   initialize: unavailable,
   prepareRewardVideoAd: unavailable,
   showRewardVideoAd: unavailable

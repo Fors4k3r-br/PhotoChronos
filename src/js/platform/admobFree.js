@@ -1,7 +1,7 @@
 // Controle da cota Free e integração Rewarded do AdMob.
 // O plugin nativo é incluído somente no build Android Free; os demais builds
 // usam um adaptador inerte configurado pelo Vite.
-import { AdMob } from '@capacitor-community/admob';
+import { AdMob, AdmobConsentStatus } from '@capacitor-community/admob';
 
 export const FREE_DAILY_PHOTO_LIMIT = 10;
 export const FREE_REWARD_BONUS_PHOTOS = 10;
@@ -10,6 +10,8 @@ const DEFAULT_TEST_REWARDED_UNIT_ID = 'ca-app-pub-3940256099942544/5224354917';
 const STORAGE_KEY_DAILY = 'photochronos_free_daily_usage_v1';
 
 let admobInitPromise = null;
+let consentInfoPromise = null;
+let privacyOptionsRequired = false;
 let volatileUsageRecord = null;
 
 export function getAppEdition() {
@@ -105,7 +107,55 @@ function isValidReward(reward) {
   return type.length > 0 && Number.isFinite(amount) && amount > 0;
 }
 
+export function hasRequiredPrivacyOptions() {
+  return privacyOptionsRequired;
+}
+
+export async function initializeFreeAdConsent() {
+  if (!isFreeEdition() || !isNativeAndroidApp()) return false;
+  try {
+    return await ensureConsentAllowsAds();
+  } catch (error) {
+    console.warn('[PhotoChronos][AdMob][UMP] Não foi possível atualizar o consentimento:', {
+      code: error?.code ?? 'unknown', message: error?.message || String(error)
+    }, error);
+    return false;
+  }
+}
+
+export async function showAdMobPrivacyOptions() {
+  if (!isFreeEdition() || !isNativeAndroidApp() || !privacyOptionsRequired) return false;
+  await AdMob.showPrivacyOptionsForm();
+  consentInfoPromise = null;
+  const info = await AdMob.requestConsentInfo();
+  privacyOptionsRequired = info?.privacyOptionsRequirementStatus === 'REQUIRED';
+  return true;
+}
+
+async function ensureConsentAllowsAds() {
+  if (!consentInfoPromise) {
+    consentInfoPromise = (async () => {
+      let info = await AdMob.requestConsentInfo();
+      if (info?.isConsentFormAvailable && info.status === AdmobConsentStatus.REQUIRED) {
+        info = await AdMob.showConsentForm();
+      }
+      privacyOptionsRequired = info?.privacyOptionsRequirementStatus === 'REQUIRED';
+      return Boolean(info?.canRequestAds);
+    })().catch(error => {
+      consentInfoPromise = null;
+      throw error;
+    });
+  }
+  return consentInfoPromise;
+}
+
 async function ensureAdMobReady() {
+  const canRequestAds = await ensureConsentAllowsAds();
+  if (!canRequestAds) {
+    const error = new Error('O consentimento de anúncios ainda não permite solicitar anúncios.');
+    error.code = 'consent-not-granted';
+    throw error;
+  }
   if (!admobInitPromise) {
     admobInitPromise = AdMob.initialize({})
       .catch(error => {
@@ -147,10 +197,17 @@ export async function showFreeRewardedAd() {
       reason: rewarded ? null : 'invalid-reward-payload'
     };
   } catch (error) {
+    const diagnostic = {
+      code: error?.code ?? error?.errorCode ?? 'unknown',
+      message: error?.message || String(error),
+      name: error?.name || 'Error'
+    };
+    console.warn('[PhotoChronos][AdMob] Falha no anúncio premiado:', diagnostic, error);
     return {
       ok: false,
       rewarded: false,
-      reason: error?.code || 'ad-unavailable'
+      reason: String(diagnostic.code),
+      diagnostic
     };
   }
 }
