@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.30';
-export const APP_BUILD = 30;
+export const APP_VERSION = '0.6.31';
+export const APP_BUILD = 31;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.31',
+    build: 31,
+    date: '2026-12-13',
+    changes: [
+      'Exibe diagnóstico detalhado quando o anúncio recompensado não carrega ou não é concluído.',
+      'Registra separadamente as etapas de consentimento, inicialização, carregamento e exibição do AdMob.',
+      'Mantém a cota gratuita e não concede fotos extras sem confirmação válida da recompensa.'
+    ]
+  },
   {
     version: '0.6.30',
     build: 30,
