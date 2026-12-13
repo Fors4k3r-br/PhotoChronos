@@ -10,7 +10,7 @@ on:
       release_rascunho:
         description: "Release como rascunho (só visível para você)"
         type: boolean
-        default: false
+        default: true
       apk_direto:
         description: "Artefato como APK direto (sem zip)"
         type: boolean
@@ -52,7 +52,7 @@ jobs:
       - name: Instalar dependências npm, Capacitor Android e AdMob
         run: |
           npm ci
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/assets @capacitor-community/admob@7.2.0 sharp
+          npm install --no-save --package-lock=false @capacitor/core@7.6.11 @capacitor/cli@7.6.11 @capacitor/android@7.6.11 @capacitor/assets@3.0.5 @capacitor-community/admob@7.2.0 sharp@0.35.6
           test -x node_modules/.bin/cap || {
             echo "ERRO: executável local do Capacitor CLI não foi instalado (node_modules/.bin/cap)."
             exit 1
@@ -172,8 +172,12 @@ jobs:
           const path = require('path');
 
           const cl = fs.readFileSync('changelog.js', 'utf8');
-          const ver = (cl.match(/APP_VERSION\s*=\s*'([^']+)'/) || cl.match(/version\s*:\s*'([^']+)'/) || [])[1] || '0.6.17';
-          const build = Number((cl.match(/APP_BUILD\s*=\s*(\d+)/) || cl.match(/build\s*:\s*(\d+)/) || [])[1] || 17);
+          const verMatch = cl.match(/APP_VERSION\s*=\s*'([^']+)'/);
+          const buildMatch = cl.match(/APP_BUILD\s*=\s*(\d+)/);
+          if (!verMatch || !buildMatch) throw new Error('changelog.js não contém APP_VERSION e APP_BUILD válidos.');
+          const ver = verMatch[1];
+          const build = Number(buildMatch[1]);
+          if (!Number.isSafeInteger(build) || build < 1) throw new Error('APP_BUILD inválido em changelog.js.');
 
           // 1. Atualiza versionCode, versionName, applicationId (.free) e dependências
           const gradlePath = 'android/app/build.gradle';
@@ -373,7 +377,7 @@ jobs:
 
       - name: Ler versão do changelog.js e preparar APK Free
         run: |
-          APP_VERSION=$(node -e "const fs = require('fs'); const s = fs.readFileSync('changelog.js', 'utf8'); const m = s.match(/APP_VERSION\s*=\s*'([^']+)'/); console.log(m ? m[1] : '0.6.17');")
+          APP_VERSION=$(node -e "const fs = require('fs'); const s = fs.readFileSync('changelog.js', 'utf8'); const m = s.match(/APP_VERSION\s*=\s*'([^']+)'/); if (!m) { console.error('APP_VERSION ausente em changelog.js'); process.exit(1); } console.log(m[1]);")
           SRC="$(ls android/app/build/outputs/apk/${BUILD_TYPE}/*.apk | head -n1)"
           SUFFIX="_Free"
           if [ "${BUILD_TYPE}" = "debug" ]; then SUFFIX="_Free_debug"; fi
@@ -419,7 +423,8 @@ jobs:
           const fs = require('fs');
           const raw = fs.readFileSync('changelog.js', 'utf8');
           const verMatch = raw.match(/APP_VERSION\s*=\s*'([^']+)'/);
-          const ver = verMatch ? verMatch[1] : '0.6.17';
+          if (!verMatch) throw new Error('APP_VERSION ausente em changelog.js.');
+          const ver = verMatch[1];
           const blockMatch = raw.match(new RegExp("version:\\s*'" + ver.replace(/\./g, '\\\\.') + "'[\\s\\S]*?changes:\\s*\\[([\\s\\S]*?)\\]"));
           let notes = [];
           if (blockMatch) {
