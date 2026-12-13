@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.32';
-export const APP_BUILD = 32;
+export const APP_VERSION = '0.6.33';
+export const APP_BUILD = 33;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.33',
+    build: 33,
+    date: '2026-12-13',
+    changes: [
+      'PWA e Desktop passam a importar somente fotos diretamente na pasta escolhida, ignorando subdiretórios.',
+      'Android SAF recebe leitura e gravação em blocos, evitando transferir arquivos inteiros em uma única chamada Base64.',
+      'Aplica streaming SAF na importação, substituição de originais, cópia para pasta e recuperação de backups.'
+    ]
+  },
   {
     version: '0.6.32',
     build: 32,

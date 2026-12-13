@@ -19,10 +19,29 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
 import android.view.WindowManager;
 
 @CapacitorPlugin(name = "PhotoChronosSAF")
 public class PhotoChronosSAFPlugin extends Plugin {
+
+    private static final int MAX_STREAM_CHUNK_BYTES = 512 * 1024;
+    private final Map<String, WriteSession> writeSessions = new HashMap<>();
+    private final Map<String, InputStream> readSessions = new HashMap<>();
+
+    private static final class WriteSession {
+        final OutputStream output;
+        final DocumentFile target;
+        final String displayName;
+        WriteSession(OutputStream output, DocumentFile target, String displayName) {
+            this.output = output;
+            this.target = target;
+            this.displayName = displayName;
+        }
+    }
 
 
     @PluginMethod
@@ -139,6 +158,189 @@ public class PhotoChronosSAFPlugin extends Plugin {
             ret.put("error", e.getMessage());
             call.resolve(ret);
         }
+    }
+
+    // Mantém um único InputStream aberto por sessão, evitando reler desde o início a cada bloco.
+    @PluginMethod
+    public void beginReadFile(PluginCall call) {
+        String uriStr = call.getString("uri");
+        if (uriStr == null || uriStr.isEmpty()) { call.reject("URI inválida para leitura SAF"); return; }
+        Uri uri = Uri.parse(uriStr);
+        try {
+            InputStream input = getContext().getContentResolver().openInputStream(uri);
+            if (input == null) throw new IllegalStateException("Não foi possível abrir o arquivo para leitura");
+            String sessionId = UUID.randomUUID().toString();
+            synchronized (readSessions) { readSessions.put(sessionId, input); }
+            long lastMod = 0L;
+            try (Cursor c = getContext().getContentResolver().query(uri, new String[]{DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int idx = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                    if (idx >= 0 && !c.isNull(idx)) lastMod = c.getLong(idx);
+                }
+            } catch (Exception ignored) {
+                // Metadado de data é opcional; não deve deixar uma sessão de leitura aberta por falha na consulta.
+            }
+            JSObject ret = new JSObject(); ret.put("sessionId", sessionId); ret.put("lastModified", lastMod); call.resolve(ret);
+        } catch (Exception e) { call.reject("Erro ao iniciar leitura SAF: " + e.getMessage(), e); }
+    }
+
+    @PluginMethod
+    public void readFileChunk(PluginCall call) {
+        String sessionId = call.getString("sessionId");
+        int requested = call.getData().optInt("length", 256 * 1024);
+        if (sessionId == null || requested <= 0) { call.reject("Parâmetros inválidos para leitura em blocos SAF"); return; }
+        int length = Math.min(requested, MAX_STREAM_CHUNK_BYTES);
+        try {
+            InputStream input;
+            synchronized (readSessions) { input = readSessions.get(sessionId); }
+            if (input == null) throw new IllegalStateException("Sessão de leitura SAF não encontrada");
+            byte[] buffer = new byte[length];
+            int count = 0;
+            while (count < length) {
+                int n = input.read(buffer, count, length - count);
+                if (n < 0) break;
+                count += n;
+            }
+            byte[] actual = count == buffer.length ? buffer : java.util.Arrays.copyOf(buffer, count);
+            JSObject ret = new JSObject();
+            ret.put("base64", Base64.encodeToString(actual, Base64.NO_WRAP));
+            ret.put("bytesRead", count);
+            ret.put("eof", count < length);
+            call.resolve(ret);
+        } catch (Exception e) { call.reject("Erro ao ler bloco SAF: " + e.getMessage(), e); }
+    }
+
+    @PluginMethod
+    public void finishReadFile(PluginCall call) {
+        closeReadSession(call.getString("sessionId"));
+        JSObject ret = new JSObject(); ret.put("ok", true); call.resolve(ret);
+    }
+
+    private void closeReadSession(String sessionId) {
+        InputStream input;
+        synchronized (readSessions) { input = readSessions.remove(sessionId); }
+        if (input != null) { try { input.close(); } catch (Exception ignored) {} }
+    }
+
+    @PluginMethod
+    public void beginWriteFile(PluginCall call) {
+        String uriStr = call.getString("uri");
+        if (uriStr == null || uriStr.isEmpty()) {
+            call.reject("URI inválida para gravação SAF");
+            return;
+        }
+        try {
+            OutputStream output = getContext().getContentResolver().openOutputStream(Uri.parse(uriStr), "rwt");
+            if (output == null) throw new IllegalStateException("Não foi possível abrir o arquivo para gravação");
+            String sessionId = UUID.randomUUID().toString();
+            synchronized (writeSessions) { writeSessions.put(sessionId, new WriteSession(output, null, null)); }
+            JSObject ret = new JSObject();
+            ret.put("sessionId", sessionId);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Erro ao iniciar gravação SAF: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void beginCopyToTree(PluginCall call) {
+        String treeUriStr = call.getString("treeUri");
+        String relativeFolder = call.getString("relativeFolder", "");
+        String fileName = call.getString("fileName");
+        String mimeType = call.getString("mimeType", "image/jpeg");
+        DocumentFile target = null;
+        try {
+            if (treeUriStr == null || fileName == null || fileName.isEmpty()) throw new IllegalArgumentException("Parâmetros inválidos para cópia SAF");
+            DocumentFile current = DocumentFile.fromTreeUri(getContext(), Uri.parse(treeUriStr));
+            if (current == null || !current.canWrite()) throw new IllegalStateException("Pasta de destino sem permissão de gravação");
+            for (String part : relativeFolder.split("/")) {
+                if (part == null || part.isEmpty()) continue;
+                DocumentFile sub = current.findFile(part);
+                if (sub == null) sub = current.createDirectory(part);
+                if (sub == null || !sub.isDirectory()) throw new IllegalStateException("Falha ao criar subpasta: " + part);
+                current = sub;
+            }
+            String candidate = fileName;
+            int dot = fileName.lastIndexOf('.');
+            String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+            String ext = dot > 0 ? fileName.substring(dot) : "";
+            int idx = 2;
+            while (current.findFile(candidate) != null && idx < 10000) candidate = stem + "_" + (idx++) + ext;
+            if (current.findFile(candidate) != null) throw new IllegalStateException("Não foi possível encontrar um nome livre no destino");
+            target = current.createFile(mimeType, candidate);
+            if (target == null) throw new IllegalStateException("Falha ao criar arquivo no destino SAF");
+            OutputStream output = getContext().getContentResolver().openOutputStream(target.getUri(), "rwt");
+            if (output == null) throw new IllegalStateException("Não foi possível abrir a cópia para gravação");
+            String sessionId = UUID.randomUUID().toString();
+            synchronized (writeSessions) { writeSessions.put(sessionId, new WriteSession(output, target, candidate)); }
+            JSObject ret = new JSObject();
+            ret.put("sessionId", sessionId);
+            ret.put("uri", target.getUri().toString());
+            ret.put("displayName", candidate);
+            call.resolve(ret);
+        } catch (Exception e) {
+            if (target != null) { try { target.delete(); } catch (Exception ignored) {} }
+            call.reject("Erro ao iniciar cópia via SAF: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void writeFileChunk(PluginCall call) {
+        String sessionId = call.getString("sessionId");
+        String b64 = call.getString("base64");
+        if (sessionId == null || b64 == null) { call.reject("Parâmetros inválidos para bloco de gravação"); return; }
+        try {
+            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            if (bytes.length > MAX_STREAM_CHUNK_BYTES) throw new IllegalArgumentException("Bloco de gravação excede o limite permitido");
+            WriteSession session;
+            synchronized (writeSessions) { session = writeSessions.get(sessionId); }
+            if (session == null) throw new IllegalStateException("Sessão de gravação SAF não encontrada");
+            session.output.write(bytes);
+            JSObject ret = new JSObject(); ret.put("ok", true); ret.put("bytesWritten", bytes.length); call.resolve(ret);
+        } catch (Exception e) { call.reject("Erro ao gravar bloco SAF: " + e.getMessage(), e); }
+    }
+
+    @PluginMethod
+    public void finishWriteFile(PluginCall call) {
+        finishWriteSession(call, false);
+    }
+
+    @PluginMethod
+    public void finishCopyToTree(PluginCall call) {
+        finishWriteSession(call, true);
+    }
+
+    private void finishWriteSession(PluginCall call, boolean includeTarget) {
+        String sessionId = call.getString("sessionId");
+        WriteSession session;
+        synchronized (writeSessions) { session = writeSessions.remove(sessionId); }
+        if (session == null) { call.reject("Sessão de gravação SAF não encontrada"); return; }
+        try {
+            session.output.flush();
+            session.output.close();
+            JSObject ret = new JSObject(); ret.put("ok", true);
+            if (includeTarget && session.target != null) {
+                ret.put("uri", session.target.getUri().toString());
+                ret.put("displayName", session.displayName);
+            }
+            call.resolve(ret);
+        } catch (Exception e) {
+            try { session.output.close(); } catch (Exception ignored) {}
+            if (session.target != null) { try { session.target.delete(); } catch (Exception ignored) {} }
+            call.reject("Erro ao finalizar gravação SAF: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void abortWriteFile(PluginCall call) {
+        String sessionId = call.getString("sessionId");
+        WriteSession session;
+        synchronized (writeSessions) { session = writeSessions.remove(sessionId); }
+        if (session != null) {
+            try { session.output.close(); } catch (Exception ignored) {}
+            if (session.target != null) { try { session.target.delete(); } catch (Exception ignored) {} }
+        }
+        JSObject ret = new JSObject(); ret.put("ok", true); call.resolve(ret);
     }
 
     @PluginMethod
@@ -310,4 +512,21 @@ public class PhotoChronosSAFPlugin extends Plugin {
         ret.put("enabled", enabled);
         call.resolve(ret);
     }    
+
+    @Override
+    protected void handleOnDestroy() {
+        synchronized (readSessions) {
+            for (InputStream input : readSessions.values()) { try { input.close(); } catch (Exception ignored) {} }
+            readSessions.clear();
+        }
+        synchronized (writeSessions) {
+            for (WriteSession session : writeSessions.values()) {
+                try { session.output.close(); } catch (Exception ignored) {}
+                if (session.target != null) { try { session.target.delete(); } catch (Exception ignored) {} }
+            }
+            writeSessions.clear();
+        }
+        super.handleOnDestroy();
+    }
+
 }

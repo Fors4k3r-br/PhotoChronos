@@ -21,6 +21,9 @@ import {
   getSafBridge,
   overwriteTargetFile,
   readUpdatedFileFromTarget,
+  readSafFile,
+  writeSafFile,
+  writeSafCopyToTree,
   deleteSafUri,
   setKeepScreenOn
 } from './js/platform/fileAccess.js';
@@ -1708,29 +1711,33 @@ onEvent($('#galeria'), 'change', e => {
   e.target.value = '';
 });
 onEvent($('#folderFiles'), 'change', e => {
-  addFiles([...(e.target.files || [])], new Map(), { source: 'folder' });
+  // O input webkitdirectory entrega também arquivos de subpastas; mantém apenas o nível escolhido.
+  const selected = [...(e.target.files || [])];
+  const files = selected.filter(file => {
+    const relative = String(file.webkitRelativePath || file.name || '').replace(/\\/g, '/');
+    return relative.split('/').filter(Boolean).length <= 2;
+  });
+  if (files.length < selected.length) {
+    toast(`${selected.length - files.length} arquivo(s) de subpastas ignorado(s).`, 'info');
+  }
+  addFiles(files.map(file => ({ file, relativePath: file.name })), new Map(), { source: 'folder' });
   e.target.value = '';
 });
 
 async function importDirectoryHandle(dirHandle) {
   const files = [];
-  async function walk(dir, prefix = '') {
-    for await (const [name, handle] of dir.entries()) {
-      const relativePath = prefix ? `${prefix}/${name}` : name;
-      if (handle.kind === 'directory') {
-        await walk(handle, relativePath);
-      } else if (handle.kind === 'file' && allowed.has(ext(name))) {
-        files.push({ file: await handle.getFile(), handle, relativePath });
-      }
+  // Importa somente arquivos diretamente dentro da pasta selecionada; subdiretórios são ignorados.
+  for await (const [name, handle] of dirHandle.entries()) {
+    if (handle.kind === 'file' && allowed.has(ext(name))) {
+      files.push({ file: await handle.getFile(), handle, relativePath: name });
     }
   }
-  await walk(dirHandle);
   await addFiles(files, new Map(), { source: 'folder' });
 }
 
 async function importSafDirectory() {
   const bridge = getSafBridge();
-  if (!bridge?.pickDirectory || !bridge?.listFiles || !bridge?.readFileBase64) {
+  if (!bridge?.pickDirectory || !bridge?.listFiles || (!bridge?.beginReadFile && !bridge?.readFileBase64)) {
     throw new Error('O seletor de pastas SAF não está disponível nesta versão do APK.');
   }
   const picked = await bridge.pickDirectory();
@@ -1758,19 +1765,17 @@ async function importSafDirectory() {
       }
       const source = files[i];
       loadProgress.set(i / files.length, `Lendo ${i + 1} de ${files.length} · ${source.name}`);
-      const result = await bridge.readFileBase64({ uri: source.uri });
+      const file = await readSafFile(source.uri, {
+        name: source.name,
+        type: source.mimeType || 'application/octet-stream',
+        lastModified: Number(source.lastModified || 0),
+        size: Number(source.size || 0)
+      });
       if (loadCancelRequested) {
         wasCancelled = true;
         break;
       }
-      if (!result?.base64) continue;
-      const binary = atob(result.base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
-      const file = new File([bytes], source.name, {
-        type: source.mimeType || 'application/octet-stream',
-        lastModified: Number(source.lastModified || 0)
-      });
+      if (!file.size) continue;
       entries.push({ file, relativePath: source.relativePath || source.name, safUri: source.uri });
     }
   } catch (error) {
@@ -2521,28 +2526,23 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
     onStage('save');
     const bridge = getSafBridge();
-    if (!bridge || typeof bridge.writeCopyToTree !== 'function') {
+    if (!bridge || (!bridge.beginCopyToTree && !bridge.writeCopyToTree)) {
       throw new Error('Ponte Android SAF indisponível para gravar na pasta escolhida.');
-    }
-    const bytes = new Uint8Array(await result.file.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 8192) {
-      binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(bytes.length, i + 8192)));
     }
     const folderParts = String(output.folder || '').split('/').filter(Boolean);
     const relFolder = folderParts.join('/');
     let written = null;
     try {
-    written = await bridge.writeCopyToTree({
-      treeUri: destinationHandle.uri,
-      relativeFolder: relFolder,
-      fileName: output.name,
-      mimeType: result.file.type || item.file?.type || 'image/jpeg',
-      base64: btoa(binary)
-    });
-    if (!written?.ok || !written?.uri) {
-      throw new Error(written?.error || 'Falha ao gravar cópia na pasta via Android SAF.');
-    }
+      written = await writeSafCopyToTree(
+        destinationHandle.uri,
+        relFolder,
+        output.name,
+        result.file.type || item.file?.type || 'image/jpeg',
+        result.file
+      );
+      if (!written?.ok || !written?.uri) {
+        throw new Error(written?.error || 'Falha ao gravar cópia na pasta via Android SAF.');
+      }
     onStage('check');
     const saved = await readUpdatedFileFromTarget({ safUri: written.uri, file: result.file });
     const check = await readPhotoMetadata(saved);
@@ -2678,12 +2678,19 @@ async function exportCopies(results, maxCount = null) {
 }
 
 async function matchesFileBytes(expected, actual) {
-  if (!expected || !actual || typeof expected.arrayBuffer !== 'function' || typeof actual.arrayBuffer !== 'function') return false;
-  const [expectedBuffer, actualBuffer] = await Promise.all([expected.arrayBuffer(), actual.arrayBuffer()]);
-  if (expectedBuffer.byteLength !== actualBuffer.byteLength) return false;
-  const a = new Uint8Array(expectedBuffer);
-  const b = new Uint8Array(actualBuffer);
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  if (!expected || !actual || typeof expected.slice !== 'function' || typeof actual.slice !== 'function') return false;
+  if (expected.size !== actual.size) return false;
+  const chunkSize = 256 * 1024;
+  for (let offset = 0; offset < expected.size; offset += chunkSize) {
+    const [expectedBuffer, actualBuffer] = await Promise.all([
+      expected.slice(offset, offset + chunkSize).arrayBuffer(),
+      actual.slice(offset, offset + chunkSize).arrayBuffer()
+    ]);
+    const a = new Uint8Array(expectedBuffer);
+    const b = new Uint8Array(actualBuffer);
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  }
   return true;
 }
 
@@ -2704,9 +2711,9 @@ async function exportReplace(results, maxCount = null) {
       const okPerm = await ensureWritablePermission(targetRef);
       if (!okPerm) throw new Error('Permissão de escrita não concedida.');
       const sourceFile = await resolveReadableSourceFile(item);
-      backup = new Uint8Array(await sourceFile.arrayBuffer());
+      backup = sourceFile;
       recoveryId = `replace-${item.id}-${Date.now()}`;
-      await savePendingBackup({ id: recoveryId, name: item.file.name, safUri: item.safUri || null, handle: item.handle || null, bytes: new Blob([backup], { type: sourceFile.type || 'application/octet-stream' }) });
+      await savePendingBackup({ id: recoveryId, name: item.file.name, safUri: item.safUri || null, handle: item.handle || null, bytes: backup });
       const result = await writePhotoDate(
         sourceFile,
         date,
@@ -3142,18 +3149,13 @@ async function offerPendingOriginalRecovery() {
       let restoredFile;
       if (record.safUri) {
         const bridge = getSafBridge();
-        if (!bridge?.writeFileBase64 || !bridge?.readFileBase64) throw new Error('Ponte Android SAF indisponível para gravar e validar a restauração.');
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        let binary = '';
-        for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + 8192, bytes.length)));
-        const result = await bridge.writeFileBase64({ uri: record.safUri, base64: btoa(binary), mimeType: blob.type });
-        if (!result?.ok) throw new Error(result?.error || 'Falha ao restaurar arquivo SAF.');
-        const readback = await bridge.readFileBase64({ uri: record.safUri });
-        if (!readback?.base64) throw new Error('Não foi possível reler o original restaurado pelo SAF.');
-        const decoded = atob(readback.base64);
-        const readbackBytes = new Uint8Array(decoded.length);
-        for (let i = 0; i < decoded.length; i++) readbackBytes[i] = decoded.charCodeAt(i);
-        restoredFile = new Blob([readbackBytes], { type: blob.type });
+        if ((!bridge?.beginWriteFile || !bridge?.beginReadFile) && (!bridge?.writeFileBase64 || !bridge?.readFileBase64)) throw new Error('Ponte Android SAF indisponível para gravar e validar a restauração.');
+        await writeSafFile(record.safUri, blob, blob.type || 'application/octet-stream');
+        restoredFile = await readSafFile(record.safUri, {
+          name: record.name,
+          type: blob.type || 'application/octet-stream',
+          size: blob.size
+        });
       } else if (record.handle?.createWritable) {
         let permission = await record.handle.queryPermission?.({ mode: 'readwrite' });
         if (permission !== 'granted' && typeof record.handle.requestPermission === 'function') permission = await record.handle.requestPermission({ mode: 'readwrite' });

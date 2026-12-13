@@ -66,18 +66,13 @@ export async function readUpdatedFileFromTarget(item) {
   if (item?.handle && typeof item.handle.getFile === 'function') {
     return await item.handle.getFile();
   }
-  const bridge = getSafBridge();
-  if (bridge && item?.safUri && typeof bridge.readFileBase64 === 'function') {
-    const res = await bridge.readFileBase64({ uri: item.safUri });
-    if (res?.base64) {
-      const bin = atob(res.base64);
-      const arr = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      return new File([arr], item.file.name, {
-        type: item.file.type || 'application/octet-stream',
-        lastModified: res.lastModified || item.file.lastModified
-      });
-    }
+  if (item?.safUri) {
+    return await readSafFile(item.safUri, {
+      name: item.file?.name,
+      type: item.file?.type,
+      lastModified: item.file?.lastModified,
+      size: item.file?.size
+    });
   }
   return item.file;
 }
@@ -91,20 +86,8 @@ export async function overwriteTargetFile(item, newFileBytes, fallbackFile) {
   }
 
   const bridge = getSafBridge();
-  if (bridge && item?.safUri && typeof bridge.writeFileBase64 === 'function') {
-    const u8 = newFileBytes instanceof Uint8Array ? newFileBytes : new Uint8Array(await newFileBytes.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < u8.length; i += 8192) {
-      binary += String.fromCharCode.apply(null, u8.subarray(i, Math.min(u8.length, i + 8192)));
-    }
-    const res = await bridge.writeFileBase64({
-      uri: item.safUri,
-      base64: btoa(binary),
-      mimeType: fallbackFile?.type || item.file?.type || 'image/jpeg'
-    });
-    if (!res?.ok) {
-      throw new Error(res?.error || 'Falha ao gravar arquivo via Android SAF.');
-    }
+  if (bridge && item?.safUri) {
+    await writeSafFile(item.safUri, newFileBytes, fallbackFile?.type || item.file?.type || 'image/jpeg');
     return await readUpdatedFileFromTarget(item);
   }
 
@@ -128,4 +111,122 @@ export async function deleteSafUri(uri) {
   const result = await bridge.deleteUri({ uri });
   if (!result?.ok) throw new Error(result?.error || 'O Android SAF não confirmou a remoção da cópia incompleta.');
   return true;
+}
+
+const SAF_STREAM_CHUNK_SIZE = 256 * 1024;
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 8192, bytes.length)));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64) {
+  const binary = atob(base64 || '');
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+export async function readSafFile(uri, metadata = {}) {
+  const bridge = getSafBridge();
+  if (!bridge || typeof bridge.beginReadFile !== 'function' || typeof bridge.readFileChunk !== 'function' || typeof bridge.finishReadFile !== 'function') {
+    if (bridge && typeof bridge.readFileBase64 === 'function') {
+      const legacy = await bridge.readFileBase64({ uri });
+      if (!legacy?.base64) throw new Error('O Android SAF não retornou o conteúdo do arquivo.');
+      return new File([base64ToBytes(legacy.base64)], metadata.name || 'foto', {
+        type: metadata.type || 'application/octet-stream',
+        lastModified: Number(legacy.lastModified || metadata.lastModified || 0)
+      });
+    }
+    throw new Error('Leitura em blocos não está disponível nesta versão do Android SAF.');
+  }
+
+  const opened = await bridge.beginReadFile({ uri });
+  if (!opened?.sessionId) throw new Error('Não foi possível iniciar a leitura em blocos via SAF.');
+  const chunks = [];
+  let lastModified = Number(opened.lastModified || metadata.lastModified || 0);
+  try {
+    while (true) {
+      const result = await bridge.readFileChunk({ sessionId: opened.sessionId, length: SAF_STREAM_CHUNK_SIZE });
+      if (!result || typeof result.base64 !== 'string') throw new Error('O Android SAF retornou um bloco inválido.');
+      const bytes = base64ToBytes(result.base64);
+      if (bytes.length) chunks.push(bytes);
+      if (result.eof || bytes.length === 0) break;
+    }
+  } finally {
+    try { await bridge.finishReadFile({ sessionId: opened.sessionId }); } catch {}
+  }
+  return new File(chunks, metadata.name || 'foto', {
+    type: metadata.type || 'application/octet-stream',
+    lastModified
+  });
+}
+
+export async function writeSafFile(uri, data, mimeType = 'application/octet-stream') {
+  const bridge = getSafBridge();
+  if (!bridge || typeof bridge.beginWriteFile !== 'function' || typeof bridge.writeFileChunk !== 'function' || typeof bridge.finishWriteFile !== 'function') {
+    if (bridge && typeof bridge.writeFileBase64 === 'function') {
+      const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const result = await bridge.writeFileBase64({ uri, base64: bytesToBase64(bytes), mimeType });
+      if (!result?.ok) throw new Error(result?.error || 'Falha ao gravar arquivo via Android SAF.');
+      return result;
+    }
+    throw new Error('Gravação em blocos não está disponível nesta versão do Android SAF.');
+  }
+
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
+  const opened = await bridge.beginWriteFile({ uri });
+  if (!opened?.sessionId) throw new Error('Não foi possível iniciar a gravação em blocos via SAF.');
+  try {
+    for (let offset = 0; offset < blob.size; offset += SAF_STREAM_CHUNK_SIZE) {
+      const bytes = new Uint8Array(await blob.slice(offset, offset + SAF_STREAM_CHUNK_SIZE).arrayBuffer());
+      const result = await bridge.writeFileChunk({ sessionId: opened.sessionId, base64: bytesToBase64(bytes) });
+      if (!result?.ok || Number(result.bytesWritten) !== bytes.length) {
+        throw new Error(result?.error || 'O Android SAF não confirmou a gravação de um bloco completo.');
+      }
+    }
+    const finished = await bridge.finishWriteFile({ sessionId: opened.sessionId });
+    if (!finished?.ok) throw new Error(finished?.error || 'O Android SAF não confirmou a finalização da gravação.');
+    return finished;
+  } catch (error) {
+    try { await bridge.abortWriteFile({ sessionId: opened.sessionId }); } catch {}
+    throw error;
+  }
+}
+
+export async function writeSafCopyToTree(treeUri, relativeFolder, fileName, mimeType, data) {
+  const bridge = getSafBridge();
+  if (!bridge || typeof bridge.beginCopyToTree !== 'function' || typeof bridge.writeFileChunk !== 'function' || typeof bridge.finishCopyToTree !== 'function') {
+    if (bridge && typeof bridge.writeCopyToTree === 'function') {
+      const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const result = await bridge.writeCopyToTree({ treeUri, relativeFolder, fileName, mimeType, base64: bytesToBase64(bytes) });
+      if (!result?.ok) throw new Error(result?.error || 'Falha ao gravar cópia via Android SAF.');
+      return result;
+    }
+    throw new Error('Cópia em blocos não está disponível nesta versão do Android SAF.');
+  }
+
+  const blob = data instanceof Blob ? data : new Blob([data], { type: mimeType });
+  const opened = await bridge.beginCopyToTree({ treeUri, relativeFolder, fileName, mimeType });
+  if (!opened?.sessionId || !opened?.uri) throw new Error('Não foi possível iniciar a cópia em blocos via SAF.');
+  try {
+    for (let offset = 0; offset < blob.size; offset += SAF_STREAM_CHUNK_SIZE) {
+      const bytes = new Uint8Array(await blob.slice(offset, offset + SAF_STREAM_CHUNK_SIZE).arrayBuffer());
+      const result = await bridge.writeFileChunk({ sessionId: opened.sessionId, base64: bytesToBase64(bytes) });
+      if (!result?.ok || Number(result.bytesWritten) !== bytes.length) {
+        throw new Error(result?.error || 'O Android SAF não confirmou a gravação de um bloco completo.');
+      }
+    }
+    const finished = await bridge.finishCopyToTree({ sessionId: opened.sessionId });
+    if (!finished?.ok || !finished?.uri) throw new Error(finished?.error || 'O Android SAF não confirmou a cópia.');
+    return finished;
+  } catch (error) {
+    try { await bridge.abortWriteFile({ sessionId: opened.sessionId }); } catch {}
+    throw error;
+  }
 }
