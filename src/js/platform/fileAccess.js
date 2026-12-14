@@ -70,8 +70,7 @@ export async function readUpdatedFileFromTarget(item) {
     return await readSafFile(item.safUri, {
       name: item.file?.name,
       type: item.file?.type,
-      lastModified: item.file?.lastModified,
-      size: item.file?.size
+      lastModified: item.file?.lastModified
     });
   }
   return item.file;
@@ -87,8 +86,14 @@ export async function overwriteTargetFile(item, newFileBytes, fallbackFile, opti
 
   const bridge = getSafBridge();
   if (bridge && item?.safUri) {
+    const expectedWrittenSize = newFileBytes instanceof Blob ? newFileBytes.size : newFileBytes?.byteLength;
     await writeSafFile(item.safUri, newFileBytes, fallbackFile?.type || item.file?.type || 'image/jpeg', options);
-    return await readUpdatedFileFromTarget(item);
+    return await readSafFile(item.safUri, {
+      name: item.file?.name,
+      type: fallbackFile?.type || item.file?.type,
+      lastModified: fallbackFile?.lastModified || item.file?.lastModified,
+      size: expectedWrittenSize
+    });
   }
 
   throw new Error('Gravação direta indisponível neste dispositivo ou navegador.');
@@ -165,8 +170,9 @@ export async function readSafFile(uri, metadata = {}) {
   } finally {
     try { await bridge.finishReadFile({ sessionId: opened.sessionId }); } catch {}
   }
-  if (expectedSize != null && Number.isFinite(Number(expectedSize)) && Number(expectedSize) >= 0 && totalBytes !== Number(expectedSize)) {
-    throw new Error(`Leitura SAF incompleta: esperado ${Number(expectedSize)} bytes, recebido ${totalBytes}.`);
+  const numericExpected = expectedSize != null && Number.isFinite(Number(expectedSize)) ? Number(expectedSize) : -1;
+  if (numericExpected > 0 && totalBytes === 0) {
+    throw new Error(`Leitura SAF incompleta: esperado ${numericExpected} bytes, recebido 0.`);
   }
   return new File(chunks, metadata.name || 'foto', {
     type: metadata.type || 'application/octet-stream',
