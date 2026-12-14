@@ -70,7 +70,8 @@ export async function readUpdatedFileFromTarget(item) {
     return await readSafFile(item.safUri, {
       name: item.file?.name,
       type: item.file?.type,
-      lastModified: item.file?.lastModified
+      lastModified: item.file?.lastModified,
+      size: item.file?.size
     });
   }
   return item.file;
@@ -86,13 +87,18 @@ export async function overwriteTargetFile(item, newFileBytes, fallbackFile, opti
 
   const bridge = getSafBridge();
   if (bridge && item?.safUri) {
-    const expectedWrittenSize = newFileBytes instanceof Blob ? newFileBytes.size : newFileBytes?.byteLength;
-    await writeSafFile(item.safUri, newFileBytes, fallbackFile?.type || item.file?.type || 'image/jpeg', options);
+    const blob = newFileBytes instanceof Blob
+      ? newFileBytes
+      : new Blob([newFileBytes], { type: fallbackFile?.type || item.file?.type || 'image/jpeg' });
+    await writeSafFile(item.safUri, blob, blob.type || fallbackFile?.type || item.file?.type || 'image/jpeg', options);
+    // O tamanho do original pode ser diferente do arquivo novo (especialmente
+    // quando a gravação JPEG passou pelo ExifTool). Validar contra o tamanho
+    // efetivamente enviado, nunca contra item.file.size, que ainda é antigo.
     return await readSafFile(item.safUri, {
-      name: item.file?.name,
-      type: fallbackFile?.type || item.file?.type,
-      lastModified: fallbackFile?.lastModified || item.file?.lastModified,
-      size: expectedWrittenSize
+      name: item.file?.name || fallbackFile?.name || 'foto',
+      type: blob.type || fallbackFile?.type || item.file?.type || 'application/octet-stream',
+      lastModified: fallbackFile?.lastModified || item.file?.lastModified || 0,
+      size: blob.size
     });
   }
 
@@ -165,14 +171,16 @@ export async function readSafFile(uri, metadata = {}) {
         throw new Error('O Android SAF retornou um tamanho de bloco inconsistente.');
       }
       if (bytes.length) { chunks.push(bytes); totalBytes += bytes.length; }
-      if (result.eof || bytes.length === 0) break;
+      if (result.eof === true) break;
+      if (bytes.length === 0) {
+        throw new Error('O Android SAF encerrou a leitura sem sinalizar o fim do arquivo.');
+      }
     }
   } finally {
     try { await bridge.finishReadFile({ sessionId: opened.sessionId }); } catch {}
   }
-  const numericExpected = expectedSize != null && Number.isFinite(Number(expectedSize)) ? Number(expectedSize) : -1;
-  if (numericExpected > 0 && totalBytes === 0) {
-    throw new Error(`Leitura SAF incompleta: esperado ${numericExpected} bytes, recebido 0.`);
+  if (expectedSize != null && Number.isFinite(Number(expectedSize)) && Number(expectedSize) >= 0 && totalBytes !== Number(expectedSize)) {
+    throw new Error(`Leitura SAF incompleta: esperado ${Number(expectedSize)} bytes, recebido ${totalBytes}.`);
   }
   return new File(chunks, metadata.name || 'foto', {
     type: metadata.type || 'application/octet-stream',
