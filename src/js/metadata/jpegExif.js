@@ -230,8 +230,10 @@ export async function patchJpegDates(file, stamp, xmpStamp, mime, offsetText = '
   }
 
   const fields = tiff >= 0 ? parseTiff(work, tiff) : {};
-  if (fields.DateTimeOriginal) {
-    // Alteração no próprio lugar
+  // Só é seguro alterar os valores no próprio lugar quando os três campos
+  // obrigatórios já existem. Caso contrário, reconstruímos o TIFF para criar
+  // também DateTimeDigitized (EXIF CreateDate), sem deixar a validação parcial.
+  if (fields.DateTimeOriginal && fields.CreateDate && fields.ModifyDate) {
     for (const [name, offset] of Object.entries(fields)) {
       if (OFFSET_FIELDS.includes(name)) {
         // O fuso do EXIF deve acompanhar o horário informado (senão a Galeria converte a hora)
@@ -245,7 +247,7 @@ export async function patchJpegDates(file, stamp, xmpStamp, mime, offsetText = '
     return new File([work, file.slice(bytes.length)], file.name, { type: mime });
   }
 
-  // Sem data EXIF: cria/estende o bloco EXIF
+  // EXIF ausente ou incompleto: cria/estende o bloco e garante os três campos.
   const newTiff = rebuildTiff(tiff >= 0 ? work.slice(tiff, exifSeg.end) : null, stamp, offsetText);
   const segmentLength = 2 + 6 + newTiff.length;
   if (segmentLength > 65535) return null;
