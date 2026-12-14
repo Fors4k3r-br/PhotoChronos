@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.34';
-export const APP_BUILD = 34;
+export const APP_VERSION = '0.6.35';
+export const APP_BUILD = 35;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.35',
+    build: 35,
+    date: '2026-12-13',
+    changes: [
+      'Identifica JPEG, PNG, WEBP, TIFF e HEIF pela assinatura interna do arquivo, sem depender apenas da extensão ou do MIME.',
+      'Evita aplicar a gravação rápida JPEG a arquivos cujo conteúdo real é WEBP ou outro formato.',
+      'Usa o MIME correspondente ao formato detectado e informa quando a extensão do nome não corresponde ao conteúdo.'
+    ]
+  },
   {
     version: '0.6.34',
     build: 34,
