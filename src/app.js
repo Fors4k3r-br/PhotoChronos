@@ -2529,6 +2529,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     if (!bridge || (!bridge.beginCopyToTree && !bridge.writeCopyToTree)) {
       throw new Error('Ponte Android SAF indisponível para gravar na pasta escolhida.');
     }
+    const outputName = result.outputName || output.name;
     const folderParts = String(output.folder || '').split('/').filter(Boolean);
     const relFolder = folderParts.join('/');
     let written = null;
@@ -2536,7 +2537,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
       written = await writeSafCopyToTree(
         destinationHandle.uri,
         relFolder,
-        output.name,
+        outputName,
         result.file.type || item.file?.type || 'image/jpeg',
         result.file,
         { shouldCancel: () => exportCancelRequested }
@@ -2550,7 +2551,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     if (!confirmsDate(check.date, date)) {
       throw new Error('A cópia gravada via SAF não passou na verificação da data.');
     }
-    const savedName = written.displayName || output.name;
+    const savedName = written.displayName || outputName;
     return { savedAs: [relFolder, savedName].filter(Boolean).join('/'), confirmed: check.date };
     } catch (err) {
       if (written?.uri) {
@@ -2566,7 +2567,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
   const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
   onStage('save');
   const { directory, relativeFolder } = await outputDirectoryFor(output.folder);
-  const name = await unusedNameInDirectory(directory, output.name);
+  const name = await unusedNameInDirectory(directory, result.outputName || output.name);
   let created = false;
   let writable = null;
   try {
@@ -2610,7 +2611,7 @@ async function downloadCopy(item, date, output, onStage) {
   const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');
   a.href = url;
-  a.download = output.name;
+  a.download = result.outputName || output.name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 8000);
   return { savedAs: a.download, confirmed: result.date };
