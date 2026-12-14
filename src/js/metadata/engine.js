@@ -238,12 +238,12 @@ function toExifDate(date) {
   return `${date.getFullYear()}:${pad(date.getMonth() + 1)}:${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-function verifyAllThreeExifFields(tags, stamp) {
+export function verifyAllThreeExifFields(tags, stamp) {
   if (!tags || typeof tags !== 'object') return false;
   const norm = v => String(v || '').trim().replaceAll('-', ':');
   const dto = norm(tags['EXIF:DateTimeOriginal'] || tags['DateTimeOriginal']);
   const dtd = norm(tags['EXIF:DateTimeDigitized'] || tags['DateTimeDigitized'] || tags['EXIF:CreateDate'] || tags['CreateDate']);
-  const dt = norm(tags['IFD0:ModifyDate'] || tags['ModifyDate']);
+  const dt = norm(tags['EXIF:ModifyDate'] || tags['IFD0:ModifyDate'] || tags['ModifyDate']);
   return dto.startsWith(stamp) && dtd.startsWith(stamp) && dt.startsWith(stamp);
 }
 
@@ -296,6 +296,7 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
     const result = await runExif({
       op: 'write',
       file,
+      writeArgs: ['-m'],
       tags: {
         DateTimeOriginal: stamp,
         DateTimeDigitized: stamp,

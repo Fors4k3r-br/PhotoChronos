@@ -116,11 +116,19 @@ export function friendlyError(raw) {
     };
   }
 
-  // 4. Verificação da data gravada
-  if (lower.includes('verificação') || lower.includes('não confirmou')) {
+  // 4. Avisos menores do ExifTool: informativos, não equivalem a formato incompatível.
+  if (lower.includes('entries in ifd0 were out of sequence') || lower.includes('minor warning') || lower.includes('aviso menor')) {
     return {
-      text: 'A data gravada não pôde ser confirmada no arquivo final.',
-      tip: 'Verifique se o formato da imagem é suportado para gravação de metadados.'
+      text: 'O arquivo contém avisos menores na estrutura dos metadados.',
+      tip: 'O PhotoChronos tentou preservar os metadados existentes e validar novamente as três datas. Confira os detalhes técnicos se a gravação não for concluída.'
+    };
+  }
+
+  // 5. Verificação da data gravada
+  if (lower.includes('verificação') || lower.includes('não confirmou') || lower.includes('validação da data gravada')) {
+    return {
+      text: 'Não foi possível confirmar todas as datas gravadas no arquivo.',
+      tip: 'O arquivo original foi preservado. Isso pode indicar uma falha de gravação ou leitura dos metadados, não necessariamente um formato incompatível.'
     };
   }
 

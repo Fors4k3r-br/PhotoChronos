@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.36';
-export const APP_BUILD = 36;
+export const APP_VERSION = '0.6.37';
+export const APP_BUILD = 37;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.37',
+    build: 37,
+    date: '2026-12-14',
+    changes: [
+      'Corrige a verificação rápida JPEG para reconhecer EXIF:ModifyDate, além das chaves IFD0:ModifyDate e ModifyDate.',
+      'Executa a gravação alternativa pelo ExifTool com -m para não interromper por avisos menores, mantendo a validação posterior dos três campos.',
+      'Diferencia avisos menores e falhas de confirmação nas mensagens apresentadas ao usuário.',
+      'Adiciona testes automatizados de regressão para estruturas JPEG e integridade dos dados de imagem.'
+    ]
+  },
   {
     version: '0.6.36',
     build: 36,

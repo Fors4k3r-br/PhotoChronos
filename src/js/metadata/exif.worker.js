@@ -46,7 +46,7 @@ const wasmFetch = async () => {
 };
 
 self.onmessage = async event => {
-  const { op, file, args, tags } = event.data;
+  const { op, file, args, tags, writeArgs = [] } = event.data;
   let heartbeat = null;
   try {
     await loadWasm();
@@ -57,7 +57,7 @@ self.onmessage = async event => {
     if (op === 'parse') {
       result = await parseMetadata(file, { fetch: wasmFetch, args });
     } else {
-      result = await writeMetadata(file, tags, { fetch: wasmFetch });
+      result = await writeMetadata(file, tags, { fetch: wasmFetch, args: writeArgs });
     }
     let data = result?.data;
     const transfer = [];
@@ -67,7 +67,7 @@ self.onmessage = async event => {
     }
     if (heartbeat) clearInterval(heartbeat);
     self.postMessage(
-      { ok: true, result: { success: !!result?.success, data, error: result?.error, warnings: result?.warnings } },
+      { ok: true, result: { success: !!result?.success, data, error: result?.error, warnings: result?.warnings || (result?.success && result?.error ? result.error : '') } },
       transfer
     );
   } catch (err) {
