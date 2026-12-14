@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.35';
-export const APP_BUILD = 35;
+export const APP_VERSION = '0.6.36';
+export const APP_BUILD = 36;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.36',
+    build: 36,
+    date: '2026-12-14',
+    changes: [
+      'Corrige a gravação rápida de JPEG com EXIF incompleto: agora cria os campos DateTimeOriginal, DateTimeDigitized (CreateDate) e DateTime quando algum deles estiver ausente.',
+      'Só altera datas no próprio lugar quando os três campos EXIF obrigatórios já existem; caso contrário, reconstrói o bloco TIFF preservando as demais entradas.',
+      'Mantém a validação individual dos três campos antes de considerar a gravação concluída.'
+    ]
+  },
   {
     version: '0.6.35',
     build: 35,
