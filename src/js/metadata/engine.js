@@ -91,6 +91,36 @@ export function extensionOf(name) {
   return (name.split('.').pop() || '').toLowerCase();
 }
 
+// Identifica o formato pelos bytes reais; nome e MIME podem estar incorretos.
+export async function detectImageFormat(file) {
+  if (!file || typeof file.slice !== 'function') return null;
+  const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg';
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) return 'png';
+  if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP') return 'webp';
+  if (bytes.length >= 4) {
+    if (bytes[0] === 0x49 && bytes[1] === 0x49 && bytes[2] === 0x2a && bytes[3] === 0x00) return 'tiff';
+    if (bytes[0] === 0x4d && bytes[1] === 0x4d && bytes[2] === 0x00 && bytes[3] === 0x2a) return 'tiff';
+  }
+  if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(4, 8)) === 'ftyp') {
+    const brand = String.fromCharCode(...bytes.subarray(8, 12)).toLowerCase();
+    if (['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis'].includes(brand)) return 'heic';
+    if (['mif1', 'msf1'].includes(brand)) return 'heif';
+  }
+  return null;
+}
+
+function mimeForFormat(format) {
+  switch (format) {
+    case 'jpg': case 'jpeg': return 'image/jpeg';
+    case 'png': return 'image/png';
+    case 'webp': return 'image/webp';
+    case 'heic': case 'heif': return 'image/heic';
+    case 'tif': case 'tiff': return 'image/tiff';
+    default: return 'application/octet-stream';
+  }
+}
+
 export function isSupportedImage(file) {
   const format = extensionOf(file.name);
   if (SUPPORTED.has(format)) return true;
@@ -136,9 +166,11 @@ export async function readPhotoMetadata(file) {
   }
 
   const ext = extensionOf(file.name);
+  const detectedFormat = await detectImageFormat(file);
+  const actualFormat = detectedFormat || (file.type?.toLowerCase() === 'image/jpeg' ? 'jpg' : file.type?.toLowerCase() === 'image/webp' ? 'webp' : ext);
   let fastError = '';
 
-  if (isJpegName(file.name) || file.type === 'image/jpeg') {
+  if (actualFormat === 'jpg' || actualFormat === 'jpeg') {
     try {
       const fast = await readJpegDates(file);
       if (fast.date) return fast;
@@ -148,7 +180,7 @@ export async function readPhotoMetadata(file) {
     }
   }
 
-  if (ext === 'png' || file.type === 'image/png') {
+  if (actualFormat === 'png') {
     try {
       const pngFast = await readPngMetadataFast(file);
       if (pngFast.date) return { tags: pngFast.tags, date: pngFast.date };
@@ -161,7 +193,7 @@ export async function readPhotoMetadata(file) {
     }
   }
 
-  if (ext === 'webp' || file.type === 'image/webp') {
+  if (actualFormat === 'webp') {
     try {
       const webpFast = await readWebpMetadataFast(file);
       if (webpFast.date) return { tags: webpFast.tags, date: webpFast.date };
@@ -222,6 +254,12 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
     throw new Error('Data/hora inválida.');
   }
+  const detectedFormat = await detectImageFormat(file);
+  const actualFormat = detectedFormat || (file.type?.toLowerCase() === 'image/jpeg' ? 'jpg' : file.type?.toLowerCase() === 'image/webp' ? 'webp' : extensionOf(file.name));
+  const extension = extensionOf(file.name);
+  const equivalentExtension = (extension === 'jpg' || extension === 'jpeg') && detectedFormat === 'jpg' || (extension === 'tif' || extension === 'tiff') && detectedFormat === 'tiff' || (extension === 'heic' || extension === 'heif') && (detectedFormat === 'heic' || detectedFormat === 'heif');
+  const formatMismatch = detectedFormat && !equivalentExtension && extension !== detectedFormat;
+  const correctedOutputName = formatMismatch ? `${file.name.replace(/\.[^.]*$/, '')}.${detectedFormat}` : file.name;
   const stamp = toExifDate(date);
   const xmpStamp = `${stamp.slice(0, 10).replaceAll(':', '-')}T${stamp.slice(11)}`;
   const targetLastModified =
@@ -233,16 +271,16 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
   const tzAbs = Math.abs(tzMinutes);
   const offsetText = `${tzMinutes < 0 ? '-' : '+'}${String(Math.floor(tzAbs / 60)).padStart(2, '0')}:${String(tzAbs % 60).padStart(2, '0')}`;
   let fastError = '';
-  if (isJpegName(file.name) || file.type === 'image/jpeg') {
+  if (actualFormat === 'jpg' || actualFormat === 'jpeg') {
     try {
       onStage('write');
-      const patched = await patchJpegDates(file, stamp, xmpStamp, file.type || mimeFor(file.name), offsetText);
+      const patched = await patchJpegDates(file, stamp, xmpStamp, mimeForFormat(actualFormat), offsetText);
       if (patched) {
         onStage('verify');
         const check = await readJpegDates(patched);
         if (verifyAllThreeExifFields(check.tags, stamp)) {
-          const modified = new File([patched], file.name, { type: patched.type, lastModified: targetLastModified });
-          return { file: modified, date: stamp, warnings: '' };
+          const modified = new File([patched], file.name, { type: mimeForFormat(actualFormat), lastModified: targetLastModified });
+          return { file: modified, date: stamp, outputName: correctedOutputName, warnings: formatMismatch ? `O conteúdo foi identificado como ${actualFormat.toUpperCase()}; a cópia deve usar a extensão .${detectedFormat}.` : '' };
         }
         fastError = 'a verificação dos 3 campos EXIF (DateTimeOriginal, DateTimeDigitized, DateTime) falhou';
       } else {
@@ -273,7 +311,7 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
     }
     const bytes = result.data instanceof Uint8Array ? result.data : new Uint8Array(result.data);
     const modified = new File([bytes], file.name, {
-      type: file.type || mimeFor(file.name),
+      type: mimeForFormat(actualFormat) || file.type || mimeFor(file.name),
       lastModified: targetLastModified
     });
     onStage('verify');
@@ -285,7 +323,8 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
         `A validação da data gravada falhou em ${file.name}. O arquivo original foi preservado.`
       );
     }
-    return { file: modified, date: stamp, warnings: result.warnings || '' };
+    const mismatchWarning = formatMismatch ? `O conteúdo foi identificado como ${actualFormat.toUpperCase()}; a cópia deve usar a extensão .${detectedFormat}.` : '';
+    return { file: modified, date: stamp, outputName: correctedOutputName, warnings: [result.warnings, mismatchWarning].filter(Boolean).join(' ') };
   } catch (err) {
     const error = normalizeWasmError(err);
     if (fastError) error.message += ` (gravação direta JPEG: ${fastError})`;
