@@ -34,5 +34,19 @@ async function transact(mode, operation) {
 export function savePendingBackup(record) {
   return transact('readwrite', store => store.put({ ...record, status: 'pending', createdAt: Date.now() }));
 }
+export function getBackup(id) { return transact('readonly', store => store.get(id)); }
+export function markBackupCommitted(id) {
+  return transact('readwrite', store => {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      if (!request.result) {
+        request.transaction.abort();
+        return;
+      }
+      store.put({ ...request.result, status: 'committed', committedAt: Date.now() });
+    };
+    return request;
+  });
+}
 export function deleteBackup(id) { return transact('readwrite', store => store.delete(id)); }
 export function listBackups() { return transact('readonly', store => store.getAll()); }
