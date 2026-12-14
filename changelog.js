@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.37';
-export const APP_BUILD = 37;
+export const APP_VERSION = '0.6.38';
+export const APP_BUILD = 38;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.38',
+    build: 38,
+    date: '2026-12-14',
+    changes: [
+      'Confere a leitura SAF até o tamanho esperado e rejeita encerramentos sem sinalização de EOF.',
+      'Valida a leitura após substituição usando o tamanho do novo arquivo, mesmo quando difere do original.',
+      'Relê e compara o backup persistido antes de iniciar qualquer substituição de original.',
+      'Marca substituições verificadas como confirmadas antes de limpar o backup, evitando restauração indevida após encerramento inesperado.'
+    ]
+  },
   {
     version: '0.6.37',
     build: 37,
