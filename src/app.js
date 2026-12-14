@@ -28,7 +28,7 @@ import {
   setKeepScreenOn
 } from './js/platform/fileAccess.js';
 import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
-import { savePendingBackup, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
+import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder } from './js/reorder.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
@@ -2547,6 +2547,9 @@ async function saveCopyToDirectory(item, date, output, onStage) {
       }
     onStage('check');
     const saved = await readUpdatedFileFromTarget({ safUri: written.uri, file: result.file });
+    if (!await matchesFileBytes(result.file, saved)) {
+      throw new Error('A cópia gravada via SAF não corresponde byte a byte ao arquivo processado.');
+    }
     const check = await readPhotoMetadata(saved);
     if (!confirmsDate(check.date, date)) {
       throw new Error('A cópia gravada via SAF não passou na verificação da data.');
@@ -2578,8 +2581,8 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     await writable.close();
     writable = null;
     const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
-    if (saved.size !== result.file.size) {
-      throw new Error('O tamanho da cópia gravada não corresponde ao arquivo processado.');
+    if (!await matchesFileBytes(result.file, saved)) {
+      throw new Error('A cópia gravada não corresponde byte a byte ao arquivo processado.');
     }
     onStage('check');
     const check = await readPhotoMetadata(saved);
@@ -2716,6 +2719,10 @@ async function exportReplace(results, maxCount = null) {
       backup = sourceFile;
       recoveryId = `replace-${item.id}-${Date.now()}`;
       await savePendingBackup({ id: recoveryId, name: item.file.name, safUri: item.safUri || null, handle: item.handle || null, bytes: backup });
+      const persistedBackup = await getBackup(recoveryId);
+      if (!persistedBackup?.bytes || !await matchesFileBytes(backup, persistedBackup.bytes)) {
+        throw new Error('O backup de segurança não passou na conferência de integridade. O original não será substituído.');
+      }
       const result = await writePhotoDate(
         sourceFile,
         date,
@@ -2727,6 +2734,9 @@ async function exportReplace(results, maxCount = null) {
         { preserveLastModified }
       );
       const reread = await overwriteTargetFile(item, result.file, sourceFile, { shouldCancel: () => exportCancelRequested });
+      if (!await matchesFileBytes(result.file, reread)) {
+        throw new Error('O arquivo substituído não corresponde byte a byte ao conteúdo processado.');
+      }
       const check = await readPhotoMetadata(reread);
       if (!confirmsDate(check.date, date)) {
         throw new Error('A verificação após substituição não confirmou a data.');
@@ -2735,7 +2745,11 @@ async function exportReplace(results, maxCount = null) {
       item.file = reread;
       item.metadataDate = check.date;
       item.dateFromName = false;
-      await deleteBackup(recoveryId);
+      // Marca como confirmado antes da limpeza. Se o app fechar entre estas
+      // operações, a próxima abertura remove o backup sem restaurar o original.
+      await markBackupCommitted(recoveryId);
+      try { await deleteBackup(recoveryId); }
+      catch (cleanupErr) { console.warn('Substituição validada; backup confirmado será limpo na próxima abertura:', cleanupErr); }
       upsertExportResult(results, { ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
       if (isFreeEdition()) recordFreePhotosProcessed(1);
     } catch (err) {
@@ -2745,6 +2759,13 @@ async function exportReplace(results, maxCount = null) {
           const restored = await overwriteTargetFile(item, backup, item.file);
           if (!await matchesFileBytes(backup, restored)) {
             throw new Error('A restauração foi gravada, mas a leitura de conferência não corresponde ao backup original.');
+          }
+          item.file = restored;
+          try {
+            const restoredMetadata = await readPhotoMetadata(restored);
+            if (restoredMetadata.date) item.metadataDate = restoredMetadata.date;
+          } catch (metadataErr) {
+            console.warn(`Original restaurado, mas não foi possível reler seus metadados (${item.file.name}):`, metadataErr);
           }
         }
       } catch (rollbackErr) {
@@ -3134,9 +3155,16 @@ async function resetSession() {
 
 
 async function offerPendingOriginalRecovery() {
-  let pending = [];
-  try { pending = (await listBackups()).filter(record => record.status === 'pending'); }
+  let records = [];
+  try { records = await listBackups(); }
   catch (err) { console.warn('Não foi possível consultar backups de recuperação:', err); return; }
+  // Backups marcados como committed pertencem a substituições já verificadas;
+  // podem ser descartados, nunca usados para restaurar um original antigo.
+  for (const record of records.filter(item => item.status === 'committed')) {
+    try { await deleteBackup(record.id); }
+    catch (err) { console.warn(`Não foi possível limpar o backup confirmado ${record.name}:`, err); }
+  }
+  const pending = records.filter(record => record.status === 'pending');
   if (!pending.length) return;
   const accepted = await confirmDialog({
     title: 'Recuperação de originais pendente',
