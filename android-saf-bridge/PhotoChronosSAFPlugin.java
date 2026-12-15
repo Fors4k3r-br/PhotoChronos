@@ -173,6 +173,15 @@ public class PhotoChronosSAFPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getMediaLocationPermission(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("granted", Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            || getPermissionState("mediaLocation") == PermissionState.GRANTED);
+        result.put("required", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void requestMediaLocationPermission(PluginCall call) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             JSObject result = new JSObject(); result.put("granted", true); result.put("required", false); call.resolve(result); return;
