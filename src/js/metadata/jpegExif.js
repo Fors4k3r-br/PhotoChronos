@@ -176,16 +176,18 @@ function parseJpegGps(bytes, tiff) {
   const lonRef = values.get(0x0003) || '';
   const lon = values.get(0x0004);
   const altitude = values.get(0x0006);
-  const allZero = arr => Array.isArray(arr) && arr.length > 0 && arr.every(v => v === 0);
   const allZeroOrInvalid = arr => Array.isArray(arr) && arr.length > 0 && arr.every(v => v === 0 || v === null);
-  const versionZero = Array.isArray(version) && version.length === 4 && allZero(version);
   const coordinatesZero = allZeroOrInvalid(lat) && allZeroOrInvalid(lon) && (!altitude || allZeroOrInvalid(altitude));
   const refsMissing = !['N', 'S'].includes(latRef.toUpperCase()) && !['E', 'W'].includes(lonRef.toUpperCase());
   const bothRefsMissing = !latRef && !lonRef;
   const refsInvalid = (!!latRef && !['N', 'S'].includes(latRef.toUpperCase())) || (!!lonRef && !['E', 'W'].includes(lonRef.toUpperCase()));
 
-  if (versionZero || (coordinatesZero && (bothRefsMissing || refsInvalid))) {
-    return { status: 'redacted', reason: versionZero ? 'gps-version-zero' : 'coordinates-and-references-zero', version, latRef, lat, lonRef, lon, altitude };
+  // GPSVersionID zerado, isoladamente, não prova que as coordenadas foram apagadas.
+  // Alguns arquivos podem ter versão inválida/zerada e ainda conservar latitude,
+  // longitude e referências válidas. Só classifica como redação quando os dados
+  // de posição também estão zerados/inválidos e as referências foram apagadas.
+  if (coordinatesZero && (bothRefsMissing || refsInvalid)) {
+    return { status: 'redacted', reason: 'coordinates-and-references-zero', version, latRef, lat, lonRef, lon, altitude };
   }
   if (['N', 'S'].includes(latRef.toUpperCase()) && ['E', 'W'].includes(lonRef.toUpperCase()) && lat?.length === 3 && lon?.length === 3 && lat.every(Number.isFinite) && lon.every(Number.isFinite)) {
     return { status: 'valid', version, latRef, lat, lonRef, lon, altitude };
