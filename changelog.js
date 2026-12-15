@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.40';
-export const APP_BUILD = 40;
+export const APP_VERSION = '0.6.41';
+export const APP_BUILD = 41;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.41',
+    build: 41,
+    date: '2026-12-15',
+    changes: [
+      'Corrige a prévia da primeira foto selecionada da galeria, priorizando seu carregamento e usando o arquivo original se a cópia temporária estiver indisponível ou incompleta.',
+      'Valida o tamanho das cópias temporárias da galeria no OPFS e IndexedDB antes de reutilizá-las.',
+      'Esclarece que dados GPS zerados ou incompletos não permitem atribuir a causa ao Android; mantém a proteção contra substituição de originais nessas condições.'
+    ]
+  },
   {
     version: '0.6.40',
     build: 40,
