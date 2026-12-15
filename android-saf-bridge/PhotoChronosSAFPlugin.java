@@ -1,6 +1,9 @@
 package br.com.photochronos.saf;
 
 import android.content.ContentResolver;
+import android.Manifest;
+import android.os.Build;
+import android.provider.MediaStore;
 import android.app.Activity;
 import androidx.activity.result.ActivityResult;
 import android.content.Intent;
@@ -14,6 +17,9 @@ import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
@@ -25,7 +31,9 @@ import java.util.Map;
 import java.util.UUID;
 import android.view.WindowManager;
 
-@CapacitorPlugin(name = "PhotoChronosSAF")
+@CapacitorPlugin(name = "PhotoChronosSAF", permissions = {
+    @Permission(alias = "mediaLocation", strings = { Manifest.permission.ACCESS_MEDIA_LOCATION })
+})
 public class PhotoChronosSAFPlugin extends Plugin {
 
     private static final int MAX_STREAM_CHUNK_BYTES = 256 * 1024;
@@ -164,14 +172,65 @@ public class PhotoChronosSAFPlugin extends Plugin {
         }
     }
 
+    @PluginMethod
+    public void requestMediaLocationPermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            JSObject result = new JSObject(); result.put("granted", true); result.put("required", false); call.resolve(result); return;
+        }
+        if (getPermissionState("mediaLocation") == PermissionState.GRANTED) {
+            JSObject result = new JSObject(); result.put("granted", true); result.put("required", true); call.resolve(result); return;
+        }
+        requestPermissionForAlias("mediaLocation", call, "mediaLocationPermissionResult");
+    }
+
+    @PermissionCallback
+    private void mediaLocationPermissionResult(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("granted", getPermissionState("mediaLocation") == PermissionState.GRANTED);
+        result.put("required", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q);
+        call.resolve(result);
+    }
+
     // Mantém um único InputStream aberto por sessão, evitando reler desde o início a cada bloco.
     @PluginMethod
     public void beginReadFile(PluginCall call) {
         String uriStr = call.getString("uri");
         if (uriStr == null || uriStr.isEmpty()) { call.reject("URI inválida para leitura SAF"); return; }
         Uri uri = Uri.parse(uriStr);
+        Uri readUri = uri;
+        String readRoute = "document-or-provider-uri";
+        boolean mediaLocationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+            || getPermissionState("mediaLocation") == PermissionState.GRANTED;
         try {
-            InputStream input = getContext().getContentResolver().openInputStream(uri);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+                if (MediaStore.AUTHORITY.equals(uri.getAuthority())) {
+                    readRoute = mediaLocationGranted ? "mediastore-require-original" : "mediastore-without-original-permission";
+                    if (mediaLocationGranted) readUri = MediaStore.setRequireOriginal(uri);
+                } else {
+                    try {
+                        Uri mediaUri = MediaStore.getMediaUri(getContext(), uri);
+                        if (mediaUri != null) {
+                            readRoute = mediaLocationGranted ? "document-converted-to-mediastore-require-original" : "document-converted-to-mediastore-without-original-permission";
+                            if (mediaLocationGranted) readUri = MediaStore.setRequireOriginal(mediaUri);
+                            else readUri = mediaUri;
+                        }
+                    } catch (Exception conversionError) {
+                        readRoute = "document-uri-conversion-unavailable:" + conversionError.getClass().getSimpleName();
+                    }
+                }
+            }
+            InputStream input;
+            try {
+                input = getContext().getContentResolver().openInputStream(readUri);
+            } catch (SecurityException | UnsupportedOperationException originalAccessDenied) {
+                if (readUri.equals(uri)) throw originalAccessDenied;
+                android.util.Log.w("PhotoChronosGPS", "Acesso ao original negado; tentando leitura normal para permitir diagnóstico/proteção GPS.", originalAccessDenied);
+                readRoute = readRoute + ":fallback-normal-uri";
+                input = getContext().getContentResolver().openInputStream(uri);
+            }
+            android.util.Log.i("PhotoChronosGPS", "Leitura de mídia: scheme=" + uri.getScheme()
+                + ", authority=" + uri.getAuthority() + ", route=" + readRoute
+                + ", mediaLocationPermission=" + mediaLocationGranted);
             if (input == null) throw new IllegalStateException("Não foi possível abrir o arquivo para leitura");
             String sessionId = UUID.randomUUID().toString();
             synchronized (readSessions) { readSessions.put(sessionId, input); }

@@ -115,6 +115,90 @@ function parseTiff(bytes, tiff) {
 
 const validExifDate = s => /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/.test(s) && !s.startsWith('0000');
 
+
+// Lê o IFD GPS sem depender do ExifTool. Não confunde coordenadas legítimas
+// em 0° com redação: referências N/S e E/W válidas preservam a semântica.
+function parseJpegGps(bytes, tiff) {
+  if (tiff < 0) return { status: 'absent', reason: 'no-exif' };
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const order = latin1(bytes, tiff, tiff + 2);
+  if (order !== 'II' && order !== 'MM') return { status: 'unknown', reason: 'invalid-byte-order' };
+  const le = order === 'II';
+  const u16 = o => o >= 0 && o + 2 <= bytes.length ? view.getUint16(o, le) : null;
+  const u32 = o => o >= 0 && o + 4 <= bytes.length ? view.getUint32(o, le) : null;
+  if (u16(tiff + 2) !== 42) return { status: 'unknown', reason: 'invalid-tiff' };
+  const ifd0 = tiff + (u32(tiff + 4) ?? 0);
+  const count = u16(ifd0);
+  if (count == null) return { status: 'unknown', reason: 'truncated-ifd0' };
+  let gpsOffset = null;
+  for (let i = 0; i < count; i++) {
+    const entry = ifd0 + 2 + i * 12;
+    if (entry + 12 > bytes.length) return { status: 'unknown', reason: 'truncated-ifd0-entry' };
+    if (u16(entry) === 0x8825) {
+      if (u16(entry + 2) !== 4 || u32(entry + 4) !== 1) return { status: 'unknown', reason: 'invalid-gps-pointer' };
+      gpsOffset = tiff + (u32(entry + 8) ?? 0);
+      break;
+    }
+  }
+  if (gpsOffset == null) return { status: 'absent', reason: 'no-gps-ifd' };
+  const gpsCount = u16(gpsOffset);
+  if (gpsCount == null || gpsOffset + 2 + gpsCount * 12 > bytes.length) return { status: 'unknown', reason: 'truncated-gps-ifd' };
+
+  const values = new Map();
+  for (let i = 0; i < gpsCount; i++) {
+    const entry = gpsOffset + 2 + i * 12;
+    const tag = u16(entry), type = u16(entry + 2), items = u32(entry + 4);
+    const valueOrOffset = u32(entry + 8);
+    if (tag === 0x0000 && type === 1 && items === 4) {
+      values.set(tag, Array.from(bytes.subarray(entry + 8, entry + 12)));
+    } else if ((tag === 0x0001 || tag === 0x0003) && type === 2 && items >= 2) {
+      const start = tiff + valueOrOffset;
+      if (items <= 4) values.set(tag, latin1(bytes, entry + 8, entry + 8 + items).replace(/\0/g, '').trim());
+      else if (start >= tiff && start + items <= bytes.length) values.set(tag, latin1(bytes, start, start + items).replace(/\0/g, '').trim());
+    } else if ((tag === 0x0002 || tag === 0x0004 || tag === 0x0006) && type === 5 && items === (tag === 0x0006 ? 1 : 3)) {
+      const start = tiff + valueOrOffset;
+      if (start >= tiff && start + items * 8 <= bytes.length) {
+        const rationals = [];
+        for (let j = 0; j < items; j++) {
+          const numerator = u32(start + j * 8), denominator = u32(start + j * 8 + 4);
+          rationals.push(denominator ? numerator / denominator : null);
+        }
+        values.set(tag, rationals);
+      }
+    } else if (tag === 0x0005 && type === 1 && items === 1) {
+      values.set(tag, bytes[entry + 8]);
+    }
+  }
+
+  const version = values.get(0x0000);
+  const latRef = values.get(0x0001) || '';
+  const lat = values.get(0x0002);
+  const lonRef = values.get(0x0003) || '';
+  const lon = values.get(0x0004);
+  const altitude = values.get(0x0006);
+  const allZero = arr => Array.isArray(arr) && arr.length > 0 && arr.every(v => v === 0);
+  const allZeroOrInvalid = arr => Array.isArray(arr) && arr.length > 0 && arr.every(v => v === 0 || v === null);
+  const versionZero = Array.isArray(version) && version.length === 4 && allZero(version);
+  const coordinatesZero = allZeroOrInvalid(lat) && allZeroOrInvalid(lon) && (!altitude || allZeroOrInvalid(altitude));
+  const refsMissing = !['N', 'S'].includes(latRef.toUpperCase()) && !['E', 'W'].includes(lonRef.toUpperCase());
+  const bothRefsMissing = !latRef && !lonRef;
+  const refsInvalid = (!!latRef && !['N', 'S'].includes(latRef.toUpperCase())) || (!!lonRef && !['E', 'W'].includes(lonRef.toUpperCase()));
+
+  if (versionZero || (coordinatesZero && (bothRefsMissing || refsInvalid))) {
+    return { status: 'redacted', reason: versionZero ? 'gps-version-zero' : 'coordinates-and-references-zero', version, latRef, lat, lonRef, lon, altitude };
+  }
+  if (['N', 'S'].includes(latRef.toUpperCase()) && ['E', 'W'].includes(lonRef.toUpperCase()) && lat?.length === 3 && lon?.length === 3 && lat.every(Number.isFinite) && lon.every(Number.isFinite)) {
+    return { status: 'valid', version, latRef, lat, lonRef, lon, altitude };
+  }
+  return { status: 'unknown', reason: refsMissing ? 'gps-fields-incomplete' : 'gps-fields-inconsistent', version, latRef, lat, lonRef, lon, altitude };
+}
+
+export async function readJpegGps(file) {
+  const bytes = await readHead(file);
+  const { tiff } = scanSegments(bytes, file.size);
+  return parseJpegGps(bytes, tiff);
+}
+
 export async function readJpegDates(file) {
   const bytes = await readHead(file);
   const { tiff, xmp } = scanSegments(bytes, file.size);
@@ -134,7 +218,7 @@ export async function readJpegDates(file) {
   }
   const date =
     tags['EXIF:DateTimeOriginal'] || tags['EXIF:CreateDate'] || tags['XMP:DateCreated'] || tags['EXIF:ModifyDate'] || null;
-  return { tags, date };
+  return { tags, date, gps: parseJpegGps(bytes, tiff) };
 }
 
 // Reconstrói o bloco TIFF acrescentando (no fim) os campos de data. Os dados já existentes

@@ -635,6 +635,7 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
 .stat { padding: 6px 14px; border-radius: 99px; font-weight: 700; font-size: 0.9rem; }
 .stat.ok { background: var(--ok-weak); color: var(--ok); }
 .stat.bad { background: var(--danger-weak); color: var(--danger); }
+.stat.warn { background: var(--warning-weak, #fff3cd); color: var(--warning, #805b00); }
 .result-list { list-style: none; margin: 14px 0 0; padding: 0; text-align: left; display: flex; flex-direction: column; gap: 8px; }
 .result-list li { padding: 10px 12px; border-radius: 12px; background: var(--surface-2); font-size: 0.88rem; overflow-wrap: anywhere; }
 .result-list li.fail { background: var(--danger-weak); }
@@ -841,3 +842,5 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 .home-nav.active .dot { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .home-nav.active button { color: var(--text); }
 @media (max-width: 420px) { .home-feature-grid { grid-template-columns: 1fr; } .stepper .label { font-size: .68rem; } }
+#gpsReplaceDialog .btn-row { flex-direction: column; align-items: stretch; }
+#gpsReplaceDialog .btn-row .btn { width: 100%; }

@@ -293,18 +293,9 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
 
   try {
     onStage('write');
-    // Quando a extensão do arquivo não corresponde ao formato real dos bytes
-    // (ex.: PNG salvo como .jpg), o ExifTool precisa receber o nome com a extensão real.
-    const inputForExif = formatMismatch
-      ? new File([file], correctedOutputName, {
-          type: mimeForFormat(actualFormat),
-          lastModified: file.lastModified
-        })
-      : file;
-
     const result = await runExif({
       op: 'write',
-      file: inputForExif,
+      file,
       writeArgs: ['-m'],
       tags: {
         DateTimeOriginal: stamp,
@@ -320,8 +311,8 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
       throw new Error(result?.error || `Não foi possível gravar metadados em ${file.name}`);
     }
     const bytes = result.data instanceof Uint8Array ? result.data : new Uint8Array(result.data);
-    const modified = new File([bytes], correctedOutputName, {
-      type: mimeForFormat(actualFormat) || file.type || mimeFor(correctedOutputName),
+    const modified = new File([bytes], file.name, {
+      type: mimeForFormat(actualFormat) || file.type || mimeFor(file.name),
       lastModified: targetLastModified
     });
     onStage('verify');

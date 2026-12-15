@@ -430,6 +430,22 @@
   </form>
 </dialog>
 
+<dialog id="gpsReplaceDialog" class="dialog">
+  <form method="dialog">
+    <h3 id="gpsReplaceTitle">Fotos perderiam a localização</h3>
+    <p id="gpsReplaceText" class="muted"></p>
+    <details id="gpsReplaceDetails">
+      <summary>Lista de fotos</summary>
+      <ul id="gpsReplaceNames"></ul>
+    </details>
+    <div class="btn-row end">
+      <button value="cancel" class="btn secondary">Cancelar</button>
+      <button value="others" id="gpsReplaceOthers" class="btn primary">Substituir só as outras</button>
+      <button value="all" class="btn danger">Substituir todas mesmo assim</button>
+    </div>
+  </form>
+</dialog>
+
 <script type="module" src="./src/app.js"></script>
 </body>
 </html>

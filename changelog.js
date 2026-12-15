@@ -1,7 +1,21 @@
-export const APP_VERSION = '0.6.38';
-export const APP_BUILD = 38;
+export const APP_VERSION = '0.6.39';
+export const APP_BUILD = 39;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.39',
+    build: 39,
+    date: '2026-12-15',
+    changes: [
+      'Detecta no IFD GPS de JPEG os padrões de localização zerada recebidos na importação, sem confundir coordenadas legítimas em 0°.',
+      'Exibe aviso único na Revisão e registra a situação GPS por foto no CSV e no resultado.',
+      'Protege fotos com GPS zerado na substituição: permite substituir somente as demais ou exige confirmação explícita para substituir todas.',
+      'Solicita ACCESS_MEDIA_LOCATION no Android e tenta ler o original via MediaStore.setRequireOriginal, incluindo conversão compatível de URI SAF.',
+      'Adiciona diagnóstico Android do provedor/URI e do estado de permissão de localização.',
+      'Integra testes EXIF, SAF e GPS ao comando check e restaura os scripts individuais de teste.',
+      'Atualiza Vite para 6.4.6, versão corrigida dentro da linha 6.4.'
+    ]
+  },
   {
     version: '0.6.38',
     build: 38,
