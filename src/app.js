@@ -1528,11 +1528,38 @@ onEvent(viewerEl, 'close', () => {
 });
 
 /* ---- Importação ---- */
+const MEDIA_PERMISSION_NOTE_KEY = 'photochronos.media-location-explained.v1';
+
+async function showMediaPermissionInfoOnce() {
+  if (safeStorage('get', MEDIA_PERMISSION_NOTE_KEY) === '1') return true;
+  const dialog = $('#mediaPermissionInfoDialog');
+  if (!dialog || typeof dialog.showModal !== 'function') {
+    window.alert('O Android pode oferecer acesso parcial ou total às fotos. No acesso parcial, você escolhe quais fotos o PhotoChronos poderá usar; no acesso total, o aplicativo poderá consultar toda a biblioteca. Para preservar a localização GPS original, também poderá ser solicitada uma permissão específica.');
+    safeStorage('set', MEDIA_PERMISSION_NOTE_KEY, '1');
+    return true;
+  }
+  return await new Promise(resolve => {
+    dialog.returnValue = 'cancel';
+    dialog.addEventListener('close', () => {
+      // A explicação é apresentada apenas uma vez, mesmo se o usuário fechar a nota.
+      safeStorage('set', MEDIA_PERMISSION_NOTE_KEY, '1');
+      resolve(dialog.returnValue === 'continue');
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 async function requestAndroidGpsPermission() {
   if (!isNativeAndroid) return { required: false, granted: false };
   const bridge = getSafBridge();
   if (typeof bridge?.requestMediaLocationPermission !== 'function') return { required: true, granted: false };
   try {
+    if (typeof bridge.getMediaLocationPermission === 'function') {
+      const current = await bridge.getMediaLocationPermission();
+      if (current?.granted) return current;
+    }
+    const shouldContinue = await showMediaPermissionInfoOnce();
+    if (!shouldContinue) return { required: true, granted: false, cancelled: true };
     const permission = await bridge.requestMediaLocationPermission();
     console.info('[PhotoChronos][GPS][Android] Permissão ACCESS_MEDIA_LOCATION:', {
       required: permission?.required ?? null,
@@ -1545,7 +1572,7 @@ async function requestAndroidGpsPermission() {
   }
 }
 
-async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } = {}) {
+async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false } = {}) {
   if (state.loading) {
     toast('Aguarde o carregamento atual terminar.');
     return;
@@ -1590,7 +1617,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } 
     return;
   }
 
-  if (candidateItems.some(isJpeg)) await requestAndroidGpsPermission();
+  if (candidateItems.some(isJpeg) && !mediaLocationPermissionChecked) await requestAndroidGpsPermission();
 
   loadCancelRequested = false;
   state.loading = true;
@@ -1663,16 +1690,22 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files' } 
           try {
             item.gpsInfo = await readJpegGps(readableFile);
             item.gpsStatus = item.gpsInfo.status;
-            if (isNativeAndroid) {
-              console.info('[PhotoChronos][GPS][Android] Diagnóstico da leitura:', {
-                file: item.file.name,
-                source: item.source,
-                uriScheme: item.safUri ? (() => { try { return new URL(item.safUri).protocol; } catch { return 'uri-desconhecida'; } })() : item.handle ? 'file-system-handle' : 'file-picker',
-                uriAuthority: item.safUri ? (() => { try { return new URL(item.safUri).host; } catch { return 'desconhecida'; } })() : null,
-                gpsStatus: item.gpsStatus,
-                gpsReason: item.gpsInfo.reason || null
-              });
-            }
+            console.info('[PhotoChronos][GPS] Diagnóstico da leitura:', {
+              platform: isNativeAndroid ? 'android' : 'web',
+              file: item.file.name,
+              fileSize: item.file.size,
+              source: item.source,
+              uriScheme: item.safUri ? (() => { try { return new URL(item.safUri).protocol; } catch { return 'uri-desconhecida'; } })() : item.handle ? 'file-system-handle' : 'file-picker',
+              uriAuthority: item.safUri ? (() => { try { return new URL(item.safUri).host; } catch { return 'desconhecida'; } })() : null,
+              gpsStatus: item.gpsStatus,
+              gpsReason: item.gpsInfo.reason || null,
+              gpsVersion: item.gpsInfo.version || null,
+              latitudeReference: item.gpsInfo.latRef || null,
+              hasLatitude: Array.isArray(item.gpsInfo.lat),
+              longitudeReference: item.gpsInfo.lonRef || null,
+              hasLongitude: Array.isArray(item.gpsInfo.lon),
+              hasAltitude: Array.isArray(item.gpsInfo.altitude)
+            });
           } catch (gpsError) {
             item.gpsStatus = 'unknown';
             item.gpsInfo = { status: 'unknown', reason: gpsError.message };
@@ -1821,13 +1854,13 @@ async function importSafDirectory() {
   }
   const picked = await bridge.pickDirectory();
   if (!picked?.uri) return;
-  await requestAndroidGpsPermission();
   const listing = await bridge.listFiles({ treeUri: picked.uri, recursive: false });
   const files = listing?.files || [];
   if (!files.length) {
     toast('Nenhuma foto compatível encontrada diretamente nesta pasta.', 'error');
     return;
   }
+  if (files.some(file => /\.jpe?g$/i.test(file.name || ''))) await requestAndroidGpsPermission();
   const entries = [];
   loadCancelRequested = false;
   state.loading = true;
@@ -1878,7 +1911,7 @@ async function importSafDirectory() {
     toast('Leitura da pasta cancelada.', 'info');
     return;
   }
-  if (entries.length) await addFiles(entries, new Map(), { source: 'folder' });
+  if (entries.length) await addFiles(entries, new Map(), { source: 'folder', mediaLocationPermissionChecked: files.some(file => /\.jpe?g$/i.test(file.name || '')) });
 }
 
 $$('.js-pick-folder').forEach(button => {
