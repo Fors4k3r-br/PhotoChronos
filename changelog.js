@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.39';
-export const APP_BUILD = 39;
+export const APP_VERSION = '0.6.40';
+export const APP_BUILD = 40;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.40',
+    build: 40,
+    date: '2026-12-15',
+    changes: [
+      'Evita falso positivo de GPS zerado: GPSVersionID inválido isoladamente não caracteriza remoção quando coordenadas e referências continuam válidas.',
+      'Adiciona diagnóstico detalhado da leitura GPS também no PWA para investigar diferenças entre arquivo selecionado e metadados recebidos.',
+      'Explica uma única vez as opções de acesso parcial/total e a permissão de localização antes da primeira solicitação Android.',
+      'Atualiza os nomes dos caches do service worker para descartar recursos antigos após a atualização.'
+    ]
+  },
   {
     version: '0.6.39',
     build: 39,
