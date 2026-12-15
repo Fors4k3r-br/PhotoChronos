@@ -37,6 +37,8 @@ export async function stageGalleryFile(id, file) {
     const writable = await handle.createWritable();
     await writable.write(file);
     await writable.close();
+    const stored = await handle.getFile();
+    if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
     return { backend: 'opfs', key: id };
   }
 
@@ -53,6 +55,7 @@ export async function stageGalleryFile(id, file) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+  if (blob.size !== file.size) throw new Error(`Cópia temporária incompleta (${blob.size} de ${file.size} bytes).`);
   return { backend: 'idb', key: id };
 }
 
@@ -64,6 +67,7 @@ export async function readStagedGalleryFile(stagedRef, fallbackMeta) {
     if (!dir) return null;
     const handle = await dir.getFileHandle(stagedRef.key, { create: false });
     const stored = await handle.getFile();
+    if (Number.isFinite(fallbackMeta.size) && stored.size !== fallbackMeta.size) return null;
     return new File([stored], fallbackMeta.name, {
       type: fallbackMeta.type || stored.type || 'application/octet-stream',
       lastModified: fallbackMeta.lastModified || stored.lastModified
@@ -79,6 +83,7 @@ export async function readStagedGalleryFile(stagedRef, fallbackMeta) {
       req.onerror = () => reject(req.error);
     });
     if (!record?.blob) return null;
+    if (Number.isFinite(fallbackMeta.size) && record.blob.size !== fallbackMeta.size) return null;
     return new File([record.blob], record.name || fallbackMeta.name, {
       type: record.type || fallbackMeta.type || 'application/octet-stream',
       lastModified: record.lastModified || fallbackMeta.lastModified
