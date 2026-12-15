@@ -264,7 +264,7 @@ function chooseGpsReplacement(items, otherCount) {
     const details = $('#gpsReplaceDetails');
     const names = $('#gpsReplaceNames');
     if (title) title.textContent = `${count} ${count === 1 ? 'foto perderia' : 'fotos perderiam'} a localização`;
-    if (text) text.textContent = 'O Android entregou essas fotos sem GPS. Substituir regravaria o arquivo original com a localização apagada, e isso não pode ser desfeito.';
+    if (text) text.textContent = 'A leitura encontrou dados GPS zerados ou incompletos nestas fotos, mas não é possível determinar se isso ocorreu no arquivo original ou durante o acesso. Substituir pode manter essa ausência de localização no original e não poderá ser desfeito.';
     if (middle) {
       middle.hidden = otherCount <= 0;
       middle.textContent = `Substituir só as outras ${otherCount}`;
@@ -575,9 +575,10 @@ async function resolveReadableSourceFile(item) {
     const staged = await readStagedGalleryFile(item.stagedRef, {
       name: item.file.name,
       type: item.file.type,
-      lastModified: item.file.lastModified
+      lastModified: item.file.lastModified,
+      size: item.file.size
     });
-    if (staged) return staged;
+    if (staged && staged.size === item.file.size) return staged;
   }
 
   try {
@@ -599,7 +600,9 @@ async function resolveReadableSourceFile(item) {
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
   img.alt = altText;
-  img.loading = (isAndroid && !isNativeAndroid) ? 'lazy' : 'eager';
+  const isFirstPhoto = state.items[0]?.id === item.id;
+  img.loading = (isAndroid && !isNativeAndroid && !isFirstPhoto) ? 'lazy' : 'eager';
+  if (isFirstPhoto) img.fetchPriority = 'high';
   img.decoding = 'async';
   img.onerror = () => {
     const box = img.parentElement;
@@ -627,17 +630,11 @@ function createLazyThumbImage(item, altText = '') {
     readStagedGalleryFile(item.stagedRef, {
       name: item.file.name,
       type: item.file.type,
-      lastModified: item.file.lastModified
-    }).then(applyFile).catch(() => {
-      if (!img.isConnected) return;
-      const box = img.parentElement;
-      img.remove();
-      if (box && !$('.no-preview', box)) {
-        const none = document.createElement('div');
-        none.className = 'no-preview';
-        none.textContent = 'Prévia indisponível';
-        box.append(none);
-      }
+      lastModified: item.file.lastModified,
+      size: item.file.size
+    }).then(staged => applyFile(staged && staged.size === item.file.size ? staged : item.file)).catch(() => {
+      // A miniatura usa o File original se a cópia temporária não puder ser lida.
+      applyFile(item.file);
     });
   } else {
     applyFile(item.file);
@@ -2260,7 +2257,7 @@ function renderReview() {
 
   const gpsRedactedItems = state.items.filter(item => item.gpsStatus === 'redacted');
   if (gpsRedactedItems.length > 0) {
-    notices.push(`${gpsRedactedItems.length} de ${state.items.length} fotos chegaram sem localização (GPS zerado pelo Android).`);
+    notices.push(`${gpsRedactedItems.length} de ${state.items.length} fotos apresentam dados GPS zerados ou incompletos; não foi possível determinar a origem da alteração.`);
   }
 
   const notice = $('#reviewNotice');
@@ -3104,7 +3101,7 @@ async function startExport() {
     results.push({
       id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '',
       newDate: preview ? formatDate(preview.date, true) : '', confirmed: '', savedAs: '', ok: false,
-      protectedGps: true, gpsStatus: 'redacted', error: 'GPS zerado recebido na importação; original protegido e não substituído.'
+      protectedGps: true, gpsStatus: 'redacted', error: 'Dados GPS zerados/incompletos na leitura; original protegido e não substituído.'
     });
   }
   const wasCancelled = () => exportCancelRequested;
@@ -3242,7 +3239,7 @@ function renderResult() {
 
   if (protectedList.length) {
     const h = document.createElement('h4');
-    h.textContent = 'Fotos protegidas (GPS zerado)';
+    h.textContent = 'Fotos protegidas (GPS incompleto/zerado)';
     const details = document.createElement('details');
     const summary = document.createElement('summary');
     summary.textContent = 'Lista de fotos';
@@ -3282,9 +3279,9 @@ function downloadReport() {
     r.oldDate || 'sem data',
     r.newDate,
     r.confirmed,
-    r.gpsStatus === 'redacted' ? 'GPS zerado pelo Android' : r.gpsStatus === 'valid' ? 'GPS válido' : r.gpsStatus === 'absent' ? 'Sem GPS' : 'Não verificado',
+    r.gpsStatus === 'redacted' ? 'GPS zerado/incompleto na leitura' : r.gpsStatus === 'valid' ? 'GPS válido' : r.gpsStatus === 'absent' ? 'Sem GPS' : 'Não verificado',
     r.protectedGps ? 'Protegida (não substituída)' : r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
-    r.protectedGps ? 'GPS zerado recebido na importação; original não foi tocado.' : r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
+    r.protectedGps ? 'Dados GPS zerados/incompletos na leitura; original não foi tocado.' : r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
   ]);
   const blob = new Blob([toCsv(headers, rows)], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
