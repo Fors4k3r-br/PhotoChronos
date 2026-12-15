@@ -210,9 +210,15 @@ jobs:
             fs.writeFileSync(stringsPath, stringsXml, 'utf8');
           }
 
-          // 3. Ajusta AndroidManifest.xml (allowBackup=false e adjustResize)
+          // 3. Ajusta AndroidManifest.xml (allowBackup=false, adjustResize e acesso ao GPS original)
           const manifestPath = 'android/app/src/main/AndroidManifest.xml';
           let manifest = fs.readFileSync(manifestPath, 'utf8');
+          if (!/android.permission.ACCESS_MEDIA_LOCATION/.test(manifest)) {
+            manifest = manifest.replace(
+              /<manifest([^>]*)>/,
+              '<manifest$1>\n    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />'
+            );
+          }
           if (/android:allowBackup="[^"]*"/.test(manifest)) {
             manifest = manifest.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"');
           } else {

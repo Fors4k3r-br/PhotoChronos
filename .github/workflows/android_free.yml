@@ -245,9 +245,15 @@ jobs:
             fs.writeFileSync(stringsPath, stringsXml, 'utf8');
           }
 
-          // 3. Ajusta AndroidManifest.xml (allowBackup=false, adjustResize e meta-data AdMob)
+          // 3. Ajusta AndroidManifest.xml (allowBackup=false, adjustResize, GPS original e AdMob)
           const manifestPath = 'android/app/src/main/AndroidManifest.xml';
           let manifest = fs.readFileSync(manifestPath, 'utf8');
+          if (!/android.permission.ACCESS_MEDIA_LOCATION/.test(manifest)) {
+            manifest = manifest.replace(
+              /<manifest([^>]*)>/,
+              '<manifest$1>\n    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />'
+            );
+          }
           if (/android:allowBackup="[^"]*"/.test(manifest)) {
             manifest = manifest.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"');
           } else {
