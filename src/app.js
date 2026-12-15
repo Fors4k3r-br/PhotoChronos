@@ -604,7 +604,16 @@ function createLazyThumbImage(item, altText = '') {
   img.loading = (isAndroid && !isNativeAndroid && !isFirstPhoto) ? 'lazy' : 'eager';
   if (isFirstPhoto) img.fetchPriority = 'high';
   img.decoding = 'async';
+  let fallbackTried = false;
   img.onerror = () => {
+    if (!fallbackTried && item.file && item.thumbnailFile !== item.file) {
+      fallbackTried = true;
+      releaseThumbnail(item);
+      item.thumbnailUrl = URL.createObjectURL(item.file);
+      item.thumbnailFile = item.file;
+      img.src = item.thumbnailUrl;
+      return;
+    }
     const box = img.parentElement;
     img.remove();
     if (box && !$('.no-preview', box)) {
@@ -615,29 +624,40 @@ function createLazyThumbImage(item, altText = '') {
     }
   };
 
-  const applyFile = file => {
+  const applyFile = (file, forceReplace = false) => {
     if (!file) return;
-    if (!item.thumbnailUrl) {
+    if (!item.thumbnailUrl || (forceReplace && item.thumbnailFile !== file)) {
+      if (item.thumbnailUrl) URL.revokeObjectURL(item.thumbnailUrl);
       item.thumbnailUrl = URL.createObjectURL(file);
       item.thumbnailFile = file;
     }
-    img.src = item.thumbnailUrl;
+    if (img.isConnected || !img.src) {
+      img.src = item.thumbnailUrl;
+    }
   };
 
   if (item.thumbnailUrl) {
     img.src = item.thumbnailUrl;
   } else if (item.source === 'gallery' && item.stagedRef) {
+    if (item.file && item.file.size > 0) {
+      applyFile(item.file, false);
+    }
     readStagedGalleryFile(item.stagedRef, {
       name: item.file.name,
       type: item.file.type,
       lastModified: item.file.lastModified,
       size: item.file.size
-    }).then(staged => applyFile(staged && staged.size === item.file.size ? staged : item.file)).catch(() => {
-      // A miniatura usa o File original se a cópia temporária não puder ser lida.
-      applyFile(item.file);
+    }).then(staged => {
+      if (staged && staged.size === item.file.size) {
+        applyFile(staged, true);
+      } else if (!item.thumbnailUrl) {
+        applyFile(item.file, false);
+      }
+    }).catch(() => {
+      if (!item.thumbnailUrl) applyFile(item.file, false);
     });
   } else {
-    applyFile(item.file);
+    applyFile(item.file, false);
   }
   return img;
 }
@@ -1745,6 +1765,27 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         if (dateEl) {
           dateEl.textContent = line.text;
           dateEl.classList.toggle('missing', line.missing);
+        }
+        const thumbBox = $('.thumb:not(.group-thumb)', card);
+        const thumbImg = thumbBox ? $('img', thumbBox) : null;
+        if (thumbBox && browserPreviewable.has(item.format)) {
+          if (!thumbImg || !thumbImg.getAttribute('src')) {
+            thumbBox.replaceChildren();
+            const freshImg = createLazyThumbImage(item, item.file.name);
+            const badge = document.createElement('span');
+            badge.className = 'badge-order';
+            badge.textContent = String(state.entries.findIndex(e => e.kind === 'photo' && e.id === item.id) + 1);
+            const grip = document.createElement('button');
+            grip.type = 'button';
+            grip.className = 'grip';
+            grip.setAttribute('aria-label', `Reordenar ${item.file.name}. Use as setas do teclado ou arraste.`);
+            grip.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>';
+            const mark = document.createElement('span');
+            mark.className = 'sel-mark';
+            mark.textContent = item.selected ? '✓' : '';
+            mark.setAttribute('aria-hidden', 'true');
+            thumbBox.append(freshImg, badge, grip, mark);
+          }
         }
       }
     }
@@ -3349,7 +3390,7 @@ async function resetSession() {
 async function offerPendingOriginalRecovery() {
   let records = [];
   try { records = await listBackups(); }
-  catch (err) { console.warn('Não foi possível consultar backups de recuperação:', err); return; }
+  catch (err) { console.warn('Não foi possível consultar backups de recuperação:', err); }
   // Backups marcados como committed pertencem a substituições já verificadas;
   // podem ser descartados, nunca usados para restaurar um original antigo.
   for (const record of records.filter(item => item.status === 'committed')) {
