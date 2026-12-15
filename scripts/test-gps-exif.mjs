@@ -5,7 +5,7 @@ const JPEG_BASE64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP/////////////////////////
 const base = Buffer.from(JPEG_BASE64, 'base64');
 const enc = new TextEncoder();
 
-function makeGpsJpeg({ gps = true, redacted = false, zeroCoordinate = false, omitVersion = false, zeroDenominators = false } = {}) {
+function makeGpsJpeg({ gps = true, redacted = false, zeroCoordinate = false, omitVersion = false, zeroVersion = false, zeroDenominators = false } = {}) {
   const tiff = new Uint8Array(512);
   const dv = new DataView(tiff.buffer);
   const u16 = (o, v) => dv.setUint16(o, v, true);
@@ -31,11 +31,11 @@ function makeGpsJpeg({ gps = true, redacted = false, zeroCoordinate = false, omi
   if (gps) {
     const gpsIfd = cursor; u32(gpsEntry+8, gpsIfd);
     const entries = [
-      ...(!omitVersion ? [{tag:0x0000,type:1,count:4,inline:redacted?[0,0,0,0]:[2,3,0,0]}] : []),
+      ...(!omitVersion ? [{tag:0x0000,type:1,count:4,inline:(redacted || zeroVersion)?[0,0,0,0]:[2,3,0,0]}] : []),
       {tag:0x0001,type:2,count:2,inline:enc.encode(redacted?'\0\0':zeroCoordinate?'N\0':'S\0')},
-      {tag:0x0002,type:5,count:3,values:zeroCoordinate?[0,0,0]:[22,43,0]},
+      {tag:0x0002,type:5,count:3,values:(redacted||zeroCoordinate)?[0,0,0]:[22,43,0]},
       {tag:0x0003,type:2,count:2,inline:enc.encode(redacted?'\0\0':zeroCoordinate?'E\0':'W\0')},
-      {tag:0x0004,type:5,count:3,values:zeroCoordinate?[0,0,0]:[45,34,0]},
+      {tag:0x0004,type:5,count:3,values:(redacted||zeroCoordinate)?[0,0,0]:[45,34,0]},
       {tag:0x0005,type:1,count:1,inline:[0]},
       {tag:0x0006,type:5,count:1,values:[redacted||zeroCoordinate?0:1600]}
     ];
@@ -66,11 +66,16 @@ assert.equal(valid.status, 'valid');
 assert.equal(valid.latRef, 'S'); assert.equal(valid.lonRef, 'W');
 assert.deepEqual(valid.lat, [22,43,0]); assert.deepEqual(valid.lon, [45,34,0]);
 
+// GPSVersionID zerado, sozinho, não deve acusar perda quando as coordenadas
+// e as referências N/S e E/W continuam válidas.
+const zeroVersionValidGps = await readJpegGps(makeGpsJpeg({zeroVersion:true}));
+assert.equal(zeroVersionValidGps.status, 'valid');
+
 const redactedFile = makeGpsJpeg({redacted:true});
 const redacted = await readJpegGps(redactedFile);
 assert.equal((await readJpegDates(redactedFile)).gps.status, 'redacted');
 assert.equal(redacted.status, 'redacted');
-assert.equal(redacted.reason, 'gps-version-zero');
+assert.equal(redacted.reason, 'coordinates-and-references-zero');
 
 // Reproduz a forma observada nos arquivos reais: referências N/S e E/W nulas,
 // sem GPSVersionID e racionais 0/0 (que um leitor EXIF apresenta como NaN).
@@ -95,4 +100,4 @@ assert.deepEqual(after.version, redacted.version);
 assert.deepEqual(after.lat, redacted.lat);
 assert.deepEqual(after.lon, redacted.lon);
 
-console.log('OK: GPS válido, GPS zerado (incluindo racionais 0/0), ausência de GPS, coordenadas legítimas em 0° e preservação após patch de datas.');
+console.log('OK: GPS válido, GPSVersionID isolado, GPS zerado (incluindo racionais 0/0), ausência de GPS, coordenadas legítimas em 0° e preservação após patch de datas.');
