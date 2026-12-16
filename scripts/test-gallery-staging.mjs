@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { pickNativeAndroidMedia } from '../src/js/platform/fileAccess.js';
+
+const nativePlugin = await readFile(new URL('../android-saf-bridge/PhotoChronosSAFPlugin.java', import.meta.url), 'utf8');
+const pickMethod = nativePlugin.match(/public void pickMedia\(PluginCall call\) \{([\s\S]*?)\n    \}/)?.[1] || '';
+assert.match(pickMethod, /MediaStore\.ACTION_PICK_IMAGES/, 'Android 13+ deve abrir o Photo Picker do sistema');
+assert.doesNotMatch(pickMethod, /Intent\.ACTION_OPEN_DOCUMENT/, 'a seleção da galeria não deve abrir DocumentsUI');
+assert.match(pickMethod, /EXTRA_PICK_IMAGES_MAX/, 'o seletor nativo deve permitir seleção múltipla limitada');
 
 const original = new Uint8Array([0xff, 0xd8, 1, 2, 3, 4, 0xff, 0xd9]);
 const encode = bytes => Buffer.from(bytes).toString('base64');
@@ -45,4 +52,4 @@ assert.equal(entries[0].safUri, 'content://media/original/1', 'URI original grav
 assert.deepEqual(new Uint8Array(await entries[0].file.arrayBuffer()), original, 'bytes transferidos da cópia temporária devem ser idênticos');
 assert.deepEqual(calls, ['pick', 'stage', 'open-temp', 'finish-read', 'delete-temp']);
 
-console.log('OK: seleção nativa, cópia temporária, leitura integral validada, URI original preservada e limpeza do temporário.');
+console.log('OK: Photo Picker do sistema, seleção múltipla, cópia temporária, leitura integral validada, URI original preservada e limpeza do temporário.');

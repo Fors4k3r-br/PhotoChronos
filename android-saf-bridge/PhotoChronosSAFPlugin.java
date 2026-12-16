@@ -108,15 +108,23 @@ public class PhotoChronosSAFPlugin extends Plugin {
 
     @PluginMethod
     public void pickMedia(PluginCall call) {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("image/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
-            "image/jpeg", "image/png", "image/heic", "image/heif", "image/tiff", "image/webp"
-        });
-        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        final Intent intent;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // Abre o seletor nativo de fotos do Android (Photo Picker), sem
+            // encaminhar o usuário ao DocumentsUI/gerenciador de arquivos.
+            // O Photo Picker concede leitura das URIs selecionadas; a gravação
+            // dos originais continua dependendo de uma autorização SAF própria.
+            intent = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            intent.setType("image/*");
+            intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 100);
+        } else {
+            // Compatibilidade para Androids anteriores ao Photo Picker.
+            intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivityForResult(call, intent, "mediaPickerResult");
     }
 

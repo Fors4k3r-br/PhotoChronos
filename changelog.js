@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.51';
-export const APP_BUILD = 51;
+export const APP_VERSION = '0.6.52';
+export const APP_BUILD = 52;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.52',
+    build: 52,
+    date: '2026-12-16',
+    changes: [
+      'No APK Android 13 ou superior, abre o seletor nativo de fotos do sistema (Photo Picker), em vez do gerenciador de arquivos, mantendo seleção múltipla.',
+      'Mantém a cópia temporária privada, a leitura em blocos, a validação integral dos bytes e a limpeza do cache após a transferência.',
+      'Em versões anteriores do Android, utiliza o seletor de conteúdo de imagens como compatibilidade; não altera PWA, GPS, gravação EXIF, CSV ou AdMob Free.'
+    ]
+  },
   {
     version: '0.6.51',
     build: 51,
