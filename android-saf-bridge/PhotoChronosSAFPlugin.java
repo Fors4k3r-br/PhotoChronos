@@ -57,6 +57,51 @@ public class PhotoChronosSAFPlugin extends Plugin {
 
 
     @PluginMethod
+    public void saveCsv(PluginCall call) {
+        String filename = call.getString("filename", "relatorio_photochronos.csv");
+        String content = call.getString("content");
+        if (content == null) {
+            call.reject("Conteúdo do relatório CSV ausente");
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/csv");
+        intent.putExtra(Intent.EXTRA_TITLE, filename);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        startActivityForResult(call, intent, "saveCsvResult");
+    }
+
+    @ActivityCallback
+    private void saveCsvResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null
+            || result.getData().getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+        String content = call.getString("content");
+        if (content == null) {
+            call.reject("Conteúdo do relatório CSV indisponível");
+            return;
+        }
+        Uri uri = result.getData().getData();
+        try (OutputStream output = getContext().getContentResolver().openOutputStream(uri, "w")) {
+            if (output == null) throw new IllegalStateException("Não foi possível abrir o destino escolhido");
+            output.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.flush();
+            JSObject ret = new JSObject();
+            ret.put("saved", true);
+            ret.put("uri", uri.toString());
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Falha ao salvar o relatório CSV: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
     public void pickDirectory(PluginCall call) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION

@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.42';
-export const APP_BUILD = 42;
+export const APP_VERSION = '0.6.43';
+export const APP_BUILD = 43;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.43',
+    build: 43,
+    date: '2026-12-15',
+    changes: [
+      'Corrige a exportação do relatório CSV no APK usando o seletor nativo de destino do Android e gravação direta pelo plugin PhotoChronosSAF.',
+      'Mantém o download por navegador no PWA e Desktop, sem alterar o fluxo de GPS ou o AdMob Free.'
+    ]
+  },
   {
     version: '0.6.42',
     build: 42,

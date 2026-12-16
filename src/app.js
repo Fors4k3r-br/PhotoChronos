@@ -3331,16 +3331,20 @@ async function downloadReport() {
   const filename = `relatorio_organizador_${timestampForFile()}.csv`;
   const csvFile = new File([csvContent], filename, { type: 'text/csv;charset=utf-8' });
 
-  if (isNativeAndroid && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+  if (isNativeAndroid) {
+    const bridge = getSafBridge();
+    if (!bridge || typeof bridge.saveCsv !== 'function') {
+      toast('Não foi possível abrir o salvamento nativo do CSV. Atualize o APK para a versão mais recente.', 'error');
+      return;
+    }
     try {
-      const shareData = { files: [csvFile], title: filename };
-      if (!navigator.canShare || navigator.canShare({ files: [csvFile] })) {
-        await navigator.share(shareData);
-        return;
-      }
+      const result = await bridge.saveCsv({ filename, content: csvContent });
+      if (result?.cancelled) return;
+      if (!result?.saved) throw new Error('O Android não confirmou a gravação do arquivo.');
+      toast('Relatório CSV salvo com sucesso.', 'success');
+      return;
     } catch (err) {
-      if (err?.name === 'AbortError') return;
-      toast(`Não foi possível compartilhar o relatório CSV: ${err.message}`, 'error');
+      toast(`Não foi possível salvar o relatório CSV: ${err?.message || err}`, 'error');
       return;
     }
   }
