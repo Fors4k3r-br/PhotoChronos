@@ -3270,7 +3270,7 @@ function renderResult() {
   }
 }
 
-function downloadReport() {
+async function downloadReport() {
   const { list, mode } = state.results;
   const headers = ['Arquivo original', 'Arquivo salvo', 'Data anterior', 'Nova data', 'Data confirmada', 'GPS na importação', 'Situação', 'Observação'];
   const rows = list.map(r => [
@@ -3283,14 +3283,33 @@ function downloadReport() {
     r.protectedGps ? 'Protegida (não substituída)' : r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
     r.protectedGps ? 'Dados GPS zerados/incompletos na leitura; original não foi tocado.' : r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
   ]);
-  const blob = new Blob([toCsv(headers, rows)], { type: 'text/csv;charset=utf-8' });
+  const csvContent = toCsv(headers, rows);
+  const filename = `relatorio_organizador_${timestampForFile()}.csv`;
+  const csvFile = new File([csvContent], filename, { type: 'text/csv;charset=utf-8' });
+
+  if (isNativeAndroid && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      const shareData = { files: [csvFile], title: filename };
+      if (!navigator.canShare || navigator.canShare({ files: [csvFile] })) {
+        await navigator.share(shareData);
+        return;
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      toast(`Não foi possível compartilhar o relatório CSV: ${err.message}`, 'error');
+      return;
+    }
+  }
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `relatorio_organizador_${timestampForFile()}.csv`;
+  a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 8000);
 }
+
 
 async function resetSession() {
   loadCancelRequested = false;
