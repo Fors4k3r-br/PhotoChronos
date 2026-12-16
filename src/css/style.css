@@ -844,3 +844,18 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 @media (max-width: 420px) { .home-feature-grid { grid-template-columns: 1fr; } .stepper .label { font-size: .68rem; } }
 #gpsReplaceDialog .btn-row { flex-direction: column; align-items: stretch; }
 #gpsReplaceDialog .btn-row .btn { width: 100%; }
+
+
+/* Painel temporário de diagnóstico da primeira miniatura */
+.thumb-diagnostic { margin-top: 14px; border: 1px solid var(--line); }
+.thumb-diagnostic-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.thumb-diagnostic-head h3 { margin: 0 0 4px; font-size: 1rem; }
+.thumb-diagnostic-head p { margin: 0; font-size: .8rem; overflow-wrap: anywhere; }
+.thumb-diagnostic .hint { margin: 12px 0 8px; }
+.thumb-diagnostic-list { margin: 0; padding-left: 24px; display: grid; gap: 9px; }
+.thumb-diagnostic-list li { padding-left: 2px; }
+.thumb-diagnostic-list strong, .thumb-diagnostic-list small { display: block; overflow-wrap: anywhere; }
+.thumb-diagnostic-list strong { font-size: .86rem; }
+.thumb-diagnostic-list small { margin-top: 2px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
+.thumb-diag-ok { color: var(--ok); }
+.thumb-diag-failed { color: var(--danger); }

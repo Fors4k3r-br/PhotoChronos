@@ -167,6 +167,17 @@
       </div>
       <p class="hint muted">Arraste a alça para reordenar ou solte uma foto sobre um grupo. Clique em um grupo para configurar e ordenar fotos.</p>
       <div id="gallery" class="gallery"></div>
+      <section id="thumbDiagnosticPanel" class="card thumb-diagnostic" hidden aria-live="polite">
+        <div class="thumb-diagnostic-head">
+          <div>
+            <h3>Diagnóstico da primeira miniatura</h3>
+            <p id="thumbDiagnosticSummary" class="muted">Aguardando registros…</p>
+          </div>
+          <button type="button" id="copyThumbDiagnosticBtn" class="btn small secondary">Copiar diagnóstico</button>
+        </div>
+        <p class="hint muted">Informações técnicas para identificar por que a primeira JPG não aparece. Nenhuma foto é enviada.</p>
+        <ol id="thumbDiagnosticList" class="thumb-diagnostic-list"></ol>
+      </section>
     </div>
   </section>
 

@@ -1,7 +1,25 @@
-export const APP_VERSION = '0.6.44';
-export const APP_BUILD = 44;
+export const APP_VERSION = '0.6.46';
+export const APP_BUILD = 46;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.46',
+    build: 46,
+    date: '2026-12-16',
+    changes: [
+      'Adiciona painel visual para acompanhar as etapas do diagnóstico da primeira miniatura e botão para copiar os registros.',
+      'Mantém a instrumentação técnica da v0.6.45 e preserva GPS, CSV nativo, AdMob Free e processamento das fotos.'
+    ]
+  },
+  {
+    version: '0.6.45',
+    build: 45,
+    date: '2026-12-16',
+    changes: [
+      'Adiciona diagnóstico temporário e detalhado do carregamento da primeira miniatura JPG da galeria (staging, URL temporária, eventos load/error e decodificação).',
+      'Não altera o processamento EXIF/GPS, a exportação CSV nativa, o AdMob Free ou o comportamento de seleção e ordenação.'
+    ]
+  },
   {
     version: '0.6.44',
     build: 44,

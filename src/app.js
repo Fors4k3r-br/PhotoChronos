@@ -597,8 +597,115 @@ async function resolveReadableSourceFile(item) {
 /* ============================================================
    Miniatura leve sob demanda com <img loading="lazy">
    ============================================================ */
+function recordThumbDiagnostic(item, stage, details = {}) {
+  // Diagnóstico temporário da primeira miniatura; não altera o arquivo nem o fluxo EXIF.
+  const record = {
+    at: new Date().toISOString(),
+    itemId: item?.id || null,
+    file: item?.file?.name || null,
+    size: item?.file?.size ?? null,
+    type: item?.file?.type || null,
+    source: item?.source || null,
+    stagedBackend: item?.stagedRef?.backend || null,
+    stage,
+    ...details
+  };
+  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
+  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
+  console.info('[PhotoChronos][THUMB-DIAG]', record);
+  renderThumbDiagnosticPanel();
+}
+
+const THUMB_DIAG_LABELS = {
+  'element-created': 'Imagem identificada',
+  'raf-not-connected': 'Elemento não foi inserido na galeria',
+  'raf-connected': 'Elemento inserido na galeria',
+  'object-url-created': 'URL temporária criada',
+  'src-assigned': 'Arquivo associado à miniatura',
+  'image-load': 'Imagem carregada',
+  'image-error': 'Falha ao carregar imagem',
+  'decode-success': 'Decodificação concluída',
+  'decode-failure': 'Falha na decodificação',
+  'apply-file-empty': 'Arquivo ausente',
+  'staged-fallback-start': 'Iniciada tentativa pela cópia temporária',
+  'staged-fallback-read': 'Cópia temporária recuperada',
+  'staging-start': 'Iniciada gravação temporária',
+  'staging-success': 'Gravação temporária concluída',
+  'staging-failure': 'Falha na gravação temporária'
+};
+
+function renderThumbDiagnosticPanel() {
+  const panel = document.getElementById('thumbDiagnosticPanel');
+  const list = document.getElementById('thumbDiagnosticList');
+  const summary = document.getElementById('thumbDiagnosticSummary');
+  if (!panel || !list) return;
+  const records = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
+  if (!records.length) return;
+  panel.hidden = false;
+  const latest = records[records.length - 1];
+  if (summary) {
+    summary.textContent = `${records.length} registro(s) · ${latest.file || 'primeira foto'} · ${latest.stage}`;
+  }
+  list.replaceChildren();
+  records.forEach((record, index) => {
+    const row = document.createElement('li');
+    const failed = /error|failure|not-connected|empty/.test(record.stage);
+    const title = document.createElement('strong');
+    title.textContent = `${index + 1}. ${THUMB_DIAG_LABELS[record.stage] || record.stage}`;
+    title.className = failed ? 'thumb-diag-failed' : 'thumb-diag-ok';
+    const detail = document.createElement('small');
+    const values = Object.entries(record)
+      .filter(([key]) => !['at', 'itemId', 'file', 'stage'].includes(key))
+      .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
+    detail.textContent = values.join(' · ') || 'Sem detalhes adicionais';
+    row.append(title, detail);
+    list.append(row);
+  });
+}
+
+async function copyThumbDiagnostic() {
+  const records = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
+  if (!records.length) return;
+  const payload = JSON.stringify(records, null, 2);
+  const button = document.getElementById('copyThumbDiagnosticBtn');
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(payload);
+    } else {
+      const area = document.createElement('textarea');
+      area.value = payload;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.append(area);
+      area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      if (!copied) throw new Error('O navegador não permitiu copiar automaticamente.');
+    }
+    if (button) button.textContent = 'Diagnóstico copiado';
+  } catch (error) {
+    if (button) button.textContent = 'Não foi possível copiar';
+    console.warn('[PhotoChronos][THUMB-DIAG] Falha ao copiar diagnóstico', error);
+  }
+}
+
+const copyThumbDiagnosticButton = document.getElementById('copyThumbDiagnosticBtn');
+if (copyThumbDiagnosticButton) copyThumbDiagnosticButton.addEventListener('click', copyThumbDiagnostic);
+
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
+  const isFirstGalleryPhoto = item.source === 'gallery' && state.entries.findIndex(entry => entry.kind === 'photo' && entry.id === item.id) === 0;
+  if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'element-created', {
+    previewable: browserPreviewable.has(item.format), format: item.format,
+    userAgent: navigator.userAgent, isAndroid, isNativeAndroid
+  });
+  img.addEventListener('load', () => {
+    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'image-load', {
+      naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
+      complete: img.complete, currentSrc: img.currentSrc || null
+    });
+  });
   img.alt = altText;
   // No WebView Android, usar lazy também na primeira foto. O carregamento
   // eager/high-priority antes de a imagem entrar no DOM falhava no primeiro
@@ -607,18 +714,42 @@ function createLazyThumbImage(item, altText = '') {
   img.decoding = 'async';
 
   const applyFile = file => {
-    if (!file) return;
+    if (!file) {
+      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'apply-file-empty');
+      return;
+    }
     if (!item.thumbnailUrl) {
       item.thumbnailUrl = URL.createObjectURL(file);
       item.thumbnailFile = file;
+      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'object-url-created', {
+        fileSize: file.size, fileType: file.type || null,
+        urlCreated: Boolean(item.thumbnailUrl)
+      });
     }
     img.src = item.thumbnailUrl;
+    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'src-assigned', {
+      connected: img.isConnected, loading: img.loading,
+      fileSize: file.size, srcSet: Boolean(img.src)
+    });
+    if (isFirstGalleryPhoto && typeof img.decode === 'function') {
+      img.decode().then(() => recordThumbDiagnostic(item, 'decode-success', {
+        naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight
+      })).catch(error => recordThumbDiagnostic(item, 'decode-failure', {
+        errorName: error?.name || null, errorMessage: error?.message || String(error)
+      }));
+    }
   };
 
   let triedStagedFallback = false;
   img.onerror = () => {
+    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'image-error', {
+      complete: img.complete, naturalWidth: img.naturalWidth,
+      naturalHeight: img.naturalHeight, currentSrc: img.currentSrc || null,
+      triedStagedFallback
+    });
     if (!triedStagedFallback && item.source === 'gallery' && item.stagedRef) {
       triedStagedFallback = true;
+      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-start');
       readStagedGalleryFile(item.stagedRef, {
         name: item.file.name,
         type: item.file.type,
@@ -626,6 +757,7 @@ function createLazyThumbImage(item, altText = '') {
         size: item.file.size
       }).then(staged => {
         if (staged && staged.size === item.file.size) {
+          if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-read', { stagedSize: staged.size, stagedType: staged.type || null });
           releaseThumbnail(item);
           applyFile(staged);
           return;
@@ -656,7 +788,13 @@ function createLazyThumbImage(item, altText = '') {
   // Aguarda a inserção efetiva no DOM antes de iniciar a decodificação.
   // Isso evita a corrida observada no primeiro JPG da galeria no WebView.
   requestAnimationFrame(() => {
-    if (!img.isConnected) return;
+    if (!img.isConnected) {
+      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'raf-not-connected');
+      return;
+    }
+    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'raf-connected', {
+      loading: img.loading, parentTag: img.parentElement?.tagName || null
+    });
     if (item.thumbnailUrl) img.src = item.thumbnailUrl;
     else applyFile(item.file);
   });
@@ -1664,8 +1802,11 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         const item = candidateItems[i];
         loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
+          if (i === 0) recordThumbDiagnostic(item, 'staging-start', { size: item.file.size, type: item.file.type || null });
           item.stagedRef = await stageGalleryFile(item.id, item.file);
+          if (i === 0) recordThumbDiagnostic(item, 'staging-success', { backend: item.stagedRef?.backend || null });
         } catch (stageErr) {
+          if (i === 0) recordThumbDiagnostic(item, 'staging-failure', { errorName: stageErr?.name || null, errorMessage: stageErr?.message || String(stageErr) });
           item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
         }
         if (loadCancelRequested) {
