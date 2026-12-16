@@ -624,14 +624,7 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
 .destination { display: flex; flex-direction: column; gap: 12px; }
 .destination p { margin-top: 4px; font-size: 0.88rem; }
 
-
-.result {
-  text-align: center;
-  margin-top: 22px;
-  scroll-margin-top: 96px;
-}
-
-
+.result { text-align: center; margin-top: 22px; scroll-margin-top: 72px; }
 .result-icon { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; margin: 4px auto 12px; font-size: 1.9rem; font-weight: 800; }
 .result-icon.ok { background: var(--ok-weak); color: var(--ok); }
 .result-icon.warn { background: var(--warn-bg); color: var(--warn-text); }

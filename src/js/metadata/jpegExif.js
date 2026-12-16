@@ -3,7 +3,7 @@
 // lugar: nada é recomprimido e o restante do arquivo (miniatura, MakerNote, pixels) fica
 // idêntico. A leitura rápida cobre 192 KB; se os segmentos não couberem, o ExifTool assume.
 
-const HEAD_BYTES = 524288; // 512 KB: cobre blocos ICC/APP extensos antes do EXIF sem recompressão
+const HEAD_BYTES = 2097152; // 2 MB: cobre blocos ICC/APP/MPF/GainMap extensos antes do EXIF
 const XMP_HEADER = 'http://ns.adobe.com/xap/1.0/\0';
 const TAG = {
   ModifyDate: 0x0132,
@@ -21,8 +21,23 @@ export function isJpegName(name) {
   return /\.jpe?g$/i.test(name || '');
 }
 
-async function readHead(file) {
-  return new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
+async function readHead(file, maxBytes = HEAD_BYTES) {
+  return new Uint8Array(await file.slice(0, maxBytes).arrayBuffer());
+}
+
+async function readHeadWithSegments(file) {
+  let bytes = await readHead(file, HEAD_BYTES);
+  try {
+    return { bytes, segments: scanSegments(bytes, file.size) };
+  } catch (err) {
+    // O EXIF pode estar depois de grandes segmentos APP/MPF/GainMap.
+    // Só amplia a leitura quando o trecho inicial não alcançou o SOS.
+    if (bytes.length < file.size) {
+      bytes = await readHead(file, file.size);
+      return { bytes, segments: scanSegments(bytes, file.size) };
+    }
+    throw err;
+  }
 }
 
 function latin1(bytes, start, end) {
@@ -126,6 +141,7 @@ function parseJpegGps(bytes, tiff) {
   const le = order === 'II';
   const u16 = o => o >= 0 && o + 2 <= bytes.length ? view.getUint16(o, le) : null;
   const u32 = o => o >= 0 && o + 4 <= bytes.length ? view.getUint32(o, le) : null;
+  const s32 = o => o >= 0 && o + 4 <= bytes.length ? view.getInt32(o, le) : null;
   if (u16(tiff + 2) !== 42) return { status: 'unknown', reason: 'invalid-tiff' };
   const ifd0 = tiff + (u32(tiff + 4) ?? 0);
   const count = u16(ifd0);
@@ -155,12 +171,13 @@ function parseJpegGps(bytes, tiff) {
       const start = tiff + valueOrOffset;
       if (items <= 4) values.set(tag, latin1(bytes, entry + 8, entry + 8 + items).replace(/\0/g, '').trim());
       else if (start >= tiff && start + items <= bytes.length) values.set(tag, latin1(bytes, start, start + items).replace(/\0/g, '').trim());
-    } else if ((tag === 0x0002 || tag === 0x0004 || tag === 0x0006) && type === 5 && items === (tag === 0x0006 ? 1 : 3)) {
+    } else if ((tag === 0x0002 || tag === 0x0004 || tag === 0x0006) && (type === 5 || type === 10) && items === (tag === 0x0006 ? 1 : 3)) {
       const start = tiff + valueOrOffset;
       if (start >= tiff && start + items * 8 <= bytes.length) {
         const rationals = [];
         for (let j = 0; j < items; j++) {
-          const numerator = u32(start + j * 8), denominator = u32(start + j * 8 + 4);
+          const numerator = type === 10 ? s32(start + j * 8) : u32(start + j * 8);
+          const denominator = type === 10 ? s32(start + j * 8 + 4) : u32(start + j * 8 + 4);
           rationals.push(denominator ? numerator / denominator : null);
         }
         values.set(tag, rationals);
@@ -196,14 +213,12 @@ function parseJpegGps(bytes, tiff) {
 }
 
 export async function readJpegGps(file) {
-  const bytes = await readHead(file);
-  const { tiff } = scanSegments(bytes, file.size);
+  const { bytes, segments: { tiff } } = await readHeadWithSegments(file);
   return parseJpegGps(bytes, tiff);
 }
 
 export async function readJpegDates(file) {
-  const bytes = await readHead(file);
-  const { tiff, xmp } = scanSegments(bytes, file.size);
+  const { bytes, segments: { tiff, xmp } } = await readHeadWithSegments(file);
   const tags = {};
   if (tiff >= 0) {
     const fields = parseTiff(bytes, tiff);
@@ -300,8 +315,7 @@ function rebuildTiff(tiffIn, stamp, offsetText) {
 // Retorna um novo File com as datas gravadas (alterando no lugar ou criando os campos EXIF
 // que faltam), ou null se não for possível (o chamador usa o ExifTool).
 export async function patchJpegDates(file, stamp, xmpStamp, mime, offsetText = '+00:00') {
-  const bytes = await readHead(file);
-  const { tiff, xmp, exifSeg, insertAt } = scanSegments(bytes, file.size);
+  const { bytes, segments: { tiff, xmp, exifSeg, insertAt } } = await readHeadWithSegments(file);
   const work = bytes.slice();
 
   if (xmp) {

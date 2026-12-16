@@ -604,16 +604,6 @@ function createLazyThumbImage(item, altText = '') {
   img.loading = (isAndroid && !isNativeAndroid && !isFirstPhoto) ? 'lazy' : 'eager';
   if (isFirstPhoto) img.fetchPriority = 'high';
   img.decoding = 'async';
-  img.onerror = () => {
-    const box = img.parentElement;
-    img.remove();
-    if (box && !$('.no-preview', box)) {
-      const none = document.createElement('div');
-      none.className = 'no-preview';
-      none.textContent = 'Prévia indisponível';
-      box.append(none);
-    }
-  };
 
   const applyFile = file => {
     if (!file) return;
@@ -624,21 +614,46 @@ function createLazyThumbImage(item, altText = '') {
     img.src = item.thumbnailUrl;
   };
 
-  if (item.thumbnailUrl) {
-    img.src = item.thumbnailUrl;
-  } else if (item.source === 'gallery' && item.stagedRef) {
-    readStagedGalleryFile(item.stagedRef, {
-      name: item.file.name,
-      type: item.file.type,
-      lastModified: item.file.lastModified,
-      size: item.file.size
-    }).then(staged => applyFile(staged && staged.size === item.file.size ? staged : item.file)).catch(() => {
-      // A miniatura usa o File original se a cópia temporária não puder ser lida.
-      applyFile(item.file);
-    });
-  } else {
-    applyFile(item.file);
-  }
+  let triedStagedFallback = false;
+  img.onerror = () => {
+    if (!triedStagedFallback && item.source === 'gallery' && item.stagedRef) {
+      triedStagedFallback = true;
+      readStagedGalleryFile(item.stagedRef, {
+        name: item.file.name,
+        type: item.file.type,
+        lastModified: item.file.lastModified,
+        size: item.file.size
+      }).then(staged => {
+        if (staged && staged.size === item.file.size) {
+          releaseThumbnail(item);
+          applyFile(staged);
+          return;
+        }
+        throw new Error('Cópia temporária indisponível');
+      }).catch(() => {
+        const box = img.parentElement;
+        img.remove();
+        if (box && !$('.no-preview', box)) {
+          const none = document.createElement('div');
+          none.className = 'no-preview';
+          none.textContent = 'Prévia indisponível';
+          box.append(none);
+        }
+      });
+      return;
+    }
+    const box = img.parentElement;
+    img.remove();
+    if (box && !$('.no-preview', box)) {
+      const none = document.createElement('div');
+      none.className = 'no-preview';
+      none.textContent = 'Prévia indisponível';
+      box.append(none);
+    }
+  };
+
+  if (item.thumbnailUrl) img.src = item.thumbnailUrl;
+  else applyFile(item.file);
   return img;
 }
 
@@ -1630,6 +1645,17 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   let wasCancelled = false;
 
   try {
+    // Prioriza a primeira miniatura antes do staging, que pode demorar em lotes grandes.
+    if (source === 'gallery') {
+      const firstPreviewable = candidateItems.find(item => browserPreviewable.has(item.format));
+      if (firstPreviewable && !firstPreviewable.thumbnailUrl) {
+        try {
+          firstPreviewable.thumbnailUrl = URL.createObjectURL(firstPreviewable.file);
+          firstPreviewable.thumbnailFile = firstPreviewable.file;
+        } catch {}
+      }
+    }
+
     // Grava em disco privado apenas fotos vindas da galeria (evita perda após segundo plano sem estourar RAM)
     if (source === 'gallery') {
       for (let i = 0; i < candidateItems.length; i++) {
@@ -2257,7 +2283,10 @@ function renderReview() {
 
   const gpsRedactedItems = state.items.filter(item => item.gpsStatus === 'redacted');
   if (gpsRedactedItems.length > 0) {
-    notices.push(`${gpsRedactedItems.length} de ${state.items.length} fotos apresentam dados GPS zerados ou incompletos; não foi possível determinar a origem da alteração.`);
+    const gpsMessage = isAndroid && !isNativeAndroid
+      ? 'No PWA Android, o seletor/provedor de arquivos do sistema pode entregar a foto sem os dados de localização por privacidade. Para preservar o GPS original no Android, utilize o aplicativo APK com permissão de localização de mídia.'
+      : 'Os dados GPS chegaram zerados ou incompletos; não é possível determinar apenas pela leitura onde ocorreu a alteração.';
+    notices.push(`${gpsRedactedItems.length} de ${state.items.length} fotos chegaram sem coordenadas GPS. ${gpsMessage}`);
   }
 
   const notice = $('#reviewNotice');
@@ -3130,7 +3159,12 @@ async function startExport() {
   saveProgress.hide();
   renderResult();
   updateChrome();
-  window.scrollTo({ top: 0, behavior: 'auto' });
+  const resultCard = $('#resultCard');
+  if (resultCard) {
+    requestAnimationFrame(() => {
+      resultCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
 }
 
 /* ---- Resultado ---- */
@@ -3199,10 +3233,20 @@ function renderResult() {
   csvBtn.onclick = downloadReport;
 
   card.append(icon, title, where, stats, csvBtn);
-  if (gpsRedactedCount > 0 && mode === 'copy') {
+  if (gpsRedactedCount > 0) {
     const gpsWarning = document.createElement('p');
     gpsWarning.className = 'muted';
-    gpsWarning.textContent = `${gpsRedactedCount} ${gpsRedactedCount === 1 ? 'foto chegou' : 'fotos chegaram'} sem localização; as cópias correspondentes não terão GPS.`;
+    const platformNote = isAndroid && !isNativeAndroid
+      ? 'No PWA Android, o seletor/provedor do sistema pode omitir o GPS por privacidade. Para preservar a localização original, utilize o APK com permissão de localização de mídia.'
+      : 'Os dados GPS chegaram zerados ou incompletos; a origem da alteração não pôde ser determinada.';
+    const replacedWithoutGps = gpsRedactedCount - protectedList.length;
+    gpsWarning.textContent = mode === 'copy'
+      ? `${gpsRedactedCount} ${gpsRedactedCount === 1 ? 'foto chegou' : 'fotos chegaram'} sem coordenadas GPS; as cópias correspondentes não terão localização. ${platformNote}`
+      : protectedList.length && replacedWithoutGps
+        ? `${protectedList.length} ${protectedList.length === 1 ? 'foto foi protegida' : 'fotos foram protegidas'} e ${replacedWithoutGps} ${replacedWithoutGps === 1 ? 'original foi substituído' : 'originais foram substituídos após confirmação'} apesar da ausência de coordenadas GPS. ${platformNote}`
+        : protectedList.length
+          ? `${protectedList.length} ${protectedList.length === 1 ? 'foto apresentou' : 'fotos apresentaram'} dados GPS zerados/incompletos e foram protegidas contra substituição. ${platformNote}`
+          : `${gpsRedactedCount} ${gpsRedactedCount === 1 ? 'original foi substituído' : 'originais foram substituídos'} após confirmação, embora os dados GPS estivessem zerados/incompletos. ${platformNote}`;
     card.insertBefore(gpsWarning, stats);
   }
 
@@ -3309,7 +3353,6 @@ async function downloadReport() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 8000);
 }
-
 
 async function resetSession() {
   loadCancelRequested = false;

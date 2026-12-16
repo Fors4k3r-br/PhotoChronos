@@ -1,7 +1,19 @@
-export const APP_VERSION = '0.6.41';
-export const APP_BUILD = 41;
+export const APP_VERSION = '0.6.42';
+export const APP_BUILD = 42;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.42',
+    build: 42,
+    date: '2026-12-15',
+    changes: [
+      'Exporta o relatório CSV no APK Android pela folha de compartilhamento/salvamento do sistema, mantendo o download direto no navegador.',
+      'Corrige a prévia da primeira foto da galeria, criando sua miniatura a partir do arquivo original antes do staging em segundo plano.',
+      'Adiciona margem superior à tela de resultados e rolagem automática até a mensagem de conclusão.',
+      'Amplia a leitura de segmentos JPEG para 2 MB com fallback para leitura completa e suporte a SRATIONAL no IFD GPS.',
+      'Esclarece no PWA Android que o seletor/provedor do sistema pode omitir os dados GPS ao importar fotos.'
+    ]
+  },
   {
     version: '0.6.41',
     build: 41,

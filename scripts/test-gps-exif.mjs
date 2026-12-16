@@ -5,7 +5,7 @@ const JPEG_BASE64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP/////////////////////////
 const base = Buffer.from(JPEG_BASE64, 'base64');
 const enc = new TextEncoder();
 
-function makeGpsJpeg({ gps = true, redacted = false, zeroCoordinate = false, omitVersion = false, zeroVersion = false, zeroDenominators = false } = {}) {
+function makeGpsJpeg({ gps = true, redacted = false, zeroCoordinate = false, omitVersion = false, zeroVersion = false, zeroDenominators = false, signedRationals = false } = {}) {
   const tiff = new Uint8Array(512);
   const dv = new DataView(tiff.buffer);
   const u16 = (o, v) => dv.setUint16(o, v, true);
@@ -33,11 +33,11 @@ function makeGpsJpeg({ gps = true, redacted = false, zeroCoordinate = false, omi
     const entries = [
       ...(!omitVersion ? [{tag:0x0000,type:1,count:4,inline:(redacted || zeroVersion)?[0,0,0,0]:[2,3,0,0]}] : []),
       {tag:0x0001,type:2,count:2,inline:enc.encode(redacted?'\0\0':zeroCoordinate?'N\0':'S\0')},
-      {tag:0x0002,type:5,count:3,values:(redacted||zeroCoordinate)?[0,0,0]:[22,43,0]},
+      {tag:0x0002,type:signedRationals?10:5,count:3,values:(redacted||zeroCoordinate)?[0,0,0]:[22,43,0]},
       {tag:0x0003,type:2,count:2,inline:enc.encode(redacted?'\0\0':zeroCoordinate?'E\0':'W\0')},
-      {tag:0x0004,type:5,count:3,values:(redacted||zeroCoordinate)?[0,0,0]:[45,34,0]},
+      {tag:0x0004,type:signedRationals?10:5,count:3,values:(redacted||zeroCoordinate)?[0,0,0]:[45,34,0]},
       {tag:0x0005,type:1,count:1,inline:[0]},
-      {tag:0x0006,type:5,count:1,values:[redacted||zeroCoordinate?0:1600]}
+      {tag:0x0006,type:signedRationals?10:5,count:1,values:[redacted||zeroCoordinate?0:1600]}
     ];
     u16(gpsIfd, entries.length);
     const entryStart = gpsIfd + 2;
@@ -49,7 +49,7 @@ function makeGpsJpeg({ gps = true, redacted = false, zeroCoordinate = false, omi
         for (let j=0;j<e.inline.length;j++) tiff[o+8+j]=e.inline[j];
       } else {
         u32(o+8,dataPos);
-        for (const v of e.values) { u32(dataPos,v); u32(dataPos+4,zeroDenominators?0:1); dataPos+=8; }
+        for (const v of e.values) { if (e.type === 10) { dv.setInt32(dataPos,v,true); dv.setInt32(dataPos+4,zeroDenominators?0:1,true); } else { u32(dataPos,v); u32(dataPos+4,zeroDenominators?0:1); } dataPos+=8; }
       }
     }
     cursor = dataPos;
@@ -71,6 +71,11 @@ assert.deepEqual(valid.lat, [22,43,0]); assert.deepEqual(valid.lon, [45,34,0]);
 const zeroVersionValidGps = await readJpegGps(makeGpsJpeg({zeroVersion:true}));
 assert.equal(zeroVersionValidGps.status, 'valid');
 
+// Aceita SRATIONAL (type 10) nos valores racionais do IFD GPS.
+const signedRationalGps = await readJpegGps(makeGpsJpeg({signedRationals:true}));
+assert.equal(signedRationalGps.status, 'valid');
+assert.deepEqual(signedRationalGps.lat, [22,43,0]);
+
 const redactedFile = makeGpsJpeg({redacted:true});
 const redacted = await readJpegGps(redactedFile);
 assert.equal((await readJpegDates(redactedFile)).gps.status, 'redacted');
@@ -89,6 +94,15 @@ assert.equal(zeroCoordinate.status, 'valid', '0° com referências N/E é coorde
 const noGps = await readJpegGps(makeGpsJpeg({gps:false}));
 assert.equal(noGps.status, 'absent');
 
+// Coloca o EXIF depois de mais de 2 MB de segmentos APP2 para exercitar o fallback.
+const largeAppSegments = Array.from({ length: 33 }, () => {
+  const segment = new Uint8Array(65537);
+  segment.set([0xff, 0xe2, 0xff, 0xff]);
+  return segment;
+});
+const largeJpeg = new File([validFile.slice(0, 2), ...largeAppSegments, validFile.slice(2)], 'large-app-before-exif.jpg', { type: 'image/jpeg' });
+assert.equal((await readJpegGps(largeJpeg)).status, 'valid', 'o fallback deve localizar EXIF após segmentos maiores que 2 MB');
+
 const stamp='2026:12:15 08:30:00';
 const patchedValid = await patchJpegDates(validFile, stamp, '2026-12-15T08:30:00', 'image/jpeg', '-03:00');
 assert.equal((await readJpegGps(patchedValid)).status, 'valid', 'a gravação de datas preserva o GPS válido');
@@ -100,4 +114,4 @@ assert.deepEqual(after.version, redacted.version);
 assert.deepEqual(after.lat, redacted.lat);
 assert.deepEqual(after.lon, redacted.lon);
 
-console.log('OK: GPS válido, GPSVersionID isolado, GPS zerado (incluindo racionais 0/0), ausência de GPS, coordenadas legítimas em 0° e preservação após patch de datas.');
+console.log('OK: GPS válido, SRATIONAL, fallback após 2 MB, GPSVersionID isolado, GPS zerado (incluindo racionais 0/0), ausência de GPS, coordenadas legítimas em 0° e preservação após patch de datas.');
