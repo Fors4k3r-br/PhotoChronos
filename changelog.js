@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.50';
-export const APP_BUILD = 50;
+export const APP_VERSION = '0.6.51';
+export const APP_BUILD = 51;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.51',
+    build: 51,
+    date: '2026-12-16',
+    changes: [
+      'No APK Android, testa a importação da galeria por cópia nativa para arquivo temporário privado antes de transferir a foto ao processamento.',
+      'Valida o tamanho integral da cópia temporária, remove o temporário após a transferência e mantém a URI original para a substituição somente ao final.',
+      'Não altera o fluxo de seleção da PWA, GPS, gravação EXIF, CSV nativo, AdMob Free ou processamento de pastas.'
+    ]
+  },
   {
     version: '0.6.50',
     build: 50,

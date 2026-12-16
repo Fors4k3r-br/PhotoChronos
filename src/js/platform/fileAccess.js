@@ -156,12 +156,55 @@ export async function pickNativeAndroidMedia(beforeRead = null) {
     if (!uri) continue;
     const name = row.name || 'foto';
     const type = row.mimeType || 'application/octet-stream';
-    const file = await readSafFile(uri, {
-      name,
-      type,
-      lastModified: Number(row.lastModified || 0),
-      size: Number(row.size ?? -1)
-    });
+    // Testa a rota nativa: URI original -> cópia privada -> leitura da cópia.
+    // O original permanece associado à entrada para a substituição posterior.
+    if (typeof bridge.stageMediaToCache !== 'function'
+        || typeof bridge.beginReadStagedFile !== 'function'
+        || typeof bridge.deleteStagedFile !== 'function') {
+      throw new Error('A cópia temporária nativa não está disponível nesta versão do APK.');
+    }
+    const staged = await bridge.stageMediaToCache({ uri, name });
+    if (!staged?.tempId || !Number.isFinite(Number(staged.size)) || Number(staged.size) <= 0) {
+      throw new Error(`O Android não confirmou a cópia temporária de ${name}.`);
+    }
+    let file;
+    let readSessionId = null;
+    try {
+      const opened = await bridge.beginReadStagedFile({ tempId: staged.tempId });
+      if (!opened?.sessionId) throw new Error(`Não foi possível abrir a cópia temporária de ${name}.`);
+      readSessionId = opened.sessionId;
+      const chunks = [];
+      let totalBytes = 0;
+      while (true) {
+        const result = await bridge.readFileChunk({ sessionId: readSessionId, length: SAF_STREAM_CHUNK_SIZE });
+        if (!result || typeof result.base64 !== 'string') throw new Error(`Bloco inválido ao ler a cópia temporária de ${name}.`);
+        const bytes = base64ToBytes(result.base64);
+        const reportedBytes = Number(result.bytesRead);
+        if (!Number.isInteger(reportedBytes) || reportedBytes !== bytes.length || bytes.length > SAF_STREAM_CHUNK_SIZE) {
+          throw new Error(`Tamanho de bloco inconsistente na cópia temporária de ${name}.`);
+        }
+        if (bytes.length) { chunks.push(bytes); totalBytes += bytes.length; }
+        if (result.eof === true) break;
+        if (bytes.length === 0) throw new Error(`Leitura temporária interrompida antes do fim de ${name}.`);
+      }
+      if (totalBytes !== Number(staged.size)) {
+        throw new Error(`Cópia temporária incompleta de ${name}: esperado ${staged.size}, recebido ${totalBytes} bytes.`);
+      }
+      file = new File(chunks, name, {
+        type: staged.mimeType || type,
+        lastModified: Number(row.lastModified || staged.lastModified || 0)
+      });
+      if (file.size !== totalBytes) throw new Error(`A cópia transferida de ${name} não passou na validação de tamanho.`);
+      console.info('[PhotoChronos][Galeria nativa] Cópia temporária validada', {
+        name, bytes: totalBytes, readRoute: staged.readRoute || null
+      });
+    } finally {
+      if (readSessionId) {
+        try { await bridge.finishReadFile({ sessionId: readSessionId }); } catch {}
+      }
+      const cleanup = await bridge.deleteStagedFile({ tempId: staged.tempId }).catch(() => null);
+      if (!cleanup?.ok) console.warn('[PhotoChronos][Galeria nativa] Não foi possível limpar a cópia temporária', { name, tempId: staged.tempId });
+    }
     entries.push({ file, relativePath: name, safUri: row.canWrite ? uri : null });
   }
   return entries;

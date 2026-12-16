@@ -25,6 +25,8 @@ import com.getcapacitor.annotation.PermissionCallback;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -41,6 +43,7 @@ public class PhotoChronosSAFPlugin extends Plugin {
     private static final int MAX_STREAM_CHUNK_BYTES = 256 * 1024;
     private final Map<String, WriteSession> writeSessions = new HashMap<>();
     private final Map<String, InputStream> readSessions = new HashMap<>();
+    private final Map<String, File> stagedMediaFiles = new HashMap<>();
 
     private static final class WriteSession {
         final OutputStream output;
@@ -188,6 +191,125 @@ public class PhotoChronosSAFPlugin extends Plugin {
         JSObject response = new JSObject();
         response.put("files", files);
         call.resolve(response);
+    }
+
+    // Prova controlada: materializa a URI selecionada em arquivo privado antes
+    // de entregá-la ao WebView. O original nunca é alterado nesta etapa.
+    @PluginMethod
+    public void stageMediaToCache(PluginCall call) {
+        String uriStr = call.getString("uri");
+        String displayName = call.getString("name", "foto");
+        if (uriStr == null || uriStr.isEmpty()) {
+            call.reject("URI inválida para cópia temporária");
+            return;
+        }
+        Uri uri = Uri.parse(uriStr);
+        File directory = new File(getContext().getCacheDir(), "photochronos-gallery-stage");
+        File target = null;
+        try {
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw new IllegalStateException("Não foi possível criar a pasta temporária privada");
+            }
+            File[] staleFiles = directory.listFiles();
+            if (staleFiles != null) {
+                long staleBefore = System.currentTimeMillis() - 24L * 60L * 60L * 1000L;
+                for (File stale : staleFiles) {
+                    if (stale.isFile() && stale.lastModified() < staleBefore) stale.delete();
+                }
+            }
+            target = new File(directory, UUID.randomUUID().toString() + ".tmp");
+            Uri readUri = uri;
+            boolean mediaLocationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
+                || getPermissionState("mediaLocation") == PermissionState.GRANTED;
+            String route = "provider-uri";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+                if (MediaStore.AUTHORITY.equals(uri.getAuthority())) {
+                    route = mediaLocationGranted ? "mediastore-require-original" : "mediastore-without-original-permission";
+                    if (mediaLocationGranted) readUri = MediaStore.setRequireOriginal(uri);
+                } else {
+                    try {
+                        Uri mediaUri = MediaStore.getMediaUri(getContext(), uri);
+                        if (mediaUri != null) {
+                            route = mediaLocationGranted ? "document-converted-to-mediastore-require-original" : "document-converted-to-mediastore-without-original-permission";
+                            if (mediaLocationGranted) readUri = MediaStore.setRequireOriginal(mediaUri);
+                            else readUri = mediaUri;
+                        }
+                    } catch (Exception ignored) {
+                        route = "provider-uri-conversion-unavailable";
+                    }
+                }
+            }
+            ContentResolver resolver = getContext().getContentResolver();
+            InputStream input;
+            try {
+                input = resolver.openInputStream(readUri);
+            } catch (SecurityException | UnsupportedOperationException denied) {
+                if (readUri.equals(uri)) throw denied;
+                route += ":fallback-normal-uri";
+                input = resolver.openInputStream(uri);
+            }
+            if (input == null) throw new IllegalStateException("O provedor não abriu a foto selecionada");
+            long copied = 0L;
+            try (InputStream in = input; FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[64 * 1024];
+                int count;
+                while ((count = in.read(buffer)) != -1) {
+                    out.write(buffer, 0, count);
+                    copied += count;
+                }
+                out.getFD().sync();
+            }
+            if (copied <= 0L) throw new IllegalStateException("A cópia temporária ficou vazia");
+            String tempId = UUID.randomUUID().toString();
+            synchronized (stagedMediaFiles) { stagedMediaFiles.put(tempId, target); }
+            android.util.Log.i("PhotoChronosStage", "Cópia temporária concluída: bytes=" + copied + ", route=" + route);
+            JSObject ret = new JSObject();
+            ret.put("tempId", tempId);
+            ret.put("size", copied);
+            ret.put("name", displayName);
+            String mimeType = resolver.getType(uri);
+            ret.put("mimeType", mimeType != null ? mimeType : "application/octet-stream");
+            ret.put("lastModified", target.lastModified());
+            ret.put("readRoute", route);
+            call.resolve(ret);
+        } catch (Exception e) {
+            if (target != null && target.exists()) target.delete();
+            android.util.Log.e("PhotoChronosStage", "Falha ao copiar URI para cache privado", e);
+            call.reject("Falha na cópia temporária nativa: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void beginReadStagedFile(PluginCall call) {
+        String tempId = call.getString("tempId");
+        File file;
+        synchronized (stagedMediaFiles) { file = stagedMediaFiles.get(tempId); }
+        if (file == null || !file.isFile()) {
+            call.reject("Arquivo temporário nativo não encontrado");
+            return;
+        }
+        try {
+            String sessionId = UUID.randomUUID().toString();
+            synchronized (readSessions) { readSessions.put(sessionId, new FileInputStream(file)); }
+            JSObject ret = new JSObject();
+            ret.put("sessionId", sessionId);
+            ret.put("size", file.length());
+            ret.put("lastModified", file.lastModified());
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("Não foi possível abrir a cópia temporária nativa: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void deleteStagedFile(PluginCall call) {
+        String tempId = call.getString("tempId");
+        File file;
+        synchronized (stagedMediaFiles) { file = stagedMediaFiles.remove(tempId); }
+        boolean deleted = file == null || !file.exists() || file.delete();
+        JSObject ret = new JSObject();
+        ret.put("ok", deleted);
+        call.resolve(ret);
     }
 
     @PluginMethod
