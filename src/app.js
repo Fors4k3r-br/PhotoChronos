@@ -619,6 +619,11 @@ function recordThumbDiagnostic(item, stage, details = {}) {
 
 const THUMB_DIAG_LABELS = {
   'element-created': 'Imagem identificada',
+  'input-read-probe-start': 'Teste imediato de leitura iniciado',
+  'input-read-probe-success': 'Teste imediato de leitura concluído',
+  'input-read-probe-failure': 'Falha no teste imediato de leitura',
+  'gps-permission-wait-start': 'Início da espera pela permissão GPS',
+  'gps-permission-wait-complete': 'Fim da espera pela permissão GPS',
   'raf-not-connected': 'Elemento não foi inserido na galeria',
   'raf-connected': 'Elemento inserido na galeria',
   'object-url-created': 'URL temporária criada',
@@ -1808,7 +1813,52 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     return;
   }
 
-  if (candidateItems.some(isJpeg) && !mediaLocationPermissionChecked) await requestAndroidGpsPermission();
+  // Diagnóstico controlado: verifica a leitura imediatamente após a seleção,
+  // antes de qualquer diálogo/permissão assíncrona do Android.
+  if (source === 'gallery') {
+    for (let i = 0; i < Math.min(candidateItems.length, 3); i++) {
+      const item = candidateItems[i];
+      const probeStarted = performance.now();
+      recordThumbDiagnostic(item, 'input-read-probe-start', {
+        selectionIndex: i,
+        inputStillRetained: true,
+        probeBytes: 1
+      });
+      try {
+        const probe = await item.file.slice(0, 1).arrayBuffer();
+        recordThumbDiagnostic(item, 'input-read-probe-success', {
+          selectionIndex: i,
+          durationMs: Math.round((performance.now() - probeStarted) * 10) / 10,
+          bytesRead: probe.byteLength,
+          sizeMatches: probe.byteLength === 1
+        });
+      } catch (probeError) {
+        recordThumbDiagnostic(item, 'input-read-probe-failure', {
+          selectionIndex: i,
+          durationMs: Math.round((performance.now() - probeStarted) * 10) / 10,
+          errorName: probeError?.name || null,
+          errorMessage: probeError?.message || String(probeError)
+        });
+      }
+    }
+  }
+
+  let permissionWaitStarted = null;
+  if (candidateItems.some(isJpeg) && !mediaLocationPermissionChecked) {
+    permissionWaitStarted = performance.now();
+    if (source === 'gallery' && candidateItems[0]) {
+      recordThumbDiagnostic(candidateItems[0], 'gps-permission-wait-start', {
+        inputStillRetained: true
+      });
+    }
+    await requestAndroidGpsPermission();
+    if (source === 'gallery' && candidateItems[0]) {
+      recordThumbDiagnostic(candidateItems[0], 'gps-permission-wait-complete', {
+        durationMs: Math.round((performance.now() - permissionWaitStarted) * 10) / 10,
+        inputStillRetained: true
+      });
+    }
+  }
 
   loadCancelRequested = false;
   state.loading = true;
@@ -2015,9 +2065,15 @@ onEvent($('#files'), 'change', e => {
   addFiles([...(e.target.files || [])], new Map(), { source: 'files' });
   e.target.value = '';
 });
-onEvent($('#galeria'), 'change', e => {
-  addFiles([...(e.target.files || [])], new Map(), { source: 'gallery' });
-  e.target.value = '';
+onEvent($('#galeria'), 'change', async e => {
+  const input = e.target;
+  const selectedFiles = [...(input.files || [])];
+  try {
+    // Mantém o input e as referências dos arquivos vivos até o staging terminar.
+    await addFiles(selectedFiles, new Map(), { source: 'gallery' });
+  } finally {
+    input.value = '';
+  }
 });
 onEvent($('#folderFiles'), 'change', e => {
   // O input webkitdirectory entrega também arquivos de subpastas; mantém apenas o nível escolhido.

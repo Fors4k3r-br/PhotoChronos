@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.48';
-export const APP_BUILD = 48;
+export const APP_VERSION = '0.6.49';
+export const APP_BUILD = 49;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.49',
+    build: 49,
+    date: '2026-12-16',
+    changes: [
+      'Investiga a leitura da galeria com teste imediato dos bytes antes de qualquer espera assíncrona de permissão GPS.',
+      'Mantém o campo de seleção e as referências dos arquivos ativos até o término do staging, registrando o tempo de espera pela permissão sem alterar o fluxo GPS.'
+    ]
+  },
   {
     version: '0.6.48',
     build: 48,
