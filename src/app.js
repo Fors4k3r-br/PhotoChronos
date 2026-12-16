@@ -600,9 +600,10 @@ async function resolveReadableSourceFile(item) {
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
   img.alt = altText;
-  const isFirstPhoto = state.items[0]?.id === item.id;
-  img.loading = (isAndroid && !isNativeAndroid && !isFirstPhoto) ? 'lazy' : 'eager';
-  if (isFirstPhoto) img.fetchPriority = 'high';
+  // No WebView Android, usar lazy também na primeira foto. O carregamento
+  // eager/high-priority antes de a imagem entrar no DOM falhava no primeiro
+  // item do seletor de galeria em alguns provedores Android.
+  img.loading = (isAndroid && !isNativeAndroid) ? 'lazy' : 'eager';
   img.decoding = 'async';
 
   const applyFile = file => {
@@ -652,8 +653,13 @@ function createLazyThumbImage(item, altText = '') {
     }
   };
 
-  if (item.thumbnailUrl) img.src = item.thumbnailUrl;
-  else applyFile(item.file);
+  // Aguarda a inserção efetiva no DOM antes de iniciar a decodificação.
+  // Isso evita a corrida observada no primeiro JPG da galeria no WebView.
+  requestAnimationFrame(() => {
+    if (!img.isConnected) return;
+    if (item.thumbnailUrl) img.src = item.thumbnailUrl;
+    else applyFile(item.file);
+  });
   return img;
 }
 
@@ -1645,16 +1651,8 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   let wasCancelled = false;
 
   try {
-    // Prioriza a primeira miniatura antes do staging, que pode demorar em lotes grandes.
-    if (source === 'gallery') {
-      const firstPreviewable = candidateItems.find(item => browserPreviewable.has(item.format));
-      if (firstPreviewable && !firstPreviewable.thumbnailUrl) {
-        try {
-          firstPreviewable.thumbnailUrl = URL.createObjectURL(firstPreviewable.file);
-          firstPreviewable.thumbnailFile = firstPreviewable.file;
-        } catch {}
-      }
-    }
+    // As miniaturas são iniciadas após o staging e depois que seus elementos
+    // estiverem conectados ao DOM, evitando corrida no primeiro JPG da galeria.
 
     // Grava em disco privado apenas fotos vindas da galeria (evita perda após segundo plano sem estourar RAM)
     if (source === 'gallery') {

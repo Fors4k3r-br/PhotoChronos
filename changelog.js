@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.43';
-export const APP_BUILD = 43;
+export const APP_VERSION = '0.6.44';
+export const APP_BUILD = 44;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.44',
+    build: 44,
+    date: '2026-12-16',
+    changes: [
+      'Corrige a miniatura da primeira foto JPG escolhida da galeria no WebView Android: inicia a leitura após a inserção do elemento no DOM e remove a prioridade eager/high-priority exclusiva da primeira imagem.',
+      'Preserva o staging da galeria, a exportação CSV nativa validada na v0.6.43, os fluxos GPS Android e o AdMob Free.'
+    ]
+  },
   {
     version: '0.6.43',
     build: 43,
