@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.49';
-export const APP_BUILD = 49;
+export const APP_VERSION = '0.6.50';
+export const APP_BUILD = 50;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.50',
+    build: 50,
+    date: '2026-12-16',
+    changes: [
+      'No APK Android, adiciona seletor nativo de múltiplas imagens via Storage Access Framework e leitura das URIs content:// pelo bridge SAF, sem depender do File temporário do WebView.',
+      'Na PWA, inicia o staging da galeria imediatamente antes de esperas de permissão; arquivos com NotReadableError deixam de gerar tentativas de miniatura e recebem orientação de seleção alternativa.'
+    ]
+  },
   {
     version: '0.6.49',
     build: 49,

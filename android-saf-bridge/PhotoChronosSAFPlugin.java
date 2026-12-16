@@ -1,6 +1,7 @@
 package br.com.photochronos.saf;
 
 import android.content.ContentResolver;
+import android.content.ClipData;
 import android.Manifest;
 import android.os.Build;
 import android.provider.MediaStore;
@@ -11,6 +12,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import androidx.documentfile.provider.DocumentFile;
 import com.getcapacitor.JSObject;
@@ -99,6 +101,93 @@ public class PhotoChronosSAFPlugin extends Plugin {
         } catch (Exception e) {
             call.reject("Falha ao salvar o relatório CSV: " + e.getMessage(), e);
         }
+    }
+
+    @PluginMethod
+    public void pickMedia(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+            "image/jpeg", "image/png", "image/heic", "image/heif", "image/tiff", "image/webp"
+        });
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(call, intent, "mediaPickerResult");
+    }
+
+    @ActivityCallback
+    private void mediaPickerResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+
+        Intent data = result.getData();
+        java.util.List<Uri> uris = new java.util.ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) uris.add(uri);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+
+        int grantedFlags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        com.getcapacitor.JSArray files = new com.getcapacitor.JSArray();
+        for (Uri uri : uris) {
+            try {
+                if ((grantedFlags & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+                    try {
+                        getContext().getContentResolver().takePersistableUriPermission(uri, grantedFlags);
+                    } catch (SecurityException ignored) {
+                        // Alguns provedores oferecem apenas uma concessão temporária; a leitura abaixo
+                        // ainda ocorre durante a atividade do seletor e a URI é devolvida para o bridge.
+                    }
+                }
+
+                String displayName = "foto";
+                long size = -1L;
+                long lastModified = 0L;
+                String mimeType = getContext().getContentResolver().getType(uri);
+                try (Cursor cursor = getContext().getContentResolver().query(
+                        uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                        if (nameIndex >= 0 && !cursor.isNull(nameIndex)) displayName = cursor.getString(nameIndex);
+                        int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
+                        if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) size = cursor.getLong(sizeIndex);
+                    }
+                } catch (Exception ignored) {}
+                try (Cursor cursor = getContext().getContentResolver().query(
+                        uri, new String[]{DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        int index = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                        if (index >= 0 && !cursor.isNull(index)) lastModified = cursor.getLong(index);
+                    }
+                } catch (Exception ignored) {}
+
+                JSObject row = new JSObject();
+                row.put("safUri", uri.toString());
+                row.put("name", displayName);
+                row.put("size", size);
+                row.put("lastModified", lastModified);
+                row.put("mimeType", mimeType != null ? mimeType : "application/octet-stream");
+                row.put("canWrite", (grantedFlags & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != 0);
+                files.put(row);
+            } catch (Exception error) {
+                android.util.Log.e("PhotoChronosSAF", "Falha ao obter metadados da mídia: " + uri, error);
+            }
+        }
+        JSObject response = new JSObject();
+        response.put("files", files);
+        call.resolve(response);
     }
 
     @PluginMethod

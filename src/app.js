@@ -22,6 +22,7 @@ import {
   overwriteTargetFile,
   readUpdatedFileFromTarget,
   readSafFile,
+  pickNativeAndroidMedia,
   writeSafFile,
   writeSafCopyToTree,
   deleteSafUri,
@@ -835,6 +836,17 @@ function createLazyThumbImage(item, altText = '') {
     if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'raf-connected', {
       loading: img.loading, parentTag: img.parentElement?.tagName || null
     });
+    if (item.readBlocked) {
+      const box = img.parentElement;
+      img.remove();
+      if (box && !$('.no-preview', box)) {
+        const none = document.createElement('div');
+        none.className = 'no-preview';
+        none.textContent = 'Arquivo sem acesso. Use “Escolher fotos” ou “Escolher pasta”.';
+        box.append(none);
+      }
+      return;
+    }
     if (item.thumbnailUrl) img.src = item.thumbnailUrl;
     else applyFile(item.file);
   });
@@ -1813,33 +1825,20 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     return;
   }
 
-  // Diagnóstico controlado: verifica a leitura imediatamente após a seleção,
-  // antes de qualquer diálogo/permissão assíncrona do Android.
+  // Inicia o staging de todas as imagens da galeria imediatamente, antes de
+  // qualquer espera de permissão ou outra operação assíncrona do fluxo.
+  const immediateStagingPromises = new Map();
   if (source === 'gallery') {
-    for (let i = 0; i < Math.min(candidateItems.length, 3); i++) {
+    for (let i = 0; i < candidateItems.length; i++) {
       const item = candidateItems[i];
-      const probeStarted = performance.now();
-      recordThumbDiagnostic(item, 'input-read-probe-start', {
-        selectionIndex: i,
-        inputStillRetained: true,
-        probeBytes: 1
+      if (i < 3) recordThumbDiagnostic(item, 'staging-start', {
+        size: item.file.size, type: item.file.type || null, initiatedImmediately: true
       });
-      try {
-        const probe = await item.file.slice(0, 1).arrayBuffer();
-        recordThumbDiagnostic(item, 'input-read-probe-success', {
-          selectionIndex: i,
-          durationMs: Math.round((performance.now() - probeStarted) * 10) / 10,
-          bytesRead: probe.byteLength,
-          sizeMatches: probe.byteLength === 1
-        });
-      } catch (probeError) {
-        recordThumbDiagnostic(item, 'input-read-probe-failure', {
-          selectionIndex: i,
-          durationMs: Math.round((performance.now() - probeStarted) * 10) / 10,
-          errorName: probeError?.name || null,
-          errorMessage: probeError?.message || String(probeError)
-        });
-      }
+      immediateStagingPromises.set(item.id, stageGalleryFile(
+        item.id,
+        item.file,
+        i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined
+      ));
     }
   }
 
@@ -1887,12 +1886,23 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         const item = candidateItems[i];
         loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
-          if (i < 3) recordThumbDiagnostic(item, 'staging-start', { size: item.file.size, type: item.file.type || null });
-          item.stagedRef = await stageGalleryFile(item.id, item.file, i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined);
-          if (i < 3) recordThumbDiagnostic(item, 'staging-success', { backend: item.stagedRef?.backend || null, writeMode: item.stagedRef?.writeMode || null, fallbackReason: item.stagedRef?.fallbackReason || null });
+          item.stagedRef = await immediateStagingPromises.get(item.id);
+          if (i < 3) recordThumbDiagnostic(item, 'staging-success', {
+            backend: item.stagedRef?.backend || null,
+            writeMode: item.stagedRef?.writeMode || null,
+            fallbackReason: item.stagedRef?.fallbackReason || null
+          });
         } catch (stageErr) {
-          if (i < 3) recordThumbDiagnostic(item, 'staging-failure', { errorName: stageErr?.name || null, errorMessage: stageErr?.message || String(stageErr) });
-          item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
+          if (i < 3) recordThumbDiagnostic(item, 'staging-failure', {
+            errorName: stageErr?.name || null,
+            errorMessage: stageErr?.message || String(stageErr)
+          });
+          if (stageErr?.name === 'NotReadableError' || /NotReadableError/i.test(stageErr?.message || '')) {
+            item.readBlocked = true;
+            item.metadataError = `O Android não permitiu ler este arquivo (${item.file.name}). Use “Escolher fotos” ou “Escolher pasta”.`;
+          } else {
+            item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
+          }
         }
         if (loadCancelRequested) {
           if (item.stagedRef) {
@@ -1970,7 +1980,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           }
         }
       } catch (err) {
-        if (isJpeg(item) && item.gpsStatus === 'not_checked') {
+        if (isJpeg(item) && item.gpsStatus === 'not_checked' && !item.readBlocked) {
           try {
             item.gpsInfo = await readJpegGps(await resolveReadableSourceFile(item));
             item.gpsStatus = item.gpsInfo.status;
@@ -2065,6 +2075,35 @@ onEvent($('#files'), 'change', e => {
   addFiles([...(e.target.files || [])], new Map(), { source: 'files' });
   e.target.value = '';
 });
+onEvent(document, 'click', async e => {
+  const picker = e.target?.closest?.('.js-pick-gallery');
+  if (!picker || !isNativeAndroid) return;
+  e.preventDefault();
+  const nativeBridge = getSafBridge();
+  if (!nativeBridge || typeof nativeBridge.pickMedia !== 'function') {
+    $('#galeria')?.click();
+    return;
+  }
+  try {
+    let nativePermissionChecked = false;
+    const nativeEntries = await pickNativeAndroidMedia(async rows => {
+      const hasJpeg = rows.some(row => /\.jpe?g$/i.test(row?.name || '') || /^image\/jpeg$/i.test(row?.mimeType || ''));
+      if (hasJpeg) {
+        await requestAndroidGpsPermission();
+        nativePermissionChecked = true;
+      }
+    });
+    if (nativeEntries === null) {
+      $('#galeria')?.click();
+      return;
+    }
+    if (nativeEntries.length) await addFiles(nativeEntries, new Map(), { source: 'gallery', mediaLocationPermissionChecked: nativePermissionChecked });
+  } catch (error) {
+    console.error('[PhotoChronos][Galeria nativa] Falha ao selecionar/importar mídia:', error);
+    toast(`Não foi possível importar as fotos selecionadas: ${error?.message || error}`, 'error', 7000);
+  }
+}, true);
+
 onEvent($('#galeria'), 'change', async e => {
   const input = e.target;
   const selectedFiles = [...(input.files || [])];

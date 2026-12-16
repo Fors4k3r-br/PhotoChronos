@@ -141,6 +141,32 @@ function base64ToBytes(base64) {
   return bytes;
 }
 
+export async function pickNativeAndroidMedia(beforeRead = null) {
+  const bridge = getSafBridge();
+  if (!isAndroidCapacitor() || !bridge || typeof bridge.pickMedia !== 'function') return null;
+
+  const result = await bridge.pickMedia();
+  if (result?.cancelled) return [];
+  const rows = Array.isArray(result?.files) ? result.files : [];
+  if (typeof beforeRead === 'function' && rows.length) await beforeRead(rows);
+  const entries = [];
+
+  for (const row of rows) {
+    const uri = row?.safUri || row?.uri;
+    if (!uri) continue;
+    const name = row.name || 'foto';
+    const type = row.mimeType || 'application/octet-stream';
+    const file = await readSafFile(uri, {
+      name,
+      type,
+      lastModified: Number(row.lastModified || 0),
+      size: Number(row.size ?? -1)
+    });
+    entries.push({ file, relativePath: name, safUri: row.canWrite ? uri : null });
+  }
+  return entries;
+}
+
 export async function readSafFile(uri, metadata = {}) {
   const bridge = getSafBridge();
   if (!bridge || typeof bridge.beginReadFile !== 'function' || typeof bridge.readFileChunk !== 'function' || typeof bridge.finishReadFile !== 'function') {
