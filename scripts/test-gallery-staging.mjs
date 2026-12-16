@@ -3,10 +3,21 @@ import { readFile } from 'node:fs/promises';
 import { pickNativeAndroidMedia } from '../src/js/platform/fileAccess.js';
 
 const nativePlugin = await readFile(new URL('../android-saf-bridge/PhotoChronosSAFPlugin.java', import.meta.url), 'utf8');
+const fileAccessSource = await readFile(new URL('../src/js/platform/fileAccess.js', import.meta.url), 'utf8');
+const appSource = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
 const pickMethod = nativePlugin.match(/public void pickMedia\(PluginCall call\) \{([\s\S]*?)\n    \}/)?.[1] || '';
 assert.match(pickMethod, /MediaStore\.ACTION_PICK_IMAGES/, 'Android 13+ deve abrir o Photo Picker do sistema');
 assert.doesNotMatch(pickMethod, /Intent\.ACTION_OPEN_DOCUMENT/, 'a seleção da galeria não deve abrir DocumentsUI');
 assert.match(pickMethod, /EXTRA_PICK_IMAGES_MAX/, 'o seletor nativo deve permitir seleção múltipla limitada');
+assert.match(pickMethod, /android\.provider\.extra\.REQUEST_LOCATION_METADATA_ACCESS/, 'o Photo Picker deve solicitar explicitamente os metadados de localização');
+const stageMethod = nativePlugin.match(/public void stageMediaToCache\(PluginCall call\) \{([\s\S]*?)\n    \}/)?.[1] || '';
+assert.match(stageMethod, /uriPath\.startsWith\("\/picker\/"\)/, 'URIs do Photo Picker devem ser reconhecidas antes do tratamento MediaStore comum');
+assert.match(stageMethod, /photo-picker-uri-location-metadata-requested/, 'a URI do Photo Picker deve ser lida diretamente após solicitar os metadados GPS');
+assert.match(stageMethod, /pickerLocationMetadataRequested/, 'o resultado deve diagnosticar a solicitação de metadados de localização');
+assert.match(fileAccessSource, /pickerLocationMetadataRequested: staged\.pickerLocationMetadataRequested/, 'o diagnóstico da solicitação GPS deve chegar ao log JavaScript');
+assert.match(appSource, /if \(source === 'gallery'\) \{[\s\S]*?stageGalleryFile\(/, 'somente o fluxo da galeria deve iniciar o cache temporário');
+assert.match(appSource, /addFiles\(\[\.\.\.\(e\.target\.files \|\| \[\]\)\], new Map\(\), \{ source: 'files' \}\)/, 'Escolher arquivo deve continuar sem cache temporário');
+assert.match(appSource, /addFiles\(files\.map\(file => \(\{ file, relativePath: file\.name \}\)\), new Map\(\), \{ source: 'folder' \}\)/, 'Escolher pasta deve continuar sem cache temporário');
 
 const original = new Uint8Array([0xff, 0xd8, 1, 2, 3, 4, 0xff, 0xd9]);
 const encode = bytes => Buffer.from(bytes).toString('base64');

@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.52';
-export const APP_BUILD = 52;
+export const APP_VERSION = '0.6.53';
+export const APP_BUILD = 53;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.53',
+    build: 53,
+    date: '2026-12-16',
+    changes: [
+      'Corrige a importação da galeria no APK: solicita explicitamente ao Photo Picker o compartilhamento dos metadados de localização e lê a URI selecionada diretamente para criar a cópia temporária, respeitando a decisão do usuário no seletor.',
+      'Registra se o compartilhamento de metadados GPS foi solicitado e o estado da permissão ACCESS_MEDIA_LOCATION; mantém a leitura GPS vinculada ao arquivo temporário e não altera os fluxos Escolher foto ou Escolher pasta.'
+    ]
+  },
   {
     version: '0.6.52',
     build: 52,

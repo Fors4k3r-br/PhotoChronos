@@ -124,6 +124,11 @@ public class PhotoChronosSAFPlugin extends Plugin {
             intent.setType("image/*");
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         }
+        // O Photo Picker redige GPS por padrão. Esta opção solicita que o
+        // sistema apresente/considere o compartilhamento dos metadados de
+        // localização com o app; a decisão final continua sendo do usuário.
+        // String literal mantém compatibilidade de compilação com SDKs antigos.
+        intent.putExtra("android.provider.extra.REQUEST_LOCATION_METADATA_ACCESS", true);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivityForResult(call, intent, "mediaPickerResult");
     }
@@ -230,7 +235,18 @@ public class PhotoChronosSAFPlugin extends Plugin {
             boolean mediaLocationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
                 || getPermissionState("mediaLocation") == PermissionState.GRANTED;
             String route = "provider-uri";
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
+            String uriPath = uri.getPath() != null ? uri.getPath() : "";
+            boolean photoPickerUri = uriPath.startsWith("/picker/")
+                || (uri.getAuthority() != null && uri.getAuthority().toLowerCase(java.util.Locale.ROOT).contains("photopicker"));
+            boolean pickerLocationMetadataRequested = photoPickerUri;
+            if (photoPickerUri) {
+                // A URI /picker/ já é a URI especial do Photo Picker. Não usar
+                // setRequireOriginal() nem MediaStore.getMediaUri() nela: o Android
+                // documenta que a localização só é compartilhada quando solicitada
+                // no Intent e permitida pelo usuário no próprio seletor.
+                route = "photo-picker-uri-location-metadata-requested";
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    && ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
                 if (MediaStore.AUTHORITY.equals(uri.getAuthority())) {
                     route = mediaLocationGranted ? "mediastore-require-original" : "mediastore-without-original-permission";
                     if (mediaLocationGranted) readUri = MediaStore.setRequireOriginal(uri);
@@ -242,8 +258,8 @@ public class PhotoChronosSAFPlugin extends Plugin {
                             if (mediaLocationGranted) readUri = MediaStore.setRequireOriginal(mediaUri);
                             else readUri = mediaUri;
                         }
-                    } catch (Exception ignored) {
-                        route = "provider-uri-conversion-unavailable";
+                    } catch (Exception conversionError) {
+                        route = "provider-uri-conversion-unavailable:" + conversionError.getClass().getSimpleName();
                     }
                 }
             }
@@ -270,7 +286,10 @@ public class PhotoChronosSAFPlugin extends Plugin {
             if (copied <= 0L) throw new IllegalStateException("A cópia temporária ficou vazia");
             String tempId = UUID.randomUUID().toString();
             synchronized (stagedMediaFiles) { stagedMediaFiles.put(tempId, target); }
-            android.util.Log.i("PhotoChronosStage", "Cópia temporária concluída: bytes=" + copied + ", route=" + route);
+            android.util.Log.i("PhotoChronosStage", "Cópia temporária concluída: bytes=" + copied
+                + ", route=" + route + ", mediaLocationPermission=" + mediaLocationGranted
+                + ", photoPickerUri=" + photoPickerUri
+                + ", pickerLocationMetadataRequested=" + pickerLocationMetadataRequested);
             JSObject ret = new JSObject();
             ret.put("tempId", tempId);
             ret.put("size", copied);
@@ -279,6 +298,9 @@ public class PhotoChronosSAFPlugin extends Plugin {
             ret.put("mimeType", mimeType != null ? mimeType : "application/octet-stream");
             ret.put("lastModified", target.lastModified());
             ret.put("readRoute", route);
+            ret.put("mediaLocationPermission", mediaLocationGranted);
+            ret.put("photoPickerUri", photoPickerUri);
+            ret.put("pickerLocationMetadataRequested", pickerLocationMetadataRequested);
             call.resolve(ret);
         } catch (Exception e) {
             if (target != null && target.exists()) target.delete();

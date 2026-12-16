@@ -196,7 +196,12 @@ export async function pickNativeAndroidMedia(beforeRead = null) {
       });
       if (file.size !== totalBytes) throw new Error(`A cópia transferida de ${name} não passou na validação de tamanho.`);
       console.info('[PhotoChronos][Galeria nativa] Cópia temporária validada', {
-        name, bytes: totalBytes, readRoute: staged.readRoute || null
+        name,
+        bytes: totalBytes,
+        readRoute: staged.readRoute || null,
+        photoPickerUri: staged.photoPickerUri ?? null,
+        pickerLocationMetadataRequested: staged.pickerLocationMetadataRequested ?? null,
+        mediaLocationPermission: staged.mediaLocationPermission ?? null
       });
     } finally {
       if (readSessionId) {
