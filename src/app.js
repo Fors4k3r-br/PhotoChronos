@@ -676,28 +676,73 @@ function renderThumbDiagnosticPanel() {
   const list = document.getElementById('thumbDiagnosticList');
   const summary = document.getElementById('thumbDiagnosticSummary');
   if (!panel || !list) return;
-  const records = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
+  const thumbRecords = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
+  const gpsRecords = window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || [];
+  const records = [
+    ...thumbRecords.map(record => ({ ...record, diagnosticType: 'miniatura' })),
+    ...gpsRecords.map(record => ({ ...record, diagnosticType: 'GPS/EXIF' }))
+  ].sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
   if (!records.length) return;
   panel.hidden = false;
-  const latest = records[records.length - 1];
-  if (summary) {
-    summary.textContent = `${records.length} registro(s) · ${latest.file || 'primeira foto'} · ${latest.stage}`;
-  }
+  if (summary) summary.textContent = `${gpsRecords.length} diagnóstico(s) GPS · ${thumbRecords.length} registro(s) de leitura/miniatura`;
   list.replaceChildren();
   records.forEach((record, index) => {
     const row = document.createElement('li');
-    const failed = /error|failure|not-connected|empty/.test(record.stage);
+    const failed = /error|failure|not-readable|read_failed|unknown|redacted/.test(`${record.stage || ''} ${record.gpsStatus || ''} ${record.originalGpsStatus || ''}`);
     const title = document.createElement('strong');
-    title.textContent = `${index + 1}. ${THUMB_DIAG_LABELS[record.stage] || record.stage}`;
+    title.textContent = `${index + 1}. ${record.diagnosticType === 'GPS/EXIF' ? 'GPS/EXIF · ' + (record.file || 'foto') : (THUMB_DIAG_LABELS[record.stage] || record.stage)}`;
     title.className = failed ? 'thumb-diag-failed' : 'thumb-diag-ok';
     const detail = document.createElement('small');
     const values = Object.entries(record)
-      .filter(([key]) => !['at', 'itemId', 'file', 'stage'].includes(key))
+      .filter(([key]) => !['at', 'itemId', 'file', 'stage', 'diagnosticType'].includes(key))
       .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
-    detail.textContent = values.join(' · ') || 'Sem detalhes adicionais';
+    detail.textContent = `${record.stage || record.diagnosticType} · ${values.join(' · ') || 'Sem detalhes adicionais'}`;
     row.append(title, detail);
     list.append(row);
   });
+}
+
+function recordGpsDiagnostic(item, details = {}) {
+  // Nunca incluir coordenadas ou conteúdo binário no relatório.
+  const record = {
+    at: new Date().toISOString(),
+    itemId: item?.id || null,
+    file: item?.file?.name || null,
+    fileSize: item?.file?.size ?? null,
+    mimeType: item?.file?.type || null,
+    source: item?.source || null,
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'web-pwa'),
+    stagedBackend: item?.stagedRef?.backend || null,
+    stagedSize: item?.stagedFile?.size ?? null,
+    userAgent: navigator.userAgent,
+    ...details
+  };
+  window.__PHOTOCHRONOS_GPS_DIAGNOSTICS ||= [];
+  window.__PHOTOCHRONOS_GPS_DIAGNOSTICS.push(record);
+  renderThumbDiagnosticPanel();
+}
+
+function exportPhotoChronosDiagnostic() {
+  const payload = {
+    app: 'PhotoChronos',
+    version: document.getElementById('appVersion')?.textContent || null,
+    exportedAt: new Date().toISOString(),
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'web-pwa'),
+    userAgent: navigator.userAgent,
+    note: 'Relatório sem coordenadas GPS e sem conteúdo das fotos.',
+    gps: window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || [],
+    fileAccess: window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || []
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `PhotoChronos_diagnostico_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  toast('Diagnóstico exportado. Envie o arquivo JSON para análise.', 'ok', 5000);
 }
 
 async function copyThumbDiagnostic() {
@@ -727,8 +772,8 @@ async function copyThumbDiagnostic() {
   }
 }
 
-const copyThumbDiagnosticButton = document.getElementById('copyThumbDiagnosticBtn');
-if (copyThumbDiagnosticButton) copyThumbDiagnosticButton.addEventListener('click', copyThumbDiagnostic);
+const exportDiagnosticButton = document.getElementById('exportPhotoChronosDiagnosticBtn');
+if (exportDiagnosticButton) exportDiagnosticButton.addEventListener('click', exportPhotoChronosDiagnostic);
 
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
@@ -1995,9 +2040,23 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
               hasLongitude: Array.isArray(item.gpsInfo.lon),
               hasAltitude: Array.isArray(item.gpsInfo.altitude)
             });
+            item.gpsDiagnosticRecorded = true;
+            recordGpsDiagnostic(item, {
+              stage: 'gps-read-complete', originalGpsStatus, originalGpsReason,
+              gpsStatus: item.gpsStatus, gpsReason: item.gpsInfo.reason || null,
+              metadataSource: item.stagedRef?.backend || 'original',
+              stagedSize: item.stagedFile?.size ?? null,
+              sizeMatches: item.stagedFile ? item.stagedFile.size === item.file.size : null,
+              gpsVersionPresent: Boolean(item.gpsInfo.version),
+              hasLatitude: Array.isArray(item.gpsInfo.lat),
+              hasLongitude: Array.isArray(item.gpsInfo.lon),
+              hasAltitude: Array.isArray(item.gpsInfo.altitude)
+            });
           } catch (gpsError) {
             item.gpsStatus = 'unknown';
             item.gpsInfo = { status: 'unknown', reason: gpsError.message };
+            item.gpsDiagnosticRecorded = true;
+            recordGpsDiagnostic(item, { stage: 'gps-read-error', gpsStatus: 'unknown', gpsReason: gpsError?.name || gpsError?.message || 'read-error' });
           }
         }
         const meta = await readPhotoMetadata(readableFile);
@@ -2012,6 +2071,26 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           }
         }
       } catch (err) {
+        if (isJpeg(item) && !item.gpsDiagnosticRecorded) {
+          let originalStatus = 'not_read';
+          let originalReason = null;
+          try {
+            const originalGps = await readJpegGps(item.file);
+            originalStatus = originalGps.status;
+            originalReason = originalGps.reason || null;
+          } catch (diagnosticReadError) {
+            originalStatus = 'read_failed';
+            originalReason = diagnosticReadError?.name || diagnosticReadError?.message || 'read-error';
+          }
+          recordGpsDiagnostic(item, {
+            stage: item.stagedRef ? 'metadata-read-failure' : (item.readBlocked ? 'staging-failure' : 'source-read-failure'),
+            originalGpsStatus: originalStatus, originalGpsReason: originalReason,
+            gpsStatus: 'not_read', gpsReason: err?.name || err?.message || 'metadata-read-error',
+            metadataSource: item.stagedRef?.backend || 'unavailable',
+            stagingRequired: Boolean(item.requiresStaging), readBlocked: Boolean(item.readBlocked)
+          });
+          item.gpsDiagnosticRecorded = true;
+        }
         if (isJpeg(item) && item.gpsStatus === 'not_checked' && !item.readBlocked) {
           try {
             item.gpsInfo = await readJpegGps(await resolveReadableSourceFile(item));

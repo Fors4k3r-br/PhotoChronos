@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.54';
-export const APP_BUILD = 54;
+export const APP_VERSION = '0.6.55';
+export const APP_BUILD = 55;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.55',
+    build: 55,
+    date: '2026-12-16',
+    changes: [
+      'Adiciona ao PWA um relatório técnico exportável com diagnóstico GPS/EXIF, origem da leitura, resultado do staging e falhas de acesso; não registra coordenadas nem conteúdo das fotos.',
+      'Mantém o diagnóstico e a exportação restritos à interface web, sem alterar código ou fluxos nativos do APK.'
+    ]
+  },
   {
     version: '0.6.54',
     build: 54,

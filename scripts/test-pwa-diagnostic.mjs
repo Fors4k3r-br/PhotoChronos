@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const app = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
+const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+const changelog = await readFile(new URL('../changelog.js', import.meta.url), 'utf8');
+
+assert.match(app, /function recordGpsDiagnostic\(/, 'O PWA deve registrar diagnósticos GPS.');
+assert.match(app, /function exportPhotoChronosDiagnostic\(/, 'O PWA deve exportar o relatório.');
+assert.match(app, /originalGpsStatus/, 'O relatório deve comparar a leitura original.');
+assert.match(app, /metadataSource/, 'O relatório deve identificar a origem lida.');
+assert.match(app, /staging-failure/, 'O relatório deve registrar falhas de staging.');
+assert.match(app, /hasLatitude: Array\.isArray/, 'Apenas a presença da latitude deve ser registrada.');
+assert.match(app, /hasLongitude: Array\.isArray/, 'Apenas a presença da longitude deve ser registrada.');
+assert.match(app, /Relatório sem coordenadas GPS/, 'O relatório deve declarar a exclusão de coordenadas.');
+assert.doesNotMatch(app, /latitude:\s*item\.gpsInfo\.lat|longitude:\s*item\.gpsInfo\.lon/, 'Não pode exportar coordenadas GPS.');
+assert.match(html, /exportPhotoChronosDiagnosticBtn/, 'A interface deve oferecer exportação do diagnóstico.');
+assert.match(html, /Não inclui coordenadas nem conteúdo das fotos/, 'A interface deve informar os limites de privacidade.');
+assert.match(changelog, /version: '0\.6\.55'[\s\S]*?build: 55/, 'A versão 0.6.55 deve estar registrada.');
+
+console.log('OK: relatório PWA exportável, comparação GPS original/staging, erros de leitura e exclusão de coordenadas.');
