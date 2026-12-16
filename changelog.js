@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.53';
-export const APP_BUILD = 53;
+export const APP_VERSION = '0.6.54';
+export const APP_BUILD = 54;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.54',
+    build: 54,
+    date: '2026-12-16',
+    changes: [
+      'No PWA, unifica o cache temporário OPFS/IndexedDB para Escolher arquivo, Escolher pasta e Escolher da galeria; miniaturas, EXIF, GPS e processamento passam a usar a cópia temporária validada.',
+      'Se a cópia temporária do PWA falhar ou ficar indisponível, o app não volta silenciosamente ao arquivo original. O fluxo nativo do APK permanece preservado.'
+    ]
+  },
   {
     version: '0.6.53',
     build: 53,

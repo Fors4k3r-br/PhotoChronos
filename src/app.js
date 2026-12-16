@@ -569,10 +569,10 @@ function extractDateFromFilename(filename) {
 }
 
 /* ============================================================
-   Acesso ao arquivo de origem (disco privado apenas para galeria)
+   Acesso à fonte canônica temporária no PWA
    ============================================================ */
 async function resolveReadableSourceFile(item) {
-  if (item.source === 'gallery' && item.stagedRef) {
+  if (item.stagedRef) {
     const staged = await readStagedGalleryFile(item.stagedRef, {
       name: item.file.name,
       type: item.file.type,
@@ -580,6 +580,9 @@ async function resolveReadableSourceFile(item) {
       size: item.file.size
     });
     if (staged && staged.size === item.file.size) return staged;
+    if (item.requiresStaging) throw new Error(`A cópia temporária de ${item.file.name} está indisponível ou incompleta.`);
+  } else if (item.requiresStaging) {
+    throw new Error(`O arquivo ${item.file.name} não possui cópia temporária validada.`);
   }
 
   try {
@@ -787,7 +790,7 @@ function createLazyThumbImage(item, altText = '') {
       readyState: img.readyState, connected: img.isConnected,
       triedStagedFallback
     });
-    if (!triedStagedFallback && item.source === 'gallery' && item.stagedRef) {
+    if (!triedStagedFallback && item.stagedRef) {
       triedStagedFallback = true;
       if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-start');
       readStagedGalleryFile(item.stagedRef, {
@@ -848,7 +851,7 @@ function createLazyThumbImage(item, altText = '') {
       return;
     }
     if (item.thumbnailUrl) img.src = item.thumbnailUrl;
-    else applyFile(item.file);
+    else applyFile(item.stagedFile || item.file);
   });
   return img;
 }
@@ -1807,6 +1810,8 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       file,
       source,
       stagedRef: null,
+      stagedFile: null,
+      requiresStaging: !isNativeAndroid,
       format,
       relativePath,
       selected: false,
@@ -1825,10 +1830,12 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     return;
   }
 
-  // Inicia o staging de todas as imagens da galeria imediatamente, antes de
-  // qualquer espera de permissão ou outra operação assíncrona do fluxo.
+  // No PWA, todas as origens usam a mesma cópia temporária validada.
+  // No APK, preserva-se exatamente a regra anterior: staging JS apenas na galeria.
+  const shouldStageFiles = !isNativeAndroid || source === 'gallery';
   const immediateStagingPromises = new Map();
-  if (source === 'gallery') {
+  const startStagingImmediately = isNativeAndroid && source === 'gallery';
+  if (startStagingImmediately) {
     for (let i = 0; i < candidateItems.length; i++) {
       const item = candidateItems[i];
       if (i < 3) recordThumbDiagnostic(item, 'staging-start', {
@@ -1876,8 +1883,9 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     // As miniaturas são iniciadas após o staging e depois que seus elementos
     // estiverem conectados ao DOM, evitando corrida no primeiro JPG da galeria.
 
-    // Grava em disco privado apenas fotos vindas da galeria (evita perda após segundo plano sem estourar RAM)
-    if (source === 'gallery') {
+    // No PWA, arquivos, pastas e galeria são lidos a partir da cópia temporária.
+    // O fluxo nativo do APK permanece inalterado.
+    if (shouldStageFiles) {
       for (let i = 0; i < candidateItems.length; i++) {
         if (loadCancelRequested) {
           wasCancelled = true;
@@ -1886,7 +1894,14 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         const item = candidateItems[i];
         loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
-          item.stagedRef = await immediateStagingPromises.get(item.id);
+          const stagingPromise = immediateStagingPromises.get(item.id) || stageGalleryFile(item.id, item.file);
+          item.stagedRef = await stagingPromise;
+          if (item.requiresStaging) {
+            item.stagedFile = await readStagedGalleryFile(item.stagedRef, {
+              name: item.file.name, type: item.file.type, lastModified: item.file.lastModified, size: item.file.size
+            });
+            if (!item.stagedFile || item.stagedFile.size !== item.file.size) throw new Error('A cópia temporária não passou na validação de leitura.');
+          }
           if (i < 3) recordThumbDiagnostic(item, 'staging-success', {
             backend: item.stagedRef?.backend || null,
             writeMode: item.stagedRef?.writeMode || null,
@@ -1897,11 +1912,11 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             errorName: stageErr?.name || null,
             errorMessage: stageErr?.message || String(stageErr)
           });
-          if (stageErr?.name === 'NotReadableError' || /NotReadableError/i.test(stageErr?.message || '')) {
+          if (item.requiresStaging || stageErr?.name === 'NotReadableError' || /NotReadableError/i.test(stageErr?.message || '')) {
             item.readBlocked = true;
-            item.metadataError = `O Android não permitiu ler este arquivo (${item.file.name}). Use “Escolher fotos” ou “Escolher pasta”.`;
+            item.metadataError = `O navegador não permitiu criar uma cópia temporária legível (${item.file.name}).`;
           } else {
-            item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
+            item.metadataError = `Falha ao criar/validar a cópia temporária (${item.file.name}): ${stageErr.message}`;
           }
         }
         if (loadCancelRequested) {
@@ -1930,7 +1945,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       updateChrome();
     }
 
-    const baseFraction = source === 'gallery' ? 0.4 : 0;
+    const baseFraction = shouldStageFiles ? 0.4 : 0;
     const spanFraction = 1 - baseFraction;
 
     for (let n = 0; n < addedItems.length; n++) {
@@ -1945,6 +1960,18 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         const readableFile = await resolveReadableSourceFile(item);
         if (isJpeg(item)) {
           try {
+            let originalGpsStatus = 'not_compared';
+            let originalGpsReason = null;
+            if (item.requiresStaging) {
+              try {
+                const originalGps = await readJpegGps(item.file);
+                originalGpsStatus = originalGps.status;
+                originalGpsReason = originalGps.reason || null;
+              } catch (originalGpsError) {
+                originalGpsStatus = 'read_failed';
+                originalGpsReason = originalGpsError?.name || originalGpsError?.message || 'read-error';
+              }
+            }
             item.gpsInfo = await readJpegGps(readableFile);
             item.gpsStatus = item.gpsInfo.status;
             console.info('[PhotoChronos][GPS] Diagnóstico da leitura:', {
@@ -1952,6 +1979,11 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
               file: item.file.name,
               fileSize: item.file.size,
               source: item.source,
+              originalGpsStatus,
+              originalGpsReason,
+              metadataSource: item.stagedRef ? item.stagedRef.backend : 'original',
+              stagedSize: item.stagedFile?.size ?? null,
+              stagedBackend: item.stagedRef?.backend || null,
               uriScheme: item.safUri ? (() => { try { return new URL(item.safUri).protocol; } catch { return 'uri-desconhecida'; } })() : item.handle ? 'file-system-handle' : 'file-picker',
               uriAuthority: item.safUri ? (() => { try { return new URL(item.safUri).host; } catch { return 'desconhecida'; } })() : null,
               gpsStatus: item.gpsStatus,
