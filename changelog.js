@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.47';
-export const APP_BUILD = 47;
+export const APP_VERSION = '0.6.48';
+export const APP_BUILD = 48;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.48',
+    build: 48,
+    date: '2026-12-16',
+    changes: [
+      'Aprofunda o diagnóstico da miniatura da galeria: separa leitura File.arrayBuffer/FileReader, gravação direta e por bytes no OPFS, conferência de tamanho e fallback IndexedDB.',
+      'Registra duração, bytes lidos, disponibilidade das APIs e erros de cada etapa, incluindo recuperação e leitura da cópia temporária; não registra conteúdo das fotos nem dados GPS.'
+    ]
+  },
   {
     version: '0.6.47',
     build: 47,

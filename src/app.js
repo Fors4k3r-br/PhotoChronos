@@ -602,6 +602,7 @@ function recordThumbDiagnostic(item, stage, details = {}) {
   const record = {
     at: new Date().toISOString(),
     itemId: item?.id || null,
+    selectionIndex: item ? state.entries.findIndex(entry => entry.kind === 'photo' && entry.id === item.id) : null,
     file: item?.file?.name || null,
     size: item?.file?.size ?? null,
     type: item?.file?.type || null,
@@ -631,7 +632,34 @@ const THUMB_DIAG_LABELS = {
   'staged-fallback-read': 'Cópia temporária recuperada',
   'staging-start': 'Iniciada gravação temporária',
   'staging-success': 'Gravação temporária concluída',
-  'staging-failure': 'Falha na gravação temporária'
+  'staging-failure': 'Falha na gravação temporária',
+  'staging-capabilities': 'Capacidades de leitura disponíveis',
+  'opfs-directory': 'Disponibilidade do diretório OPFS',
+  'opfs-file-write-start': 'Início da gravação direta no OPFS',
+  'opfs-file-write-complete': 'Gravação direta concluída',
+  'opfs-file-write-failure': 'Falha na gravação direta',
+  'opfs-file-verify': 'Conferência da gravação direta',
+  'opfs-partial-cleanup-success': 'Limpeza da gravação parcial concluída',
+  'opfs-partial-cleanup-failure': 'Falha ao limpar gravação parcial',
+  'arraybuffer-start': 'Início da leitura por arrayBuffer',
+  'arraybuffer-success': 'Leitura por arrayBuffer concluída',
+  'arraybuffer-failure': 'Falha na leitura por arrayBuffer',
+  'filereader-start': 'Início da leitura por FileReader',
+  'filereader-success': 'Leitura por FileReader concluída',
+  'filereader-failure': 'Falha na leitura por FileReader',
+  'opfs-bytes-write-start': 'Início da gravação de bytes no OPFS',
+  'opfs-bytes-write-complete': 'Gravação de bytes no OPFS concluída',
+  'opfs-bytes-write-failure': 'Falha na gravação de bytes no OPFS',
+  'opfs-bytes-verify': 'Conferência dos bytes no OPFS',
+  'idb-write-start': 'Início da gravação no IndexedDB',
+  'idb-write-complete': 'Gravação no IndexedDB concluída',
+  'staging-complete': 'Staging finalizado',
+  'staging-terminal-failure': 'Falha definitiva no staging',
+  'staged-read-start': 'Início da recuperação temporária',
+  'staged-opfs-read': 'Leitura da cópia OPFS',
+  'staged-idb-read': 'Leitura da cópia IndexedDB',
+  'staged-idb-missing': 'Cópia ausente no IndexedDB',
+  'staged-fallback-failure': 'Falha na recuperação da cópia temporária'
 };
 
 function renderThumbDiagnosticPanel() {
@@ -695,13 +723,18 @@ if (copyThumbDiagnosticButton) copyThumbDiagnosticButton.addEventListener('click
 
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
-  const isFirstGalleryPhoto = item.source === 'gallery' && state.entries.findIndex(entry => entry.kind === 'photo' && entry.id === item.id) === 0;
-  if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'element-created', {
+  const galleryPhotoIndex = item.source === 'gallery' ? state.entries.findIndex(entry => entry.kind === 'photo' && entry.id === item.id) : -1;
+  // Instrumenta as três primeiras fotos para capturar também falhas que só aparecem no segundo item.
+  const isDiagnosticGalleryPhoto = galleryPhotoIndex >= 0 && galleryPhotoIndex < 3;
+  if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'element-created', {
     previewable: browserPreviewable.has(item.format), format: item.format,
+    fileLastModified: item.file?.lastModified ?? null,
+    fileConstructor: item.file?.constructor?.name || null,
+    fileIsBlob: item.file instanceof Blob,
     userAgent: navigator.userAgent, isAndroid, isNativeAndroid
   });
   img.addEventListener('load', () => {
-    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'image-load', {
+    if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'image-load', {
       naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight,
       complete: img.complete, currentSrc: img.currentSrc || null
     });
@@ -715,23 +748,23 @@ function createLazyThumbImage(item, altText = '') {
 
   const applyFile = file => {
     if (!file) {
-      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'apply-file-empty');
+      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'apply-file-empty');
       return;
     }
     if (!item.thumbnailUrl) {
       item.thumbnailUrl = URL.createObjectURL(file);
       item.thumbnailFile = file;
-      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'object-url-created', {
+      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'object-url-created', {
         fileSize: file.size, fileType: file.type || null,
         urlCreated: Boolean(item.thumbnailUrl)
       });
     }
     img.src = item.thumbnailUrl;
-    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'src-assigned', {
+    if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'src-assigned', {
       connected: img.isConnected, loading: img.loading,
       fileSize: file.size, srcSet: Boolean(img.src)
     });
-    if (isFirstGalleryPhoto && typeof img.decode === 'function') {
+    if (isDiagnosticGalleryPhoto && typeof img.decode === 'function') {
       img.decode().then(() => recordThumbDiagnostic(item, 'decode-success', {
         naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight
       })).catch(error => recordThumbDiagnostic(item, 'decode-failure', {
@@ -742,28 +775,30 @@ function createLazyThumbImage(item, altText = '') {
 
   let triedStagedFallback = false;
   img.onerror = () => {
-    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'image-error', {
+    if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'image-error', {
       complete: img.complete, naturalWidth: img.naturalWidth,
       naturalHeight: img.naturalHeight, currentSrc: img.currentSrc || null,
+      readyState: img.readyState, connected: img.isConnected,
       triedStagedFallback
     });
     if (!triedStagedFallback && item.source === 'gallery' && item.stagedRef) {
       triedStagedFallback = true;
-      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-start');
+      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-start');
       readStagedGalleryFile(item.stagedRef, {
         name: item.file.name,
         type: item.file.type,
         lastModified: item.file.lastModified,
         size: item.file.size
-      }).then(staged => {
+      }, (stage, details) => recordThumbDiagnostic(item, stage, details)).then(staged => {
         if (staged && staged.size === item.file.size) {
-          if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-read', { stagedSize: staged.size, stagedType: staged.type || null });
+          if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-read', { stagedSize: staged.size, stagedType: staged.type || null });
           releaseThumbnail(item);
           applyFile(staged);
           return;
         }
         throw new Error('Cópia temporária indisponível');
-      }).catch(() => {
+      }).catch(error => {
+        if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-failure', { errorName: error?.name || null, errorMessage: error?.message || String(error) });
         const box = img.parentElement;
         img.remove();
         if (box && !$('.no-preview', box)) {
@@ -789,10 +824,10 @@ function createLazyThumbImage(item, altText = '') {
   // Isso evita a corrida observada no primeiro JPG da galeria no WebView.
   requestAnimationFrame(() => {
     if (!img.isConnected) {
-      if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'raf-not-connected');
+      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'raf-not-connected');
       return;
     }
-    if (isFirstGalleryPhoto) recordThumbDiagnostic(item, 'raf-connected', {
+    if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'raf-connected', {
       loading: img.loading, parentTag: img.parentElement?.tagName || null
     });
     if (item.thumbnailUrl) img.src = item.thumbnailUrl;
@@ -1802,11 +1837,11 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         const item = candidateItems[i];
         loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
-          if (i === 0) recordThumbDiagnostic(item, 'staging-start', { size: item.file.size, type: item.file.type || null });
-          item.stagedRef = await stageGalleryFile(item.id, item.file);
-          if (i === 0) recordThumbDiagnostic(item, 'staging-success', { backend: item.stagedRef?.backend || null, writeMode: item.stagedRef?.writeMode || null, fallbackReason: item.stagedRef?.fallbackReason || null });
+          if (i < 3) recordThumbDiagnostic(item, 'staging-start', { size: item.file.size, type: item.file.type || null });
+          item.stagedRef = await stageGalleryFile(item.id, item.file, i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined);
+          if (i < 3) recordThumbDiagnostic(item, 'staging-success', { backend: item.stagedRef?.backend || null, writeMode: item.stagedRef?.writeMode || null, fallbackReason: item.stagedRef?.fallbackReason || null });
         } catch (stageErr) {
-          if (i === 0) recordThumbDiagnostic(item, 'staging-failure', { errorName: stageErr?.name || null, errorMessage: stageErr?.message || String(stageErr) });
+          if (i < 3) recordThumbDiagnostic(item, 'staging-failure', { errorName: stageErr?.name || null, errorMessage: stageErr?.message || String(stageErr) });
           item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
         }
         if (loadCancelRequested) {
