@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.46';
-export const APP_BUILD = 46;
+export const APP_VERSION = '0.6.47';
+export const APP_BUILD = 47;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.47',
+    build: 47,
+    date: '2026-12-16',
+    changes: [
+      'Torna o staging da galeria mais resiliente no Android: se a gravação direta de File no OPFS falhar, tenta leitura explícita por arrayBuffer/FileReader e gravação alternativa no OPFS ou IndexedDB.',
+      'Registra o backend, modo de gravação e motivo do fallback para diagnosticar a primeira miniatura sem alterar GPS, CSV nativo ou AdMob Free.'
+    ]
+  },
+
   {
     version: '0.6.46',
     build: 46,

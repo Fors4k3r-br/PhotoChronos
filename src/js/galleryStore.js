@@ -30,22 +30,83 @@ async function getOpfsDir() {
   }
 }
 
+async function readFileBytes(file) {
+  try {
+    return await file.arrayBuffer();
+  } catch (arrayBufferError) {
+    // Alguns provedores do seletor Android falham ao transmitir File diretamente.
+    // FileReader força uma leitura explícita e serve como segunda tentativa.
+    try {
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error || new Error('Falha ao ler o arquivo com FileReader.'));
+        reader.onabort = () => reject(new Error('Leitura do arquivo cancelada.'));
+        reader.readAsArrayBuffer(file);
+      });
+    } catch (fileReaderError) {
+      const error = new Error(`Não foi possível ler o arquivo (${arrayBufferError?.name || 'arrayBuffer'}; ${fileReaderError?.name || 'FileReader'}).`);
+      error.name = fileReaderError?.name || arrayBufferError?.name || 'NotReadableError';
+      error.cause = fileReaderError;
+      throw error;
+    }
+  }
+}
+
 export async function stageGalleryFile(id, file) {
   const dir = await getOpfsDir();
+  let bytes = null;
+  let opfsError = null;
+
   if (dir) {
-    const handle = await dir.getFileHandle(id, { create: true });
-    const writable = await handle.createWritable();
-    await writable.write(file);
-    await writable.close();
-    const stored = await handle.getFile();
-    if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
-    return { backend: 'opfs', key: id };
+    try {
+      const handle = await dir.getFileHandle(id, { create: true });
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(file);
+        await writable.close();
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
+      }
+      const stored = await handle.getFile();
+      if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
+      return { backend: 'opfs', key: id, writeMode: 'file-stream' };
+    } catch (error) {
+      opfsError = error;
+      try { await dir.removeEntry(id); } catch {}
+    }
+
+    // Fallback: materializa os bytes antes de gravar no OPFS. Isso evita depender
+    // do caminho de streaming de File que pode falhar em alguns provedores Android.
+    try {
+      bytes = await readFileBytes(file);
+      const handle = await dir.getFileHandle(id, { create: true });
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(bytes);
+        await writable.close();
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
+      }
+      const stored = await handle.getFile();
+      if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
+      return {
+        backend: 'opfs', key: id, writeMode: 'array-buffer-fallback',
+        fallbackReason: opfsError?.name || 'OPFS file-stream failed'
+      };
+    } catch (bufferWriteError) {
+      try { await dir.removeEntry(id); } catch {}
+      // Se a leitura dos bytes funcionou, ainda podemos persistir no IndexedDB.
+      if (!bytes) opfsError = bufferWriteError;
+    }
   }
 
   // Fallback em IndexedDB (armazena Blob em disco sem manter ArrayBuffer na RAM)
+  if (!bytes) bytes = await readFileBytes(file);
+  const blob = new Blob([bytes], { type: file.type || 'application/octet-stream' });
   const db = await openFallbackDb();
-  const buf = await file.arrayBuffer();
-  const blob = new Blob([buf], { type: file.type || 'application/octet-stream' });
   await new Promise((resolve, reject) => {
     const tx = db.transaction(IDB_STORE, 'readwrite');
     tx.objectStore(IDB_STORE).put(
@@ -54,9 +115,13 @@ export async function stageGalleryFile(id, file) {
     );
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Gravação temporária cancelada.'));
   });
   if (blob.size !== file.size) throw new Error(`Cópia temporária incompleta (${blob.size} de ${file.size} bytes).`);
-  return { backend: 'idb', key: id };
+  return {
+    backend: 'idb', key: id, writeMode: 'array-buffer-fallback',
+    fallbackReason: opfsError?.name || null
+  };
 }
 
 export async function readStagedGalleryFile(stagedRef, fallbackMeta) {

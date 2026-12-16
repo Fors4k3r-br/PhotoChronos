@@ -1804,7 +1804,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         try {
           if (i === 0) recordThumbDiagnostic(item, 'staging-start', { size: item.file.size, type: item.file.type || null });
           item.stagedRef = await stageGalleryFile(item.id, item.file);
-          if (i === 0) recordThumbDiagnostic(item, 'staging-success', { backend: item.stagedRef?.backend || null });
+          if (i === 0) recordThumbDiagnostic(item, 'staging-success', { backend: item.stagedRef?.backend || null, writeMode: item.stagedRef?.writeMode || null, fallbackReason: item.stagedRef?.fallbackReason || null });
         } catch (stageErr) {
           if (i === 0) recordThumbDiagnostic(item, 'staging-failure', { errorName: stageErr?.name || null, errorMessage: stageErr?.message || String(stageErr) });
           item.metadataError = `Falha ao ler o arquivo de origem (${item.file.name}): ${stageErr.message}`;
