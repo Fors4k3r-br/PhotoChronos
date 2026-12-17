@@ -33,7 +33,7 @@ import { readJpegGps } from './js/metadata/jpegExif.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
-import { sanitizeDiagnosticData, makeDiagnosticPhotoPath } from './js/diagnostics/diagnosticExport.js';
+import { sanitizeDiagnosticData, makeDiagnosticPhotoPath, buildDiagnosticAttachmentRequests } from './js/diagnostics/diagnosticExport.js';
 import { createZipBlob } from './js/zip.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
@@ -797,13 +797,13 @@ async function exportPhotoChronosDiagnostic() {
   const diagnosticSummary = summarizeDiagnostics(allRecords);
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   // Fotos associadas a erros (vermelho) ou avisos (laranja) podem ser anexadas.
-  const attachableRecords = allRecords.filter(record => ['error', 'attention'].includes(classifyDiagnosticSeverity(record)));
-  const attachableItemIds = [...new Set(attachableRecords.map(record => record.itemId || record.id).filter(Boolean))];
+  // Uma solicitação por foto distinta; todas as ocorrências ficam relacionadas no manifesto.
+  const attachmentRequests = buildDiagnosticAttachmentRequests(allRecords, classifyDiagnosticSeverity);
   let includeOriginals = false;
 
-  if (attachableItemIds.length) {
+  if (attachmentRequests.length) {
     includeOriginals = window.confirm(
-      `O diagnóstico contém ${attachableItemIds.length} foto(s) associada(s) a erro(s) ou aviso(s).\n\n` +
+      `O diagnóstico contém ${allRecords.filter(record => ['error', 'attention'].includes(classifyDiagnosticSeverity(record))).length} ocorrência(s) de erro/aviso em ${attachmentRequests.length} foto(s) distinta(s). Cada foto será anexada uma única vez.\n\n` +
       'Deseja incluir as fotos originais no arquivo ZIP?\n\n' +
       'Atenção: as fotos podem conter localização GPS, data, horário e outros metadados pessoais. ' +
       'Os arquivos originais serão incluídos sem alteração. Compartilhe o ZIP somente se estiver de acordo.'
@@ -813,7 +813,8 @@ async function exportPhotoChronosDiagnostic() {
   const attachmentEntries = [];
   const attachmentManifest = [];
   if (includeOriginals) {
-    for (const itemId of attachableItemIds) {
+    for (const request of attachmentRequests) {
+      const { itemId, occurrences } = request;
       const item = state.items.find(candidate => candidate.id === itemId);
       let accessError = null;
       const candidates = [];
@@ -855,12 +856,13 @@ async function exportPhotoChronosDiagnostic() {
       if (attachmentBlob) {
         const path = makeDiagnosticPhotoPath(attachmentName, itemId);
         attachmentEntries.push({ path, file: attachmentBlob });
-        attachmentManifest.push({ itemId, file: path, size: attachmentBlob.size, included: true, source: attachmentSource });
+        attachmentManifest.push({
+          itemId, occurrences, file: path, size: attachmentBlob.size,
+          included: true, source: attachmentSource
+        });
       } else {
         attachmentManifest.push({
-          itemId,
-          file: item?.file?.name || null,
-          included: false,
+          itemId, occurrences, file: item?.file?.name || null, included: false,
           reason: accessError || 'Arquivo original e cópia temporária indisponíveis nesta sessão.'
         });
       }
@@ -868,7 +870,7 @@ async function exportPhotoChronosDiagnostic() {
   }
 
   const payload = buildPhotoChronosDiagnosticPayload(
-    allRecords, attachmentManifest, attachableItemIds.length ? (includeOriginals ? 'granted' : 'declined') : 'not-requested'
+    allRecords, attachmentManifest, attachmentRequests.length ? (includeOriginals ? 'granted' : 'declined') : 'not-requested'
   );
   const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
 
@@ -1046,16 +1048,14 @@ function createLazyThumbImage(item, altText = '') {
     if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'raf-connected', {
       loading: img.loading, parentTag: img.parentElement?.tagName || null
     });
-    if (item.readBlocked) {
-      const box = img.parentElement;
-      img.remove();
-      if (box && !$('.no-preview', box)) {
-        const none = document.createElement('div');
-        none.className = 'no-preview';
-        none.textContent = 'Arquivo sem acesso. Use “Escolher fotos” ou “Escolher pasta”.';
-        box.append(none);
-      }
-      return;
+    // Mesmo quando a leitura binária (arrayBuffer/FileReader) falha no PWA,
+    // tentamos a prévia nativa do navegador diretamente do File selecionado.
+    // Alguns provedores Android permitem decodificar a imagem via blob URL,
+    // embora bloqueiem a leitura dos bytes para EXIF/staging.
+    if (item.readBlocked && isDiagnosticGalleryPhoto) {
+      recordThumbDiagnostic(item, 'preview-original-after-read-block', {
+        fileSize: item.file?.size ?? null, fileType: item.file?.type || null
+      });
     }
     if (item.thumbnailUrl) img.src = item.thumbnailUrl;
     else applyFile(item.stagedFile || item.file);

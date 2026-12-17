@@ -1,7 +1,24 @@
-export const APP_VERSION = '0.6.60';
-export const APP_BUILD = 60;
+export const APP_VERSION = '0.6.62';
+export const APP_BUILD = 62;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.62',
+    build: 62,
+    date: '2026-12-17',
+    changes: [
+      'No diagnóstico, anexa cada foto distinta uma única vez e relaciona no manifesto todas as ocorrências de erro/aviso associadas a ela.',
+      'No PWA, se a leitura binária do arquivo da galeria falhar, ainda tenta gerar a miniatura diretamente do arquivo selecionado pelo navegador.'
+    ]
+  },
+  {
+    version: '0.6.61',
+    build: 61,
+    date: '2026-12-17',
+    changes: [
+      'No PWA, se a leitura binária do arquivo da galeria falhar, ainda tenta gerar a miniatura diretamente do arquivo selecionado pelo navegador.'
+    ]
+  },
   {
     version: '0.6.60',
     build: 60,

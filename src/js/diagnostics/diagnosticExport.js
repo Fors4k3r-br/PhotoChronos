@@ -18,3 +18,20 @@ export function makeDiagnosticPhotoPath(filename, itemId = '') {
   const suffix = String(itemId || '').replace(/[^a-z0-9_-]/gi, '').slice(0, 12);
   return `fotos_originais/${suffix ? `${suffix}_` : ''}${base || 'foto'}`;
 }
+
+/** Agrupa todas as ocorrências de erro/aviso por foto, para anexar cada foto distinta apenas uma vez. */
+export function buildDiagnosticAttachmentRequests(records = [], classifySeverity = () => 'info') {
+  const byItem = new Map();
+  records.forEach((record, index) => {
+    const itemId = record?.itemId || record?.id || null;
+    if (!itemId || !['error', 'attention'].includes(classifySeverity(record))) return;
+    if (!byItem.has(itemId)) byItem.set(itemId, { itemId, occurrences: [] });
+    byItem.get(itemId).occurrences.push({
+      occurrence: index + 1,
+      severity: classifySeverity(record),
+      module: record.module || null,
+      stage: record.stage || null
+    });
+  });
+  return [...byItem.values()];
+}

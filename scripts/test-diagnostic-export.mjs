@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { makeDiagnosticPhotoPath, sanitizeDiagnosticData } from '../src/js/diagnostics/diagnosticExport.js';
+import { makeDiagnosticPhotoPath, sanitizeDiagnosticData, buildDiagnosticAttachmentRequests } from '../src/js/diagnostics/diagnosticExport.js';
+import { classifyDiagnosticSeverity } from '../src/js/diagnostics/diagnosticCore.js';
 
 const input = {
   stage: 'gps-read-complete',
@@ -21,7 +22,16 @@ assert.equal('altitude' in safe, false);
 assert.deepEqual(safe.nested, { safe: 'preserved' });
 assert.equal(makeDiagnosticPhotoPath('../../foto original.jpg', 'abc-123'), 'fotos_originais/abc-123_foto original.jpg');
 assert.equal(makeDiagnosticPhotoPath('C:\\private\\foto.jpg', 'x/y'), 'fotos_originais/xy_foto.jpg');
-console.log('OK: sanitização de coordenadas GPS e caminhos seguros/únicos para anexos.');
+const repeatedPhotoRequests = buildDiagnosticAttachmentRequests([
+  { itemId: 'foto-1', severity: 'error', module: 'file-access', stage: 'staging-failure' },
+  { itemId: 'foto-1', severity: 'attention', module: 'metadata.gps', stage: 'gps-incomplete' },
+  { itemId: 'foto-2', severity: 'info', module: 'file-access' }
+], classifyDiagnosticSeverity);
+assert.equal(repeatedPhotoRequests.length, 1, 'deve gerar apenas uma solicitação por foto distinta');
+assert.equal(repeatedPhotoRequests[0].itemId, 'foto-1');
+assert.equal(repeatedPhotoRequests[0].occurrences.length, 2, 'todas as ocorrências devem permanecer relacionadas à foto');
+assert.deepEqual(repeatedPhotoRequests[0].occurrences.map(entry => entry.occurrence), [1, 2]);
+console.log('OK: sanitização GPS, caminhos seguros e um único anexo por foto, preservando todas as ocorrências no manifesto.');
 
 const { createZipBlob } = await import('../src/js/zip.js');
 const archive = await createZipBlob([
