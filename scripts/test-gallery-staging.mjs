@@ -16,7 +16,7 @@ assert.match(stageMethod, /photo-picker-uri-location-metadata-requested/, 'a URI
 assert.match(stageMethod, /pickerLocationMetadataRequested/, 'o resultado deve diagnosticar a solicitação de metadados de localização');
 assert.match(fileAccessSource, /pickerLocationMetadataRequested: staged\.pickerLocationMetadataRequested/, 'o diagnóstico da solicitação GPS deve chegar ao log JavaScript');
 assert.match(appSource, /const shouldStageFiles = !isNativeAndroid \|\| source === 'gallery'/, 'todas as origens do PWA devem usar staging, preservando a regra anterior da galeria nativa');
-assert.match(appSource, /const startStagingImmediately = \(!isNativeAndroid && !isPwaGalleryImport\) \|\| \(isNativeAndroid && source === 'gallery'\)/, 'o PWA (fora da Galeria) deve iniciar a captura imediatamente e a galeria nativa deve preservar seu fluxo');
+assert.match(appSource, /const stagingPromise = isPwaGalleryImport\s*\?\s*\(captureChain = captureChain\.then\(runStage, runStage\)\)\s*:\s*runStage\(\);/, 'o PWA deve iniciar a captura imediatamente em cadeia sequencial na galeria e a galeria nativa deve preservar seu fluxo');
 assert.match(appSource, /captureBeforeStorage: !isNativeAndroid/, 'somente PWA deve capturar bytes antes das operações assíncronas de armazenamento');
 assert.match(appSource, /if \(shouldStageFiles\) \{[\s\S]*?stageGalleryFile\(/, 'o staging deve ser iniciado para as origens abrangidas');
 assert.match(appSource, /requiresStaging: !isNativeAndroid/, 'somente itens do PWA exigem cópia temporária como fonte obrigatória');
