@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.64';
-export const APP_BUILD = 64;
+export const APP_VERSION = '0.6.65';
+export const APP_BUILD = 65;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.65',
+    build: 65,
+    date: '2026-12-17',
+    changes: [
+      'No PWA Android, inicia a primeira captura de bytes imediatamente no evento de seleção e serializa as leituras seguintes.',
+      'Adiciona fallback por ReadableStream, registra stagedBackend e impede prévia pelo File original quando a leitura foi bloqueada.'
+    ]
+  },
   {
     version: '0.6.64',
     build: 64,

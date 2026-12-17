@@ -3,12 +3,14 @@ const IDB_NAME = 'photochronos-gallery-staging-db';
 const IDB_STORE = 'files';
 
 let idbPromise = null;
-let pwaCaptureQueue = Promise.resolve();
+let pwaCaptureQueue = null;
 
-// Serializa somente a leitura inicial dos File do Photo Picker no PWA.
-// A próxima captura começa quando a anterior já está materializada em RAM.
+// A primeira leitura começa no próprio tick do change; as seguintes entram
+// em fila e só começam depois que os bytes anteriores estiverem em memória.
 function captureFileBytesQueued(file, onDiagnostic) {
-  const capture = pwaCaptureQueue.then(() => readFileBytes(file, onDiagnostic));
+  const capture = pwaCaptureQueue
+    ? pwaCaptureQueue.then(() => readFileBytes(file, onDiagnostic))
+    : readFileBytes(file, onDiagnostic);
   pwaCaptureQueue = capture.then(() => undefined, () => undefined);
   return capture;
 }
@@ -49,44 +51,62 @@ function elapsed(start) {
 
 async function readFileBytes(file, onDiagnostic) {
   const started = performance.now();
+  let arrayBufferError = null;
   emitDiagnostic(onDiagnostic, 'arraybuffer-start', { fileSize: file.size });
   try {
     const bytes = await file.arrayBuffer();
-    emitDiagnostic(onDiagnostic, 'arraybuffer-success', {
-      durationMs: elapsed(started), bytesRead: bytes.byteLength,
-      sizeMatches: bytes.byteLength === file.size
-    });
+    if (bytes.byteLength !== file.size) throw new Error(`Leitura incompleta (${bytes.byteLength}/${file.size}).`);
+    emitDiagnostic(onDiagnostic, 'arraybuffer-success', { durationMs: elapsed(started), bytesRead: bytes.byteLength, sizeMatches: true, stagedBackend: 'arraybuffer' });
     return bytes;
-  } catch (arrayBufferError) {
-    emitDiagnostic(onDiagnostic, 'arraybuffer-failure', {
-      durationMs: elapsed(started), errorName: arrayBufferError?.name || null,
-      errorMessage: arrayBufferError?.message || String(arrayBufferError)
-    });
-    const readerStarted = performance.now();
-    emitDiagnostic(onDiagnostic, 'filereader-start');
+  } catch (error) {
+    arrayBufferError = error;
+    emitDiagnostic(onDiagnostic, 'arraybuffer-failure', { durationMs: elapsed(started), errorName: error?.name || null, errorMessage: error?.message || String(error) });
+  }
+
+  if (typeof file.stream === 'function') {
+    const streamStarted = performance.now();
+    emitDiagnostic(onDiagnostic, 'stream-start', { fileSize: file.size });
     try {
-      const bytes = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(reader.error || new Error('Falha ao ler o arquivo com FileReader.'));
-        reader.onabort = () => reject(new Error('Leitura do arquivo cancelada.'));
-        reader.readAsArrayBuffer(file);
-      });
-      emitDiagnostic(onDiagnostic, 'filereader-success', {
-        durationMs: elapsed(readerStarted), bytesRead: bytes?.byteLength ?? null,
-        sizeMatches: bytes?.byteLength === file.size
-      });
-      return bytes;
-    } catch (fileReaderError) {
-      emitDiagnostic(onDiagnostic, 'filereader-failure', {
-        durationMs: elapsed(readerStarted), errorName: fileReaderError?.name || null,
-        errorMessage: fileReaderError?.message || String(fileReaderError)
-      });
-      const error = new Error(`Não foi possível ler o arquivo (${arrayBufferError?.name || 'arrayBuffer'}; ${fileReaderError?.name || 'FileReader'}).`);
-      error.name = fileReaderError?.name || arrayBufferError?.name || 'NotReadableError';
-      error.cause = fileReaderError;
-      throw error;
+      const reader = file.stream().getReader();
+      const chunks = [];
+      let total = 0;
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value?.byteLength) { chunks.push(value); total += value.byteLength; }
+        }
+      } finally { reader.releaseLock?.(); }
+      if (total !== file.size) throw new Error(`Stream incompleto (${total}/${file.size} bytes).`);
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+      emitDiagnostic(onDiagnostic, 'stream-success', { durationMs: elapsed(streamStarted), bytesRead: total, sizeMatches: true, stagedBackend: 'stream' });
+      return bytes.buffer;
+    } catch (streamError) {
+      emitDiagnostic(onDiagnostic, 'stream-failure', { durationMs: elapsed(streamStarted), errorName: streamError?.name || null, errorMessage: streamError?.message || String(streamError) });
     }
+  }
+
+  const readerStarted = performance.now();
+  emitDiagnostic(onDiagnostic, 'filereader-start');
+  try {
+    const bytes = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error || new Error('Falha ao ler o arquivo com FileReader.'));
+      reader.onabort = () => reject(new Error('Leitura do arquivo cancelada.'));
+      reader.readAsArrayBuffer(file);
+    });
+    if (bytes?.byteLength !== file.size) throw new Error(`FileReader incompleto (${bytes?.byteLength ?? 0}/${file.size}).`);
+    emitDiagnostic(onDiagnostic, 'filereader-success', { durationMs: elapsed(readerStarted), bytesRead: bytes.byteLength, sizeMatches: true, stagedBackend: 'filereader' });
+    return bytes;
+  } catch (fileReaderError) {
+    emitDiagnostic(onDiagnostic, 'filereader-failure', { durationMs: elapsed(readerStarted), errorName: fileReaderError?.name || null, errorMessage: fileReaderError?.message || String(fileReaderError) });
+    const error = new Error(`Não foi possível ler o arquivo (${arrayBufferError?.name || 'arrayBuffer'}; ${fileReaderError?.name || 'FileReader'}).`);
+    error.name = fileReaderError?.name || arrayBufferError?.name || 'NotReadableError';
+    error.cause = fileReaderError;
+    throw error;
   }
 }
 
@@ -96,9 +116,13 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
   // O APK mantém o comportamento anterior, pois não ativa captureBeforeStorage.
   let bytes = null;
   let previewBlob = null;
+  let stagedBackend = null;
   if (options.captureBeforeStorage) {
     emitDiagnostic(onDiagnostic, 'immediate-capture-start', { fileSize: file.size });
-    bytes = await captureFileBytesQueued(file, onDiagnostic);
+    bytes = await captureFileBytesQueued(file, (stage, details) => {
+      if (details?.stagedBackend) stagedBackend = details.stagedBackend;
+      emitDiagnostic(onDiagnostic, stage, details);
+    });
     if (bytes.byteLength !== file.size) {
       const error = new Error(`Leitura inicial incompleta (${bytes.byteLength} de ${file.size} bytes).`);
       error.name = 'NotReadableError';
@@ -111,7 +135,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       throw error;
     }
     emitDiagnostic(onDiagnostic, 'immediate-capture-complete', {
-      bytesRead: bytes.byteLength, sizeMatches: true, previewBlobReady: true
+      bytesRead: bytes.byteLength, sizeMatches: true, previewBlobReady: true, stagedBackend
     });
     try { options.onPreviewBlob?.(previewBlob); } catch {}
   }
@@ -150,7 +174,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       });
       if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
       emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', totalDurationMs: elapsed(totalStarted) });
-      return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', previewBlob };
+      return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', previewBlob, stagedBackend };
     } catch (error) {
       opfsError = error;
       emitDiagnostic(onDiagnostic, 'opfs-file-write-failure', {
@@ -187,7 +211,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
       return {
         backend: 'opfs', key: id, writeMode: 'array-buffer-fallback',
-        fallbackReason: opfsError?.name || 'OPFS file-stream failed', previewBlob
+        fallbackReason: opfsError?.name || 'OPFS file-stream failed', previewBlob, stagedBackend
       };
     } catch (bufferWriteError) {
       emitDiagnostic(onDiagnostic, 'opfs-bytes-write-failure', {
@@ -217,7 +241,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
     emitDiagnostic(onDiagnostic, 'idb-write-complete', { durationMs: elapsed(dbStarted), blobSize: blob.size });
     if (blob.size !== file.size) throw new Error(`Cópia temporária incompleta (${blob.size} de ${file.size} bytes).`);
     emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'idb', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
-    return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null, previewBlob };
+    return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null, previewBlob, stagedBackend };
   } catch (error) {
     emitDiagnostic(onDiagnostic, 'staging-terminal-failure', {
       totalDurationMs: elapsed(totalStarted), errorName: error?.name || null,

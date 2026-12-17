@@ -1087,6 +1087,7 @@ function createLazyThumbImage(item, altText = '') {
       naturalHeight: img.naturalHeight, currentSrc: img.currentSrc || null,
       connected: img.isConnected, triedStagedFallback, previewFileIndex
     });
+    releaseThumbnail(item);
     tryNextSource(new Error('Falha ao decodificar a fonte da miniatura.'));
   };
 
@@ -1120,7 +1121,15 @@ function createLazyThumbImage(item, altText = '') {
       }
     }
     refreshPreviewFiles();
-    const initialFile = previewFiles[0] || item.file;
+    if (isPwaGallery && item.readBlocked && !item.previewBlob && !item.stagedFile) {
+      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-original-after-read-block', {
+        fileSize: item.file?.size ?? null, fileType: item.file?.type || null,
+        blocked: true, previewBlobReady: false, originalFallbackSuppressed: true
+      });
+      showPreviewUnavailable(new Error('O Android não permitiu ler esta foto. Selecione-a novamente ou use Escolher fotos.'));
+      return;
+    }
+    const initialFile = previewFiles[0] || (isPwaGallery && item.readBlocked ? null : item.file);
     if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-initial-source', {
       source: initialFile === item.previewBlob ? 'captured-blob' : (initialFile === item.file ? 'original-file' : 'staged-file'),
       readBlocked: Boolean(item.readBlocked), fileSize: initialFile?.size ?? null,
@@ -2204,6 +2213,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           }
           if (i < 3) recordThumbDiagnostic(item, 'staging-success', {
             backend: item.stagedRef?.backend || null,
+            stagedBackend: item.stagedRef?.stagedBackend || null,
             writeMode: item.stagedRef?.writeMode || null,
             fallbackReason: item.stagedRef?.fallbackReason || null
           });
