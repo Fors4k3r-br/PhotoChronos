@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 const app = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const changelog = await readFile(new URL('../changelog.js', import.meta.url), 'utf8');
+const nativePlugin = await readFile(new URL('../android-saf-bridge/PhotoChronosSAFPlugin.java', import.meta.url), 'utf8');
 
 assert.match(app, /function recordGpsDiagnostic\(/, 'O PWA deve registrar diagnósticos GPS.');
 assert.match(app, /function exportPhotoChronosDiagnostic\(/, 'O PWA deve exportar o relatório.');
@@ -18,7 +19,7 @@ assert.match(html, /exportPhotoChronosDiagnosticBtn/, 'A interface deve oferecer
 assert.match(html, /não inclui coordenadas GPS[\s\S]*autorizar a inclusão das fotos originais no ZIP[\s\S]*metadados pessoais/i, 'A interface deve informar os limites de privacidade e pedir autorização antes dos anexos.');
 assert.match(app, /window\.confirm\([\s\S]*incluir as fotos originais no arquivo ZIP/i, 'A inclusão de fotos originais deve depender de consentimento explícito.');
 assert.match(app, /buildDiagnosticAttachmentRequests\(allRecords, classifyDiagnosticSeverity\)/, 'Fotos ligadas a erros/avisos devem poder ser anexadas.');
-assert.match(app, /Não foi possível anexar as imagens[\s\S]*JSON foi exportado normalmente/, 'Falha nos anexos deve preservar a exportação JSON.');
+assert.match(app, /Não foi possível anexar as imagens[\s\S]*JSON foi salvo normalmente/, 'Falha nos anexos deve preservar a exportação JSON.');
 assert.match(app, /PhotoChronos_diagnostico\.json/, 'O ZIP deve conter o JSON do diagnóstico.');
 assert.match(html, /<details id="thumbDiagnosticDetails"/, 'O painel deve iniciar recolhido por padrão.');
 assert.match(html, /thumbDiagnosticLed/, 'O painel deve apresentar um LED de situação.');
@@ -27,9 +28,18 @@ assert.match(app, /source: 'staged-copy'/, 'A cópia temporária deve ser usada 
 assert.match(app, /const \{ itemId, occurrences \} = request/, 'cada foto distinta deve ser anexada uma vez, preservando todas as ocorrências');
 assert.match(app, /preview-original-after-read-block/, 'quando a leitura binária falhar, ainda deve tentar gerar miniatura diretamente do File original');
 assert.doesNotMatch(app, /if \(item\.readBlocked\) \{[\s\S]{0,500}?Arquivo sem acesso/, 'falha de staging não deve bloquear antecipadamente a tentativa de miniatura do File original');
-assert.match(app, /Não foi possível anexar as imagens ao ZIP[\s\S]*JSON foi exportado normalmente/, 'Falha ao gerar ZIP deve resultar na exportação do JSON.');
+assert.match(app, /Não foi possível anexar as imagens ao ZIP[\s\S]*JSON foi salvo normalmente/, 'Falha ao gerar ZIP deve resultar na exportação do JSON.');
 assert.match(app, /if \(!isNativeAndroid && item\.gpsStatus === 'redacted'\)/, 'A comparação independente deve ficar restrita ao PWA e ao caso redacted.');
 assert.match(app, /sourceAndReadableBytesEqual/, 'O diagnóstico deve comparar os bytes do original e do staging.');
 assert.match(changelog, /version: '0\.6\.56'[\s\S]*?build: 56/, 'A versão 0.6.56 deve estar registrada.');
+
+
+assert.match(app, /preview-source-fallback/, 'A miniatura deve tentar uma segunda fonte quando a primeira falhar.');
+assert.match(app, /preview-initial-source/, 'O diagnóstico deve registrar se a primeira miniatura usa original ou staging.');
+assert.match(app, /createDiagnosticDocument/, 'O APK deve usar o seletor nativo para salvar o diagnóstico.');
+assert.match(app, /await writeSafFile\(result\.uri, blob, mimeType\)/, 'O diagnóstico do APK deve ser gravado pelo SAF em blocos.');
+assert.match(app, /await downloadDiagnosticBlob\(zip/, 'A exportação ZIP deve aguardar o salvamento nativo.');
+assert.match(nativePlugin, /public void createDiagnosticDocument\(PluginCall call\)/, 'O plugin Android deve expor o seletor nativo de destino do diagnóstico.');
+assert.match(nativePlugin, /Intent\.ACTION_CREATE_DOCUMENT[\s\S]*?createDiagnosticDocumentResult/, 'O plugin Android deve abrir ACTION_CREATE_DOCUMENT para o diagnóstico.');
 
 console.log('OK: relatório PWA exportável, comparação GPS original/staging, erros de leitura e exclusão de coordenadas.');

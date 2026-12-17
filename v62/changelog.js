@@ -1,0 +1,426 @@
+export const APP_VERSION = '0.6.63';
+export const APP_BUILD = 63;
+
+export const CHANGELOG = [
+  {
+    version: '0.6.63',
+    build: 63,
+    date: '2026-12-17',
+    changes: [
+      'Na miniatura do PWA, tenta a fonte original e a cópia temporária como alternativas, sem bloquear a prévia quando a leitura binária falha.',
+      'No APK, a exportação do diagnóstico volta a abrir o seletor nativo de destino e grava JSON/ZIP pelo Android SAF em blocos.'
+    ]
+  },
+  {
+    version: '0.6.62',
+    build: 62,
+    date: '2026-12-17',
+    changes: [
+      'No diagnóstico, anexa cada foto distinta uma única vez e relaciona no manifesto todas as ocorrências de erro/aviso associadas a ela.',
+      'No PWA, se a leitura binária do arquivo da galeria falhar, ainda tenta gerar a miniatura diretamente do arquivo selecionado pelo navegador.'
+    ]
+  },
+  {
+    version: '0.6.61',
+    build: 61,
+    date: '2026-12-17',
+    changes: [
+      'No PWA, se a leitura binária do arquivo da galeria falhar, ainda tenta gerar a miniatura diretamente do arquivo selecionado pelo navegador.'
+    ]
+  },
+  {
+    version: '0.6.60',
+    build: 60,
+    date: '2026-12-17',
+    changes: [
+      'No PWA, captura os bytes dos arquivos imediatamente após a seleção, antes de acessar OPFS, e usa a cópia validada como fonte do processamento.',
+      'Permite anexar fotos associadas a erros e avisos no diagnóstico; se a leitura da foto ou a criação do ZIP falhar, informa o usuário e exporta o JSON normalmente.'
+    ]
+  },
+  {
+    version: '0.6.59',
+    build: 59,
+    date: '2026-12-17',
+    changes: [
+      'Permite exportar o diagnóstico em JSON e, mediante autorização explícita, incluir no ZIP as fotos originais associadas somente a erros.',
+      'Informa sobre metadados pessoais nas fotos, registra no manifesto anexos incluídos ou indisponíveis e remove campos de coordenadas GPS do JSON exportado.'
+    ]
+  },
+  {
+    version: '0.6.58',
+    build: 58,
+    date: '2026-12-17',
+    changes: [
+      'Reformula o painel comum de diagnóstico com LED de situação, expansão recolhida por padrão e contagem de erros, avisos e registros informativos.',
+      'Ajusta a gravidade para que falhas de sondagem/fallback e GPS redigido ou incompleto sejam avisos, reservando o estado crítico para falhas terminais ou erros efetivos.'
+    ]
+  },
+  {
+    version: '0.6.57',
+    build: 57,
+    date: '2026-12-17',
+    changes: [
+      'Introduz um núcleo comum de diagnóstico com schema versionado, identificação padronizada de plataforma e módulo, classificação de gravidade e resumo consolidado.',
+      'Mantém a coleta e os mecanismos específicos de cada plataforma; a interface e a exportação de fotos permanecem inalteradas nesta versão.'
+    ]
+  },
+  {
+    version: '0.6.56',
+    build: 56,
+    date: '2026-12-17',
+    changes: [
+      'No PWA, compara o diagnóstico GPS do parser rápido com uma leitura independente do ExifTool quando um JPEG é classificado como GPS zerado; verifica também se os bytes do arquivo original e do staging são idênticos.',
+      'A comparação registra somente estados e indicadores, nunca coordenadas GPS nem conteúdo das fotos. A rotina não é executada no APK e não altera gravação ou processamento de metadados.'
+    ]
+  },
+  {
+    version: '0.6.55',
+    build: 55,
+    date: '2026-12-16',
+    changes: [
+      'Adiciona ao PWA um relatório técnico exportável com diagnóstico GPS/EXIF, origem da leitura, resultado do staging e falhas de acesso; não registra coordenadas nem conteúdo das fotos.',
+      'Mantém o diagnóstico e a exportação restritos à interface web, sem alterar código ou fluxos nativos do APK.'
+    ]
+  },
+  {
+    version: '0.6.54',
+    build: 54,
+    date: '2026-12-16',
+    changes: [
+      'No PWA, unifica o cache temporário OPFS/IndexedDB para Escolher arquivo, Escolher pasta e Escolher da galeria; miniaturas, EXIF, GPS e processamento passam a usar a cópia temporária validada.',
+      'Se a cópia temporária do PWA falhar ou ficar indisponível, o app não volta silenciosamente ao arquivo original. O fluxo nativo do APK permanece preservado.'
+    ]
+  },
+  {
+    version: '0.6.53',
+    build: 53,
+    date: '2026-12-16',
+    changes: [
+      'Corrige a importação da galeria no APK: solicita explicitamente ao Photo Picker o compartilhamento dos metadados de localização e lê a URI selecionada diretamente para criar a cópia temporária, respeitando a decisão do usuário no seletor.',
+      'Registra se o compartilhamento de metadados GPS foi solicitado e o estado da permissão ACCESS_MEDIA_LOCATION; mantém a leitura GPS vinculada ao arquivo temporário e não altera os fluxos Escolher foto ou Escolher pasta.'
+    ]
+  },
+  {
+    version: '0.6.52',
+    build: 52,
+    date: '2026-12-16',
+    changes: [
+      'No APK Android 13 ou superior, abre o seletor nativo de fotos do sistema (Photo Picker), em vez do gerenciador de arquivos, mantendo seleção múltipla.',
+      'Mantém a cópia temporária privada, a leitura em blocos, a validação integral dos bytes e a limpeza do cache após a transferência.',
+      'Em versões anteriores do Android, utiliza o seletor de conteúdo de imagens como compatibilidade; não altera PWA, GPS, gravação EXIF, CSV ou AdMob Free.'
+    ]
+  },
+  {
+    version: '0.6.51',
+    build: 51,
+    date: '2026-12-16',
+    changes: [
+      'No APK Android, testa a importação da galeria por cópia nativa para arquivo temporário privado antes de transferir a foto ao processamento.',
+      'Valida o tamanho integral da cópia temporária, remove o temporário após a transferência e mantém a URI original para a substituição somente ao final.',
+      'Não altera o fluxo de seleção da PWA, GPS, gravação EXIF, CSV nativo, AdMob Free ou processamento de pastas.'
+    ]
+  },
+  {
+    version: '0.6.50',
+    build: 50,
+    date: '2026-12-16',
+    changes: [
+      'No APK Android, adiciona seletor nativo de múltiplas imagens via Storage Access Framework e leitura das URIs content:// pelo bridge SAF, sem depender do File temporário do WebView.',
+      'Na PWA, inicia o staging da galeria imediatamente antes de esperas de permissão; arquivos com NotReadableError deixam de gerar tentativas de miniatura e recebem orientação de seleção alternativa.'
+    ]
+  },
+  {
+    version: '0.6.49',
+    build: 49,
+    date: '2026-12-16',
+    changes: [
+      'Investiga a leitura da galeria com teste imediato dos bytes antes de qualquer espera assíncrona de permissão GPS.',
+      'Mantém o campo de seleção e as referências dos arquivos ativos até o término do staging, registrando o tempo de espera pela permissão sem alterar o fluxo GPS.'
+    ]
+  },
+  {
+    version: '0.6.48',
+    build: 48,
+    date: '2026-12-16',
+    changes: [
+      'Aprofunda o diagnóstico da miniatura da galeria: separa leitura File.arrayBuffer/FileReader, gravação direta e por bytes no OPFS, conferência de tamanho e fallback IndexedDB.',
+      'Registra duração, bytes lidos, disponibilidade das APIs e erros de cada etapa, incluindo recuperação e leitura da cópia temporária; não registra conteúdo das fotos nem dados GPS.'
+    ]
+  },
+  {
+    version: '0.6.47',
+    build: 47,
+    date: '2026-12-16',
+    changes: [
+      'Torna o staging da galeria mais resiliente no Android: se a gravação direta de File no OPFS falhar, tenta leitura explícita por arrayBuffer/FileReader e gravação alternativa no OPFS ou IndexedDB.',
+      'Registra o backend, modo de gravação e motivo do fallback para diagnosticar a primeira miniatura sem alterar GPS, CSV nativo ou AdMob Free.'
+    ]
+  },
+
+  {
+    version: '0.6.46',
+    build: 46,
+    date: '2026-12-16',
+    changes: [
+      'Adiciona painel visual para acompanhar as etapas do diagnóstico da primeira miniatura e botão para copiar os registros.',
+      'Mantém a instrumentação técnica da v0.6.45 e preserva GPS, CSV nativo, AdMob Free e processamento das fotos.'
+    ]
+  },
+  {
+    version: '0.6.45',
+    build: 45,
+    date: '2026-12-16',
+    changes: [
+      'Adiciona diagnóstico temporário e detalhado do carregamento da primeira miniatura JPG da galeria (staging, URL temporária, eventos load/error e decodificação).',
+      'Não altera o processamento EXIF/GPS, a exportação CSV nativa, o AdMob Free ou o comportamento de seleção e ordenação.'
+    ]
+  },
+  {
+    version: '0.6.44',
+    build: 44,
+    date: '2026-12-16',
+    changes: [
+      'Corrige a miniatura da primeira foto JPG escolhida da galeria no WebView Android: inicia a leitura após a inserção do elemento no DOM e remove a prioridade eager/high-priority exclusiva da primeira imagem.',
+      'Preserva o staging da galeria, a exportação CSV nativa validada na v0.6.43, os fluxos GPS Android e o AdMob Free.'
+    ]
+  },
+  {
+    version: '0.6.43',
+    build: 43,
+    date: '2026-12-15',
+    changes: [
+      'Corrige a exportação do relatório CSV no APK usando o seletor nativo de destino do Android e gravação direta pelo plugin PhotoChronosSAF.',
+      'Mantém o download por navegador no PWA e Desktop, sem alterar o fluxo de GPS ou o AdMob Free.'
+    ]
+  },
+  {
+    version: '0.6.42',
+    build: 42,
+    date: '2026-12-15',
+    changes: [
+      'Exporta o relatório CSV no APK Android pela folha de compartilhamento/salvamento do sistema, mantendo o download direto no navegador.',
+      'Corrige a prévia da primeira foto da galeria, criando sua miniatura a partir do arquivo original antes do staging em segundo plano.',
+      'Adiciona margem superior à tela de resultados e rolagem automática até a mensagem de conclusão.',
+      'Amplia a leitura de segmentos JPEG para 2 MB com fallback para leitura completa e suporte a SRATIONAL no IFD GPS.',
+      'Esclarece no PWA Android que o seletor/provedor do sistema pode omitir os dados GPS ao importar fotos.'
+    ]
+  },
+  {
+    version: '0.6.41',
+    build: 41,
+    date: '2026-12-15',
+    changes: [
+      'Corrige a prévia da primeira foto selecionada da galeria, priorizando seu carregamento e usando o arquivo original se a cópia temporária estiver indisponível ou incompleta.',
+      'Valida o tamanho das cópias temporárias da galeria no OPFS e IndexedDB antes de reutilizá-las.',
+      'Esclarece que dados GPS zerados ou incompletos não permitem atribuir a causa ao Android; mantém a proteção contra substituição de originais nessas condições.'
+    ]
+  },
+  {
+    version: '0.6.40',
+    build: 40,
+    date: '2026-12-15',
+    changes: [
+      'Evita falso positivo de GPS zerado: GPSVersionID inválido isoladamente não caracteriza remoção quando coordenadas e referências continuam válidas.',
+      'Adiciona diagnóstico detalhado da leitura GPS também no PWA para investigar diferenças entre arquivo selecionado e metadados recebidos.',
+      'Explica uma única vez as opções de acesso parcial/total e a permissão de localização antes da primeira solicitação Android.',
+      'Atualiza os nomes dos caches do service worker para descartar recursos antigos após a atualização.'
+    ]
+  },
+  {
+    version: '0.6.39',
+    build: 39,
+    date: '2026-12-15',
+    changes: [
+      'Detecta no IFD GPS de JPEG os padrões de localização zerada recebidos na importação, sem confundir coordenadas legítimas em 0°.',
+      'Exibe aviso único na Revisão e registra a situação GPS por foto no CSV e no resultado.',
+      'Protege fotos com GPS zerado na substituição: permite substituir somente as demais ou exige confirmação explícita para substituir todas.',
+      'Solicita ACCESS_MEDIA_LOCATION no Android e tenta ler o original via MediaStore.setRequireOriginal, incluindo conversão compatível de URI SAF.',
+      'Adiciona diagnóstico Android do provedor/URI e do estado de permissão de localização.',
+      'Integra testes EXIF, SAF e GPS ao comando check e restaura os scripts individuais de teste.',
+      'Atualiza Vite para 6.4.6, versão corrigida dentro da linha 6.4.'
+    ]
+  },
+  {
+    version: '0.6.38',
+    build: 38,
+    date: '2026-12-14',
+    changes: [
+      'Confere a leitura SAF até o tamanho esperado e rejeita encerramentos sem sinalização de EOF.',
+      'Valida a leitura após substituição usando o tamanho do novo arquivo, mesmo quando difere do original.',
+      'Relê e compara o backup persistido antes de iniciar qualquer substituição de original.',
+      'Marca substituições verificadas como confirmadas antes de limpar o backup, evitando restauração indevida após encerramento inesperado.'
+    ]
+  },
+  {
+    version: '0.6.37',
+    build: 37,
+    date: '2026-12-14',
+    changes: [
+      'Corrige a verificação rápida JPEG para reconhecer EXIF:ModifyDate, além das chaves IFD0:ModifyDate e ModifyDate.',
+      'Executa a gravação alternativa pelo ExifTool com -m para não interromper por avisos menores, mantendo a validação posterior dos três campos.',
+      'Diferencia avisos menores e falhas de confirmação nas mensagens apresentadas ao usuário.',
+      'Adiciona testes automatizados de regressão para estruturas JPEG e integridade dos dados de imagem.'
+    ]
+  },
+  {
+    version: '0.6.36',
+    build: 36,
+    date: '2026-12-14',
+    changes: [
+      'Corrige a gravação rápida de JPEG com EXIF incompleto: agora cria os campos DateTimeOriginal, DateTimeDigitized (CreateDate) e DateTime quando algum deles estiver ausente.',
+      'Só altera datas no próprio lugar quando os três campos EXIF obrigatórios já existem; caso contrário, reconstrói o bloco TIFF preservando as demais entradas.',
+      'Mantém a validação individual dos três campos antes de considerar a gravação concluída.'
+    ]
+  },
+  {
+    version: '0.6.35',
+    build: 35,
+    date: '2026-12-13',
+    changes: [
+      'Identifica JPEG, PNG, WEBP, TIFF e HEIF pela assinatura interna do arquivo, sem depender apenas da extensão ou do MIME.',
+      'Evita aplicar a gravação rápida JPEG a arquivos cujo conteúdo real é WEBP ou outro formato.',
+      'Usa o MIME correspondente ao formato detectado e informa quando a extensão do nome não corresponde ao conteúdo.'
+    ]
+  },
+  {
+    version: '0.6.34',
+    build: 34,
+    date: '2026-12-13',
+    changes: [
+      'Reforça a integridade do streaming SAF com conferência do tamanho total lido e gravado.',
+      'Permite cancelar cópias e substituições entre blocos e aborta a sessão em caso de cancelamento ou erro.',
+      'Padroniza o limite nativo dos blocos em 256 KiB e sincroniza o encerramento das sessões de gravação.'
+    ]
+  },
+  {
+    version: '0.6.33',
+    build: 33,
+    date: '2026-12-13',
+    changes: [
+      'PWA e Desktop passam a importar somente fotos diretamente na pasta escolhida, ignorando subdiretórios.',
+      'Android SAF recebe leitura e gravação em blocos, evitando transferir arquivos inteiros em uma única chamada Base64.',
+      'Aplica streaming SAF na importação, substituição de originais, cópia para pasta e recuperação de backups.'
+    ]
+  },
+  {
+    version: '0.6.32',
+    build: 32,
+    date: '2026-12-13',
+    changes: [
+      'Corrige o registro do plugin nativo AdMob no APK Free, declarando-o para autodescoberta do Capacitor durante a geração do projeto Android.',
+      'Valida no workflow se o AdMob aparece no registro de plugins nativos antes de compilar o APK.',
+      'Preserva o diagnóstico de consentimento, a quota gratuita e a confirmação obrigatória da recompensa.'
+    ]
+  },
+  {
+    version: '0.6.31',
+    build: 31,
+    date: '2026-12-13',
+    changes: [
+      'Exibe diagnóstico detalhado quando o anúncio recompensado não carrega ou não é concluído.',
+      'Registra separadamente as etapas de consentimento, inicialização, carregamento e exibição do AdMob.',
+      'Mantém a cota gratuita e não concede fotos extras sem confirmação válida da recompensa.'
+    ]
+  },
+  {
+    version: '0.6.30',
+    build: 30,
+    date: '2026-12-13',
+    changes: [
+      'Bloqueia exportações quando a edição do aplicativo está ausente ou inválida, evitando liberar o modo Pro por fallback.',
+      'Define explicitamente a edição Free no build do PWA e valida o armazenamento persistente antes de iniciar a cota diária.',
+      'Permite nova tentativa de atualização do consentimento UMP quando anúncios ainda não podem ser solicitados.'
+    ]
+  },
+  {
+    version: '0.6.29',
+    build: 29,
+    date: '2026-12-13',
+    changes: [
+      'Integra o fluxo de consentimento UMP antes de solicitar anúncios na edição Free Android.',
+      'Disponibiliza opções de privacidade dos anúncios quando exigidas pelo UMP.',
+      'Preserva código, mensagem e detalhes dos erros do AdMob no console para diagnóstico.',
+      'Confere os bytes restaurados antes de apagar backups de recuperação de originais.',
+      'Remove fallbacks de versão/build dos workflows: changelog.js passa a ser obrigatório.'
+    ]
+  },
+  {
+    version: '0.6.28',
+    build: 28,
+    date: '2026-12-12',
+    changes: [
+      'Corrige a reordenação por arraste, mantendo a ordem visual e a ordem interna sincronizadas.',
+      'Padroniza menus suspensos e caixas de seleção com os temas claro e escuro do aplicativo.'
+    ]
+  },
+  {
+    version: '0.6.27',
+    build: 27,
+    date: '2026-12-12',
+    changes: [
+      'Correções de segurança na substituição de originais, recuperação persistente e limpeza de cópias SAF.',
+      'Nova tentativa processa somente fotos que falharam; watchdog do ExifTool recebe sinais periódicos.',
+      'Opção controlada para permitir IDs oficiais de teste do AdMob em APK Free assinado.'
+    ]
+  },
+  {
+    version: '0.6.26',
+    build: 26,
+    date: '2026-12-12',
+    changes: [
+      'Corrige a marcação da barra de navegação para que apenas a aba Início fique ativa na tela inicial.',
+      'Mantém a tela ativa (com esmaecimento padrão do sistema, sem bloqueio) durante o processamento e exportação de fotos no Android.',
+      'Aplica a nova regra de cota diária Free (10 fotos) sem bônus cumulativo entre lotes e com bloqueio de extras quando offline.'
+    ]
+  },
+  {
+    version: '0.6.25',
+    build: 25,
+    date: '2026-12-11',
+    changes: [
+      'Corrige a concessão da recompensa AdMob: fotos extras só são liberadas após confirmação válida do anúncio premiado.',
+      'Mantém a cota diária Free no PWA sem conceder recompensa automática fora do Android nativo.',
+      'Contabiliza cada foto imediatamente após a confirmação do salvamento, inclusive em lotes parcialmente concluídos.',
+      'Isola o plugin AdMob no build Android Free e impede IDs de teste em APKs assinados de produção.'
+    ]
+  },
+  {
+    version: '0.6.24',
+    build: 24,
+    date: '2026-12-11',
+    changes: [
+      'Integra anúncio premiado (Rewarded Ad) do AdMob na edição Free no Android nativo sem alterar a edição Pro.',
+      'Aplica limite diário de 10 fotos na edição Free com opção de liberar fotos extras via anúncio premiado.'
+    ]
+  },
+  {
+    version: '0.6.23',
+    build: 23,
+    date: '2026-12-10',
+    changes: [
+      'Adiciona validação automática de versão, build e integridade do changelog.js no fluxo de build e deploy.',
+      'Torna o Service Worker mais resiliente offline, usando o index.html em cache como fallback em falhas de navegação.',
+      'Exibe resumo detalhado em falhas de lote com o placar de acertos, a causa principal do erro e orientação para tentar novamente.'
+    ]
+  },
+  {
+    version: '0.6.22',
+    build: 22,
+    date: '2026-12-10',
+    changes: [
+      'Adiciona a aba Início com apresentação, recursos, privacidade e versão dinâmica.',
+      'O PWA no Chrome Android carrega miniaturas sob demanda, preservando o comportamento eager do APK e do desktop.',
+      'Após salvamento totalmente bem-sucedido, bloqueia Alterar configurações; em caso de falha ou resultado parcial, permite corrigir e tentar novamente.'
+    ]
+  },
+  {
+    version: '0.6.21',
+    build: 21,
+    date: '2026-12-10',
+    changes: [
+      'Implementa seleção de pastas de origem e destino no APK Android pelo Storage Access Framework (SAF).',
+      'Mantém URLs das miniaturas estáveis durante a organização e evita recarregamentos lazy instáveis no WebView.',
+      'Posiciona as barras de carregamento e revisão imediatamente abaixo das abas e compacta a barra inferior no APK.'
+    ]
+  }
+];

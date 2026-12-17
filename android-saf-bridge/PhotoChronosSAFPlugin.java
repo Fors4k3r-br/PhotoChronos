@@ -62,6 +62,35 @@ public class PhotoChronosSAFPlugin extends Plugin {
 
 
     @PluginMethod
+    public void createDiagnosticDocument(PluginCall call) {
+        String filename = call.getString("filename", "PhotoChronos_diagnostico.json");
+        String mimeType = call.getString("mimeType", "application/json");
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(mimeType);
+        intent.putExtra(Intent.EXTRA_TITLE, filename);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        startActivityForResult(call, intent, "createDiagnosticDocumentResult");
+    }
+
+    @ActivityCallback
+    private void createDiagnosticDocumentResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null
+            || result.getData().getData() == null) {
+            JSObject cancelled = new JSObject();
+            cancelled.put("cancelled", true);
+            call.resolve(cancelled);
+            return;
+        }
+        Uri uri = result.getData().getData();
+        JSObject ret = new JSObject();
+        ret.put("uri", uri.toString());
+        ret.put("saved", false);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void saveCsv(PluginCall call) {
         String filename = call.getString("filename", "relatorio_photochronos.csv");
         String content = call.getString("content");

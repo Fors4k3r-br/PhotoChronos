@@ -1,0 +1,291 @@
+const OPFS_DIR_NAME = 'photochronos-gallery-staging';
+const IDB_NAME = 'photochronos-gallery-staging-db';
+const IDB_STORE = 'files';
+
+let idbPromise = null;
+
+function openFallbackDb() {
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return idbPromise;
+}
+
+async function getOpfsDir() {
+  if (!navigator.storage?.getDirectory) return null;
+  try {
+    const root = await navigator.storage.getDirectory();
+    return await root.getDirectoryHandle(OPFS_DIR_NAME, { create: true });
+  } catch {
+    return null;
+  }
+}
+
+function emitDiagnostic(onDiagnostic, stage, details = {}) {
+  try { onDiagnostic?.(stage, details); } catch {}
+}
+
+function elapsed(start) {
+  return Math.round((performance.now() - start) * 10) / 10;
+}
+
+async function readFileBytes(file, onDiagnostic) {
+  const started = performance.now();
+  emitDiagnostic(onDiagnostic, 'arraybuffer-start', { fileSize: file.size });
+  try {
+    const bytes = await file.arrayBuffer();
+    emitDiagnostic(onDiagnostic, 'arraybuffer-success', {
+      durationMs: elapsed(started), bytesRead: bytes.byteLength,
+      sizeMatches: bytes.byteLength === file.size
+    });
+    return bytes;
+  } catch (arrayBufferError) {
+    emitDiagnostic(onDiagnostic, 'arraybuffer-failure', {
+      durationMs: elapsed(started), errorName: arrayBufferError?.name || null,
+      errorMessage: arrayBufferError?.message || String(arrayBufferError)
+    });
+    const readerStarted = performance.now();
+    emitDiagnostic(onDiagnostic, 'filereader-start');
+    try {
+      const bytes = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error || new Error('Falha ao ler o arquivo com FileReader.'));
+        reader.onabort = () => reject(new Error('Leitura do arquivo cancelada.'));
+        reader.readAsArrayBuffer(file);
+      });
+      emitDiagnostic(onDiagnostic, 'filereader-success', {
+        durationMs: elapsed(readerStarted), bytesRead: bytes?.byteLength ?? null,
+        sizeMatches: bytes?.byteLength === file.size
+      });
+      return bytes;
+    } catch (fileReaderError) {
+      emitDiagnostic(onDiagnostic, 'filereader-failure', {
+        durationMs: elapsed(readerStarted), errorName: fileReaderError?.name || null,
+        errorMessage: fileReaderError?.message || String(fileReaderError)
+      });
+      const error = new Error(`Não foi possível ler o arquivo (${arrayBufferError?.name || 'arrayBuffer'}; ${fileReaderError?.name || 'FileReader'}).`);
+      error.name = fileReaderError?.name || arrayBufferError?.name || 'NotReadableError';
+      error.cause = fileReaderError;
+      throw error;
+    }
+  }
+}
+
+export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
+  const totalStarted = performance.now();
+  // No PWA, captura os bytes antes de qualquer espera por OPFS/permissões.
+  // O APK mantém o comportamento anterior, pois não ativa captureBeforeStorage.
+  let bytes = null;
+  if (options.captureBeforeStorage) {
+    emitDiagnostic(onDiagnostic, 'immediate-capture-start', { fileSize: file.size });
+    bytes = await readFileBytes(file, onDiagnostic);
+    if (bytes.byteLength !== file.size) {
+      const error = new Error(`Leitura inicial incompleta (${bytes.byteLength} de ${file.size} bytes).`);
+      error.name = 'NotReadableError';
+      throw error;
+    }
+    emitDiagnostic(onDiagnostic, 'immediate-capture-complete', {
+      bytesRead: bytes.byteLength, sizeMatches: true
+    });
+  }
+  emitDiagnostic(onDiagnostic, 'staging-capabilities', {
+    fileSize: file.size, fileType: file.type || null,
+    hasArrayBuffer: typeof file.arrayBuffer === 'function',
+    hasFileReader: typeof FileReader !== 'undefined',
+    hasOpfs: typeof navigator.storage?.getDirectory === 'function'
+  });
+  const dirStarted = performance.now();
+  const dir = await getOpfsDir();
+  emitDiagnostic(onDiagnostic, 'opfs-directory', {
+    available: Boolean(dir), durationMs: elapsed(dirStarted)
+  });
+  let opfsError = null;
+
+  if (dir) {
+    const directStarted = performance.now();
+    try {
+      emitDiagnostic(onDiagnostic, bytes ? 'opfs-captured-bytes-write-start' : 'opfs-file-write-start');
+      const handle = await dir.getFileHandle(id, { create: true });
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(bytes || file);
+        emitDiagnostic(onDiagnostic, bytes ? 'opfs-captured-bytes-write-complete' : 'opfs-file-write-complete', { durationMs: elapsed(directStarted) });
+        await writable.close();
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
+      }
+      const verifyStarted = performance.now();
+      const stored = await handle.getFile();
+      emitDiagnostic(onDiagnostic, 'opfs-file-verify', {
+        durationMs: elapsed(verifyStarted), storedSize: stored.size,
+        expectedSize: file.size, sizeMatches: stored.size === file.size
+      });
+      if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
+      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', totalDurationMs: elapsed(totalStarted) });
+      return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream' };
+    } catch (error) {
+      opfsError = error;
+      emitDiagnostic(onDiagnostic, 'opfs-file-write-failure', {
+        durationMs: elapsed(directStarted), errorName: error?.name || null,
+        errorMessage: error?.message || String(error)
+      });
+      try { await dir.removeEntry(id); emitDiagnostic(onDiagnostic, 'opfs-partial-cleanup-success'); }
+      catch (cleanupError) { emitDiagnostic(onDiagnostic, 'opfs-partial-cleanup-failure', { errorName: cleanupError?.name || null, errorMessage: cleanupError?.message || String(cleanupError) }); }
+    }
+
+    // Materializa o File por API explícita e mede separadamente leitura e escrita.
+    try {
+      bytes = await readFileBytes(file, onDiagnostic);
+      const byteWriteStarted = performance.now();
+      emitDiagnostic(onDiagnostic, 'opfs-bytes-write-start', { bytesToWrite: bytes.byteLength });
+      const handle = await dir.getFileHandle(id, { create: true });
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(bytes);
+        await writable.close();
+      } catch (error) {
+        await writable.abort().catch(() => {});
+        throw error;
+      }
+      emitDiagnostic(onDiagnostic, 'opfs-bytes-write-complete', { durationMs: elapsed(byteWriteStarted) });
+      const verifyStarted = performance.now();
+      const stored = await handle.getFile();
+      emitDiagnostic(onDiagnostic, 'opfs-bytes-verify', {
+        durationMs: elapsed(verifyStarted), storedSize: stored.size,
+        expectedSize: file.size, sizeMatches: stored.size === file.size
+      });
+      if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
+      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
+      return {
+        backend: 'opfs', key: id, writeMode: 'array-buffer-fallback',
+        fallbackReason: opfsError?.name || 'OPFS file-stream failed'
+      };
+    } catch (bufferWriteError) {
+      emitDiagnostic(onDiagnostic, 'opfs-bytes-write-failure', {
+        errorName: bufferWriteError?.name || null,
+        errorMessage: bufferWriteError?.message || String(bufferWriteError),
+        bytesAvailable: bytes?.byteLength ?? null
+      });
+      try { await dir.removeEntry(id); } catch {}
+      if (!bytes) opfsError = bufferWriteError;
+    }
+  }
+
+  // IndexedDB é usado somente se a leitura dos bytes tiver sido possível.
+  try {
+    if (!bytes) bytes = await readFileBytes(file, onDiagnostic);
+    const blob = new Blob([bytes], { type: file.type || 'application/octet-stream' });
+    emitDiagnostic(onDiagnostic, 'idb-write-start', { blobSize: blob.size });
+    const dbStarted = performance.now();
+    const db = await openFallbackDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put({ blob, name: file.name, type: file.type, lastModified: file.lastModified }, id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('Gravação temporária cancelada.'));
+    });
+    emitDiagnostic(onDiagnostic, 'idb-write-complete', { durationMs: elapsed(dbStarted), blobSize: blob.size });
+    if (blob.size !== file.size) throw new Error(`Cópia temporária incompleta (${blob.size} de ${file.size} bytes).`);
+    emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'idb', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
+    return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null };
+  } catch (error) {
+    emitDiagnostic(onDiagnostic, 'staging-terminal-failure', {
+      totalDurationMs: elapsed(totalStarted), errorName: error?.name || null,
+      errorMessage: error?.message || String(error), bytesAvailable: bytes?.byteLength ?? null
+    });
+    throw error;
+  }
+}
+
+export async function readStagedGalleryFile(stagedRef, fallbackMeta, onDiagnostic) {
+  const started = performance.now();
+  emitDiagnostic(onDiagnostic, 'staged-read-start', { backend: stagedRef?.backend || null, expectedSize: fallbackMeta?.size ?? null });
+  if (!stagedRef) return null;
+
+  if (stagedRef.backend === 'opfs') {
+    const dir = await getOpfsDir();
+    if (!dir) return null;
+    const handle = await dir.getFileHandle(stagedRef.key, { create: false });
+    const stored = await handle.getFile();
+    emitDiagnostic(onDiagnostic, 'staged-opfs-read', { durationMs: elapsed(started), storedSize: stored.size, expectedSize: fallbackMeta.size ?? null, sizeMatches: !Number.isFinite(fallbackMeta.size) || stored.size === fallbackMeta.size });
+    if (Number.isFinite(fallbackMeta.size) && stored.size !== fallbackMeta.size) return null;
+    return new File([stored], fallbackMeta.name, {
+      type: fallbackMeta.type || stored.type || 'application/octet-stream',
+      lastModified: fallbackMeta.lastModified || stored.lastModified
+    });
+  }
+
+  if (stagedRef.backend === 'idb') {
+    const db = await openFallbackDb();
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(stagedRef.key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    if (!record?.blob) { emitDiagnostic(onDiagnostic, 'staged-idb-missing'); return null; }
+    emitDiagnostic(onDiagnostic, 'staged-idb-read', { durationMs: elapsed(started), storedSize: record.blob.size, expectedSize: fallbackMeta.size ?? null, sizeMatches: !Number.isFinite(fallbackMeta.size) || record.blob.size === fallbackMeta.size });
+    if (Number.isFinite(fallbackMeta.size) && record.blob.size !== fallbackMeta.size) return null;
+    return new File([record.blob], record.name || fallbackMeta.name, {
+      type: record.type || fallbackMeta.type || 'application/octet-stream',
+      lastModified: record.lastModified || fallbackMeta.lastModified
+    });
+  }
+
+  return null;
+}
+
+export async function removeStagedGalleryFile(stagedRef) {
+  if (!stagedRef) return;
+  try {
+    if (stagedRef.backend === 'opfs') {
+      const dir = await getOpfsDir();
+      await dir?.removeEntry(stagedRef.key);
+    } else if (stagedRef.backend === 'idb') {
+      const db = await openFallbackDb();
+      await new Promise(resolve => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).delete(stagedRef.key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+  } catch {
+    // Ignora falha na limpeza
+  }
+}
+
+export async function clearAllStagedGalleryFiles() {
+  try {
+    if (navigator.storage?.getDirectory) {
+      const root = await navigator.storage.getDirectory();
+      await root.removeEntry(OPFS_DIR_NAME, { recursive: true });
+    }
+  } catch {
+    // Ignora se ainda não existir
+  }
+  try {
+    const db = await openFallbackDb();
+    await new Promise(resolve => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // Ignora
+  }
+}
+

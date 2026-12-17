@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.62';
-export const APP_BUILD = 62;
+export const APP_VERSION = '0.6.63';
+export const APP_BUILD = 63;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.63',
+    build: 63,
+    date: '2026-12-17',
+    changes: [
+      'Na miniatura do PWA, tenta a fonte original e a cópia temporária como alternativas, sem bloquear a prévia quando a leitura binária falha.',
+      'No APK, a exportação do diagnóstico volta a abrir o seletor nativo de destino e grava JSON/ZIP pelo Android SAF em blocos.'
+    ]
+  },
   {
     version: '0.6.62',
     build: 62,

@@ -759,7 +759,23 @@ function recordGpsDiagnostic(item, details = {}) {
   renderThumbDiagnosticPanel();
 }
 
-function downloadDiagnosticBlob(blob, filename) {
+async function downloadDiagnosticBlob(blob, filename) {
+  // No APK, o download por <a download> dentro do WebView não abre de forma
+  // confiável o seletor de destino. Usa ACTION_CREATE_DOCUMENT via SAF e
+  // grava o conteúdo em blocos, inclusive quando o diagnóstico é um ZIP grande.
+  if (isNativeAndroid) {
+    const bridge = getSafBridge();
+    if (!bridge || typeof bridge.createDiagnosticDocument !== 'function') {
+      throw new Error('O salvamento nativo do diagnóstico não está disponível neste APK.');
+    }
+    const mimeType = blob.type || 'application/octet-stream';
+    const result = await bridge.createDiagnosticDocument({ filename, mimeType });
+    if (result?.cancelled) return { cancelled: true };
+    if (!result?.uri) throw new Error('O Android não retornou o destino escolhido para o diagnóstico.');
+    await writeSafFile(result.uri, blob, mimeType);
+    return { saved: true, native: true };
+  }
+
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -767,7 +783,8 @@ function downloadDiagnosticBlob(blob, filename) {
   document.body.append(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+  return { saved: true, native: false };
 }
 
 function buildPhotoChronosDiagnosticPayload(records, attachments = [], attachmentsConsent = 'not-requested') {
@@ -880,28 +897,31 @@ async function exportPhotoChronosDiagnostic() {
         { path: 'PhotoChronos_diagnostico.json', file: jsonBlob },
         ...attachmentEntries
       ]);
-      downloadDiagnosticBlob(zip, `PhotoChronos_diagnostico_${timestamp}.zip`);
+      const saved = await downloadDiagnosticBlob(zip, `PhotoChronos_diagnostico_${timestamp}.zip`);
+      if (saved?.cancelled) return;
       const unavailable = attachmentManifest.filter(entry => !entry.included).length;
       toast(
         unavailable
-          ? `Diagnóstico ZIP exportado. ${attachmentEntries.length} foto(s) anexada(s); ${unavailable} indisponível(is).`
-          : `Diagnóstico ZIP exportado com ${attachmentEntries.length} foto(s).`,
+          ? `Diagnóstico ZIP salvo. ${attachmentEntries.length} foto(s) anexada(s); ${unavailable} indisponível(is).`
+          : `Diagnóstico ZIP salvo com ${attachmentEntries.length} foto(s).`,
         unavailable ? 'info' : 'ok', 7000
       );
       return;
     } catch (zipError) {
       console.warn('[PhotoChronos] Falha ao criar ZIP do diagnóstico; exportando JSON.', zipError);
-      downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
-      toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi exportado normalmente.', 'info', 8000);
+      const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
+      if (saved?.cancelled) return;
+      toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi salvo normalmente.', 'info', 8000);
       return;
     }
   }
 
-  downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
+  const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
+  if (saved?.cancelled) return;
   if (includeOriginals) {
-    toast('Não foi possível anexar as imagens. O diagnóstico JSON foi exportado normalmente.', 'info', 8000);
+    toast('Não foi possível anexar as imagens. O diagnóstico JSON foi salvo normalmente.', 'info', 8000);
   } else {
-    toast('Diagnóstico JSON exportado sem anexos de fotos.', 'ok', 5000);
+    toast('Diagnóstico JSON salvo sem anexos de fotos.', 'ok', 5000);
   }
 }
 async function copyThumbDiagnostic() {
@@ -991,14 +1011,43 @@ function createLazyThumbImage(item, altText = '') {
     }
   };
 
+  // A primeira fonte pode falhar na decodificação mesmo quando a outra é
+  // utilizável. Na galeria, tenta staged -> File original (ou original -> staged)
+  // sem confundir falha de leitura binária com impossibilidade de pré-visualizar.
+  const previewFiles = [...new Set([item.stagedFile || item.file, item.file, item.stagedFile].filter(Boolean))];
+  let previewFileIndex = 0;
   let triedStagedFallback = false;
+  const showPreviewUnavailable = error => {
+    if (isDiagnosticGalleryPhoto && error) recordThumbDiagnostic(item, 'preview-all-sources-failed', {
+      errorName: error?.name || null, errorMessage: error?.message || String(error)
+    });
+    const box = img.parentElement;
+    img.remove();
+    if (box && !$('.no-preview', box)) {
+      const none = document.createElement('div');
+      none.className = 'no-preview';
+      none.textContent = 'Prévia indisponível';
+      box.append(none);
+    }
+  };
   img.onerror = () => {
     if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'image-error', {
       complete: img.complete, naturalWidth: img.naturalWidth,
       naturalHeight: img.naturalHeight, currentSrc: img.currentSrc || null,
       readyState: img.readyState, connected: img.isConnected,
-      triedStagedFallback
+      triedStagedFallback, previewFileIndex
     });
+    if (previewFileIndex + 1 < previewFiles.length) {
+      previewFileIndex += 1;
+      const nextFile = previewFiles[previewFileIndex];
+      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-source-fallback', {
+        source: nextFile === item.file ? 'original-file' : 'staged-file',
+        fileSize: nextFile.size, fileType: nextFile.type || null
+      });
+      releaseThumbnail(item);
+      applyFile(nextFile);
+      return;
+    }
     if (!triedStagedFallback && item.stagedRef) {
       triedStagedFallback = true;
       if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-start');
@@ -1015,27 +1064,10 @@ function createLazyThumbImage(item, altText = '') {
           return;
         }
         throw new Error('Cópia temporária indisponível');
-      }).catch(error => {
-        if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-failure', { errorName: error?.name || null, errorMessage: error?.message || String(error) });
-        const box = img.parentElement;
-        img.remove();
-        if (box && !$('.no-preview', box)) {
-          const none = document.createElement('div');
-          none.className = 'no-preview';
-          none.textContent = 'Prévia indisponível';
-          box.append(none);
-        }
-      });
+      }).catch(error => showPreviewUnavailable(error));
       return;
     }
-    const box = img.parentElement;
-    img.remove();
-    if (box && !$('.no-preview', box)) {
-      const none = document.createElement('div');
-      none.className = 'no-preview';
-      none.textContent = 'Prévia indisponível';
-      box.append(none);
-    }
+    showPreviewUnavailable();
   };
 
   // Aguarda a inserção efetiva no DOM antes de iniciar a decodificação.
@@ -1058,7 +1090,14 @@ function createLazyThumbImage(item, altText = '') {
       });
     }
     if (item.thumbnailUrl) img.src = item.thumbnailUrl;
-    else applyFile(item.stagedFile || item.file);
+    else {
+      const initialFile = previewFiles[0] || item.file;
+      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-initial-source', {
+        source: initialFile === item.file ? 'original-file' : 'staged-file',
+        readBlocked: Boolean(item.readBlocked), fileSize: initialFile?.size ?? null
+      });
+      applyFile(initialFile);
+    }
   });
   return img;
 }
