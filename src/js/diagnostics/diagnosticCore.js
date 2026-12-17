@@ -7,9 +7,13 @@ export function classifyDiagnosticSeverity(record = {}) {
 
   const stage = String(record.stage || '').toLowerCase();
   const status = String(record.gpsStatus || record.originalGpsStatus || record.status || '').toLowerCase();
-  if (/(error|failure|failed|exception|terminal-failure|write-failure|read-failure)/.test(stage)) return 'error';
-  if (['error', 'failed', 'failure'].includes(status)) return 'error';
-  if (['redacted', 'incomplete', 'unknown', 'not-readable', 'read_failed'].includes(status)) return 'attention';
+  // Somente falhas terminais ou erros efetivos de leitura/processamento ficam em vermelho.
+  if (/^(staging-failure|staging-terminal-failure|gps-read-error|metadata-read-error|read-failed|write-failed)$/.test(stage)) return 'error';
+  if (['error', 'failed', 'failure', 'not-readable', 'read_failed'].includes(status)) return 'error';
+  // Falhas de sondagem/fallback e GPS redigido/incompleto são avisos: podem existir
+  // caminhos alternativos bem-sucedidos e não significam, isoladamente, perda de dados.
+  if (/(failure|failed|fallback)/.test(stage)) return 'attention';
+  if (['redacted', 'incomplete', 'unknown', 'not_read', 'not-checked'].includes(status)) return 'attention';
   return 'info';
 }
 

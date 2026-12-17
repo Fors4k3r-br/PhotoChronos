@@ -32,7 +32,7 @@ import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineLi
 import { readJpegGps } from './js/metadata/jpegExif.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder } from './js/reorder.js';
-import { createDiagnosticRecord, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
+import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
   stageGalleryFile,
@@ -678,26 +678,41 @@ function renderThumbDiagnosticPanel() {
   const panel = document.getElementById('thumbDiagnosticPanel');
   const list = document.getElementById('thumbDiagnosticList');
   const summary = document.getElementById('thumbDiagnosticSummary');
+  const led = document.getElementById('thumbDiagnosticLed');
   if (!panel || !list) return;
   const thumbRecords = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
   const gpsRecords = window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || [];
   const records = [
     ...thumbRecords.map(record => ({ ...record, diagnosticType: 'miniatura' })),
     ...gpsRecords.map(record => ({ ...record, diagnosticType: 'GPS/EXIF' }))
-  ].sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+  ].sort((a, b) => String(a.at || a.timestamp || '').localeCompare(String(b.at || b.timestamp || '')));
   if (!records.length) return;
   panel.hidden = false;
-  if (summary) summary.textContent = `${gpsRecords.length} diagnóstico(s) GPS · ${thumbRecords.length} registro(s) de leitura/miniatura`;
+  const diagnosticSummary = summarizeDiagnostics(records);
+  const statusLabels = {
+    ok: 'Sem erros ou avisos',
+    attention: 'Atenção necessária',
+    error: 'Erro detectado'
+  };
+  if (summary) {
+    const { error, attention, info } = diagnosticSummary.counts;
+    summary.textContent = `${statusLabels[diagnosticSummary.status]} · ${error} erro(s) · ${attention} atenção · ${info} informativo(s)`;
+  }
+  if (led) {
+    led.dataset.status = diagnosticSummary.status;
+    led.setAttribute('aria-label', statusLabels[diagnosticSummary.status]);
+    led.title = statusLabels[diagnosticSummary.status];
+  }
   list.replaceChildren();
   records.forEach((record, index) => {
     const row = document.createElement('li');
-    const failed = /error|failure|not-readable|read_failed|unknown|redacted/.test(`${record.stage || ''} ${record.gpsStatus || ''} ${record.originalGpsStatus || ''}`);
+    const severity = classifyDiagnosticSeverity(record);
     const title = document.createElement('strong');
     title.textContent = `${index + 1}. ${record.diagnosticType === 'GPS/EXIF' ? 'GPS/EXIF · ' + (record.file || 'foto') : (THUMB_DIAG_LABELS[record.stage] || record.stage)}`;
-    title.className = failed ? 'thumb-diag-failed' : 'thumb-diag-ok';
+    title.className = `thumb-diag-${severity}`;
     const detail = document.createElement('small');
     const values = Object.entries(record)
-      .filter(([key]) => !['at', 'itemId', 'file', 'stage', 'diagnosticType'].includes(key))
+      .filter(([key]) => !['at', 'timestamp', 'itemId', 'id', 'file', 'stage', 'diagnosticType', 'severity', 'schemaVersion'].includes(key))
       .map(([key, value]) => `${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
     detail.textContent = `${record.stage || record.diagnosticType} · ${values.join(' · ') || 'Sem detalhes adicionais'}`;
     row.append(title, detail);

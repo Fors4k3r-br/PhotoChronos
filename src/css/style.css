@@ -846,10 +846,23 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 #gpsReplaceDialog .btn-row .btn { width: 100%; }
 
 
-/* Painel temporário de diagnóstico da primeira miniatura */
+/* Painel comum de diagnóstico técnico */
 .thumb-diagnostic { margin-top: 14px; border: 1px solid var(--line); }
+.thumb-diagnostic-details > summary { list-style: none; cursor: pointer; }
+.thumb-diagnostic-details > summary::-webkit-details-marker { display: none; }
+.thumb-diagnostic-summary-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.thumb-diagnostic-heading { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.thumb-diagnostic-heading strong, .thumb-diagnostic-heading small { display: block; overflow-wrap: anywhere; }
+.thumb-diagnostic-heading strong { font-size: 1rem; }
+.thumb-diagnostic-heading small { margin-top: 3px; font-size: .78rem; }
+.thumb-diagnostic-expand { color: var(--muted); font-size: .78rem; white-space: nowrap; }
+.thumb-diagnostic-expand::after { content: '＋'; margin-left: 6px; }
+.thumb-diagnostic-details[open] .thumb-diagnostic-expand::after { content: '－'; }
+.thumb-diagnostic-led { flex: 0 0 12px; width: 12px; height: 12px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent); }
+.thumb-diagnostic-led[data-status="attention"] { background: #d99018; box-shadow: 0 0 0 3px color-mix(in srgb, #d99018 17%, transparent); }
+.thumb-diagnostic-led[data-status="error"] { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 17%, transparent); }
+.thumb-diagnostic-content { padding-top: 14px; }
 .thumb-diagnostic-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.thumb-diagnostic-head h3 { margin: 0 0 4px; font-size: 1rem; }
 .thumb-diagnostic-head p { margin: 0; font-size: .8rem; overflow-wrap: anywhere; }
 .thumb-diagnostic .hint { margin: 12px 0 8px; }
 .thumb-diagnostic-list { margin: 0; padding-left: 24px; display: grid; gap: 9px; }
@@ -857,5 +870,6 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 .thumb-diagnostic-list strong, .thumb-diagnostic-list small { display: block; overflow-wrap: anywhere; }
 .thumb-diagnostic-list strong { font-size: .86rem; }
 .thumb-diagnostic-list small { margin-top: 2px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
-.thumb-diag-ok { color: var(--ok); }
-.thumb-diag-failed { color: var(--danger); }
+.thumb-diag-info { color: var(--ok); }
+.thumb-diag-attention { color: #d99018; }
+.thumb-diag-error { color: var(--danger); }

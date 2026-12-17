@@ -15,7 +15,10 @@ assert.match(app, /hasLongitude: Array\.isArray/, 'Apenas a presença da longitu
 assert.match(app, /Relatório sem coordenadas GPS/, 'O relatório deve declarar a exclusão de coordenadas.');
 assert.doesNotMatch(app, /latitude:\s*item\.gpsInfo\.lat|longitude:\s*item\.gpsInfo\.lon/, 'Não pode exportar coordenadas GPS.');
 assert.match(html, /exportPhotoChronosDiagnosticBtn/, 'A interface deve oferecer exportação do diagnóstico.');
-assert.match(html, /Não inclui coordenadas nem conteúdo das fotos/, 'A interface deve informar os limites de privacidade.');
+assert.match(html, /não inclui coordenadas GPS nem conteúdo das fotos/i, 'A interface deve informar os limites de privacidade.');
+assert.match(html, /<details id="thumbDiagnosticDetails"/, 'O painel deve iniciar recolhido por padrão.');
+assert.match(html, /thumbDiagnosticLed/, 'O painel deve apresentar um LED de situação.');
+assert.match(app, /classifyDiagnosticSeverity\(record\)/, 'A lista deve usar a classificação comum de gravidade.');
 assert.match(app, /if \(!isNativeAndroid && item\.gpsStatus === 'redacted'\)/, 'A comparação independente deve ficar restrita ao PWA e ao caso redacted.');
 assert.match(app, /sourceAndReadableBytesEqual/, 'O diagnóstico deve comparar os bytes do original e do staging.');
 assert.match(changelog, /version: '0\.6\.56'[\s\S]*?build: 56/, 'A versão 0.6.56 deve estar registrada.');

@@ -168,15 +168,20 @@
       <p class="hint muted">Arraste a alça para reordenar ou solte uma foto sobre um grupo. Clique em um grupo para configurar e ordenar fotos.</p>
       <div id="gallery" class="gallery"></div>
       <section id="thumbDiagnosticPanel" class="card thumb-diagnostic" hidden aria-live="polite">
-        <div class="thumb-diagnostic-head">
-          <div>
-            <h3>Diagnóstico técnico</h3>
-            <p id="thumbDiagnosticSummary" class="muted">Aguardando registros…</p>
+        <details id="thumbDiagnosticDetails" class="thumb-diagnostic-details">
+          <summary class="thumb-diagnostic-summary-row">
+            <span class="thumb-diagnostic-heading"><span id="thumbDiagnosticLed" class="thumb-diagnostic-led" data-status="ok" aria-label="Situação normal"></span><span><strong>Diagnóstico técnico</strong><small id="thumbDiagnosticSummary" class="muted">Aguardando registros…</small></span></span>
+            <span class="thumb-diagnostic-expand" aria-hidden="true">Detalhes</span>
+          </summary>
+          <div class="thumb-diagnostic-content">
+            <div class="thumb-diagnostic-head">
+              <p class="muted">Registros de leitura GPS/EXIF, miniaturas e cache temporário.</p>
+              <button type="button" id="exportPhotoChronosDiagnosticBtn" class="btn small secondary">Exportar diagnóstico</button>
+            </div>
+            <p class="hint muted">O relatório JSON não inclui coordenadas GPS nem conteúdo das fotos. Ele é salvo no dispositivo e não é enviado automaticamente.</p>
+            <ol id="thumbDiagnosticList" class="thumb-diagnostic-list"></ol>
           </div>
-          <button type="button" id="exportPhotoChronosDiagnosticBtn" class="btn small secondary">Exportar diagnóstico</button>
-        </div>
-        <p class="hint muted">Relatório de leitura GPS/EXIF e cache temporário. Não inclui coordenadas nem conteúdo das fotos; o arquivo é salvo no dispositivo e não é enviado automaticamente.</p>
-        <ol id="thumbDiagnosticList" class="thumb-diagnostic-list"></ol>
+        </details>
       </section>
     </div>
   </section>

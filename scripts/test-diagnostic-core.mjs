@@ -9,6 +9,11 @@ assert.equal(gpsAttention.platform, 'android-pwa');
 
 const stagingError = createDiagnosticRecord({ stage: 'staging-failure', module: 'file-access' });
 assert.equal(stagingError.severity, 'error');
+assert.equal(classifyDiagnosticSeverity({ stage: 'staging-terminal-failure' }), 'error');
+assert.equal(classifyDiagnosticSeverity({ stage: 'input-read-probe-failure' }), 'attention');
+assert.equal(classifyDiagnosticSeverity({ stage: 'staged-fallback-failure' }), 'attention');
+assert.equal(classifyDiagnosticSeverity({ gpsStatus: 'incomplete' }), 'attention');
+assert.equal(classifyDiagnosticSeverity({ gpsStatus: 'redacted' }), 'attention');
 assert.equal(classifyDiagnosticSeverity({ severity: 'info', stage: 'read-failure' }), 'info');
 
 const summary = summarizeDiagnostics([gpsAttention, stagingError, createDiagnosticRecord({ stage: 'decode-success' })]);
