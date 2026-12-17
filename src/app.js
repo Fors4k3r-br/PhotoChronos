@@ -796,13 +796,14 @@ async function exportPhotoChronosDiagnostic() {
   ];
   const diagnosticSummary = summarizeDiagnostics(allRecords);
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const errorRecords = allRecords.filter(record => classifyDiagnosticSeverity(record) === 'error');
-  const errorItemIds = [...new Set(errorRecords.map(record => record.itemId || record.id).filter(Boolean))];
+  // Fotos associadas a erros (vermelho) ou avisos (laranja) podem ser anexadas.
+  const attachableRecords = allRecords.filter(record => ['error', 'attention'].includes(classifyDiagnosticSeverity(record)));
+  const attachableItemIds = [...new Set(attachableRecords.map(record => record.itemId || record.id).filter(Boolean))];
   let includeOriginals = false;
 
-  if (errorItemIds.length) {
+  if (attachableItemIds.length) {
     includeOriginals = window.confirm(
-      `O diagnóstico contém ${errorItemIds.length} foto(s) associada(s) a erro(s).\n\n` +
+      `O diagnóstico contém ${attachableItemIds.length} foto(s) associada(s) a erro(s) ou aviso(s).\n\n` +
       'Deseja incluir as fotos originais no arquivo ZIP?\n\n' +
       'Atenção: as fotos podem conter localização GPS, data, horário e outros metadados pessoais. ' +
       'Os arquivos originais serão incluídos sem alteração. Compartilhe o ZIP somente se estiver de acordo.'
@@ -812,63 +813,91 @@ async function exportPhotoChronosDiagnostic() {
   const attachmentEntries = [];
   const attachmentManifest = [];
   if (includeOriginals) {
-    for (const itemId of errorItemIds) {
+    for (const itemId of attachableItemIds) {
       const item = state.items.find(candidate => candidate.id === itemId);
-      let original = item?.file || null;
       let accessError = null;
-      try {
-        if ((!original || typeof original.slice !== 'function') && item?.handle?.getFile) {
-          original = await item.handle.getFile();
-        }
-        if ((!original || typeof original.slice !== 'function') && item?.safUri) {
-          original = await readSafFile(item.safUri, {
+      const candidates = [];
+      if (item?.file) candidates.push({ file: item.file, source: 'original' });
+      if (item?.handle?.getFile) {
+        try { candidates.push({ file: await item.handle.getFile(), source: 'file-handle' }); }
+        catch (error) { accessError = String(error?.message || error).slice(0, 240); }
+      }
+      if (item?.safUri) {
+        try {
+          const safFile = await readSafFile(item.safUri, {
             name: item.file?.name || 'foto', type: item.file?.type || 'application/octet-stream',
             lastModified: item.file?.lastModified || 0, size: item.file?.size
           });
+          candidates.push({ file: safFile, source: 'saf-original' });
+        } catch (error) { accessError = String(error?.message || error).slice(0, 240); }
+      }
+      // A cópia temporária foi capturada logo após a seleção e pode continuar legível
+      // mesmo quando o provedor Android revoga o acesso ao File original.
+      if (item?.stagedFile) candidates.push({ file: item.stagedFile, source: 'staged-copy' });
+
+      let attachmentBlob = null;
+      let attachmentName = item?.file?.name || `foto-${itemId}`;
+      let attachmentSource = null;
+      for (const candidate of candidates) {
+        try {
+          if (!candidate.file || typeof candidate.file.arrayBuffer !== 'function') continue;
+          const bytes = await candidate.file.arrayBuffer();
+          if (bytes.byteLength !== candidate.file.size) throw new Error(`Leitura incompleta (${bytes.byteLength} de ${candidate.file.size} bytes).`);
+          attachmentBlob = new Blob([bytes], { type: candidate.file.type || 'application/octet-stream' });
+          attachmentName = candidate.file.name || attachmentName;
+          attachmentSource = candidate.source;
+          break;
+        } catch (error) {
+          accessError = String(error?.message || error).slice(0, 240);
         }
-      } catch (error) {
-        accessError = String(error?.message || error).slice(0, 240);
       }
 
-      if (original && typeof original.slice === 'function') {
-        const path = makeDiagnosticPhotoPath(original.name || item?.file?.name || `foto-${itemId}`, itemId);
-        attachmentEntries.push({ path, file: original });
-        attachmentManifest.push({ itemId, file: path, size: original.size, included: true });
+      if (attachmentBlob) {
+        const path = makeDiagnosticPhotoPath(attachmentName, itemId);
+        attachmentEntries.push({ path, file: attachmentBlob });
+        attachmentManifest.push({ itemId, file: path, size: attachmentBlob.size, included: true, source: attachmentSource });
       } else {
         attachmentManifest.push({
           itemId,
           file: item?.file?.name || null,
           included: false,
-          reason: accessError || 'Arquivo original indisponível nesta sessão.'
+          reason: accessError || 'Arquivo original e cópia temporária indisponíveis nesta sessão.'
         });
       }
     }
   }
 
   const payload = buildPhotoChronosDiagnosticPayload(
-    allRecords, attachmentManifest, errorItemIds.length ? (includeOriginals ? 'granted' : 'declined') : 'not-requested'
+    allRecords, attachmentManifest, attachableItemIds.length ? (includeOriginals ? 'granted' : 'declined') : 'not-requested'
   );
   const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
 
   if (attachmentEntries.length) {
-    const zip = await createZipBlob([
-      { path: 'PhotoChronos_diagnostico.json', file: jsonBlob },
-      ...attachmentEntries
-    ]);
-    downloadDiagnosticBlob(zip, `PhotoChronos_diagnostico_${timestamp}.zip`);
-    const unavailable = attachmentManifest.filter(entry => !entry.included).length;
-    toast(
-      unavailable
-        ? `Diagnóstico ZIP exportado. ${attachmentEntries.length} foto(s) incluída(s); ${unavailable} indisponível(is).`
-        : `Diagnóstico ZIP exportado com ${attachmentEntries.length} foto(s) original(is).`,
-      unavailable ? 'info' : 'ok', 6000
-    );
-    return;
+    try {
+      const zip = await createZipBlob([
+        { path: 'PhotoChronos_diagnostico.json', file: jsonBlob },
+        ...attachmentEntries
+      ]);
+      downloadDiagnosticBlob(zip, `PhotoChronos_diagnostico_${timestamp}.zip`);
+      const unavailable = attachmentManifest.filter(entry => !entry.included).length;
+      toast(
+        unavailable
+          ? `Diagnóstico ZIP exportado. ${attachmentEntries.length} foto(s) anexada(s); ${unavailable} indisponível(is).`
+          : `Diagnóstico ZIP exportado com ${attachmentEntries.length} foto(s).`,
+        unavailable ? 'info' : 'ok', 7000
+      );
+      return;
+    } catch (zipError) {
+      console.warn('[PhotoChronos] Falha ao criar ZIP do diagnóstico; exportando JSON.', zipError);
+      downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
+      toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi exportado normalmente.', 'info', 8000);
+      return;
+    }
   }
 
   downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
   if (includeOriginals) {
-    toast('JSON exportado. Nenhuma foto original pôde ser anexada; consulte o manifesto no relatório.', 'info', 6000);
+    toast('Não foi possível anexar as imagens. O diagnóstico JSON foi exportado normalmente.', 'info', 8000);
   } else {
     toast('Diagnóstico JSON exportado sem anexos de fotos.', 'ok', 5000);
   }
@@ -2012,7 +2041,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   // No APK, preserva-se exatamente a regra anterior: staging JS apenas na galeria.
   const shouldStageFiles = !isNativeAndroid || source === 'gallery';
   const immediateStagingPromises = new Map();
-  const startStagingImmediately = isNativeAndroid && source === 'gallery';
+  const startStagingImmediately = !isNativeAndroid || source === 'gallery';
   if (startStagingImmediately) {
     for (let i = 0; i < candidateItems.length; i++) {
       const item = candidateItems[i];
@@ -2022,7 +2051,8 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       immediateStagingPromises.set(item.id, stageGalleryFile(
         item.id,
         item.file,
-        i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined
+        i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined,
+        { captureBeforeStorage: !isNativeAndroid }
       ));
     }
   }

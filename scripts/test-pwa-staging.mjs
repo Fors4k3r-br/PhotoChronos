@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { stageGalleryFile, readStagedGalleryFile, removeStagedGalleryFile } from '../src/js/galleryStore.js';
 
 const files = new Map();
+const operationOrder = [];
 const directory = {
   async getFileHandle(key) {
     return {
@@ -25,7 +26,7 @@ const directory = {
 
 Object.defineProperty(globalThis, 'navigator', {
   configurable: true,
-  value: { storage: { async getDirectory() { return { async getDirectoryHandle() { return directory; } }; } } }
+  value: { storage: { async getDirectory() { operationOrder.push('storage-directory'); return { async getDirectoryHandle() { return directory; } }; } } }
 });
 
 for (const [source, id] of [['files', 'file-picker'], ['folder', 'folder-picker'], ['gallery', 'gallery-picker']]) {
@@ -42,5 +43,21 @@ for (const [source, id] of [['files', 'file-picker'], ['folder', 'folder-picker'
   await removeStagedGalleryFile(stagedRef);
   assert.equal(files.has(id), false, `temporário deve ser removido para source=${source}`);
 }
+
+
+// A captura PWA deve ler o File antes de consultar/criar o diretório OPFS.
+const earlyBytes = Uint8Array.from([0xff, 0xd8, 9, 8, 7, 0xff, 0xd9]);
+const earlyFile = new File([earlyBytes], 'galeria-imediata.jpg', { type: 'image/jpeg', lastModified: 456 });
+const diagnosticStages = [];
+const originalArrayBuffer = earlyFile.arrayBuffer.bind(earlyFile);
+earlyFile.arrayBuffer = async () => { operationOrder.push('file-bytes-read'); return originalArrayBuffer(); };
+operationOrder.length = 0;
+const earlyRef = await stageGalleryFile('gallery-immediate', earlyFile, stage => diagnosticStages.push(stage), { captureBeforeStorage: true });
+assert.ok(operationOrder.indexOf('file-bytes-read') >= 0);
+assert.ok(operationOrder.indexOf('file-bytes-read') < operationOrder.indexOf('storage-directory'), 'a leitura do arquivo deve acontecer antes de qualquer acesso ao OPFS');
+assert.ok(diagnosticStages.includes('immediate-capture-complete'));
+const earlyStaged = await readStagedGalleryFile(earlyRef, { name: earlyFile.name, type: earlyFile.type, size: earlyFile.size, lastModified: earlyFile.lastModified });
+assert.deepEqual(new Uint8Array(await earlyStaged.arrayBuffer()), earlyBytes, 'a cópia PWA deve preservar exatamente os bytes capturados');
+await removeStagedGalleryFile(earlyRef);
 
 console.log('OK: staging OPFS e integridade byte a byte para Escolher arquivo, Escolher pasta e Escolher da galeria; limpeza validada.');

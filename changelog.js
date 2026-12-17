@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.59';
-export const APP_BUILD = 59;
+export const APP_VERSION = '0.6.60';
+export const APP_BUILD = 60;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.60',
+    build: 60,
+    date: '2026-12-17',
+    changes: [
+      'No PWA, captura os bytes dos arquivos imediatamente após a seleção, antes de acessar OPFS, e usa a cópia validada como fonte do processamento.',
+      'Permite anexar fotos associadas a erros e avisos no diagnóstico; se a leitura da foto ou a criação do ZIP falhar, informa o usuário e exporta o JSON normalmente.'
+    ]
+  },
   {
     version: '0.6.59',
     build: 59,

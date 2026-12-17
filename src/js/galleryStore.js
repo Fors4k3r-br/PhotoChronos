@@ -81,8 +81,23 @@ async function readFileBytes(file, onDiagnostic) {
   }
 }
 
-export async function stageGalleryFile(id, file, onDiagnostic) {
+export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
   const totalStarted = performance.now();
+  // No PWA, captura os bytes antes de qualquer espera por OPFS/permissões.
+  // O APK mantém o comportamento anterior, pois não ativa captureBeforeStorage.
+  let bytes = null;
+  if (options.captureBeforeStorage) {
+    emitDiagnostic(onDiagnostic, 'immediate-capture-start', { fileSize: file.size });
+    bytes = await readFileBytes(file, onDiagnostic);
+    if (bytes.byteLength !== file.size) {
+      const error = new Error(`Leitura inicial incompleta (${bytes.byteLength} de ${file.size} bytes).`);
+      error.name = 'NotReadableError';
+      throw error;
+    }
+    emitDiagnostic(onDiagnostic, 'immediate-capture-complete', {
+      bytesRead: bytes.byteLength, sizeMatches: true
+    });
+  }
   emitDiagnostic(onDiagnostic, 'staging-capabilities', {
     fileSize: file.size, fileType: file.type || null,
     hasArrayBuffer: typeof file.arrayBuffer === 'function',
@@ -94,18 +109,17 @@ export async function stageGalleryFile(id, file, onDiagnostic) {
   emitDiagnostic(onDiagnostic, 'opfs-directory', {
     available: Boolean(dir), durationMs: elapsed(dirStarted)
   });
-  let bytes = null;
   let opfsError = null;
 
   if (dir) {
     const directStarted = performance.now();
     try {
-      emitDiagnostic(onDiagnostic, 'opfs-file-write-start');
+      emitDiagnostic(onDiagnostic, bytes ? 'opfs-captured-bytes-write-start' : 'opfs-file-write-start');
       const handle = await dir.getFileHandle(id, { create: true });
       const writable = await handle.createWritable();
       try {
-        await writable.write(file);
-        emitDiagnostic(onDiagnostic, 'opfs-file-write-complete', { durationMs: elapsed(directStarted) });
+        await writable.write(bytes || file);
+        emitDiagnostic(onDiagnostic, bytes ? 'opfs-captured-bytes-write-complete' : 'opfs-file-write-complete', { durationMs: elapsed(directStarted) });
         await writable.close();
       } catch (error) {
         await writable.abort().catch(() => {});
@@ -118,8 +132,8 @@ export async function stageGalleryFile(id, file, onDiagnostic) {
         expectedSize: file.size, sizeMatches: stored.size === file.size
       });
       if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
-      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: 'file-stream', totalDurationMs: elapsed(totalStarted) });
-      return { backend: 'opfs', key: id, writeMode: 'file-stream' };
+      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', totalDurationMs: elapsed(totalStarted) });
+      return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream' };
     } catch (error) {
       opfsError = error;
       emitDiagnostic(onDiagnostic, 'opfs-file-write-failure', {

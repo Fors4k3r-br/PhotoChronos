@@ -17,11 +17,14 @@ assert.doesNotMatch(app, /latitude:\s*item\.gpsInfo\.lat|longitude:\s*item\.gpsI
 assert.match(html, /exportPhotoChronosDiagnosticBtn/, 'A interface deve oferecer exportação do diagnóstico.');
 assert.match(html, /não inclui coordenadas GPS[\s\S]*autorizar a inclusão das fotos originais no ZIP[\s\S]*metadados pessoais/i, 'A interface deve informar os limites de privacidade e pedir autorização antes dos anexos.');
 assert.match(app, /window\.confirm\([\s\S]*incluir as fotos originais no arquivo ZIP/i, 'A inclusão de fotos originais deve depender de consentimento explícito.');
-assert.match(app, /classifyDiagnosticSeverity\(record\) === 'error'/, 'Somente fotos ligadas a erros podem ser anexadas.');
+assert.match(app, /\['error', 'attention'\]\.includes\(classifyDiagnosticSeverity\(record\)\)/, 'Fotos ligadas a erros e avisos devem poder ser anexadas.');
+assert.match(app, /Não foi possível anexar as imagens[\s\S]*JSON foi exportado normalmente/, 'Falha nos anexos deve preservar a exportação JSON.');
 assert.match(app, /PhotoChronos_diagnostico\.json/, 'O ZIP deve conter o JSON do diagnóstico.');
 assert.match(html, /<details id="thumbDiagnosticDetails"/, 'O painel deve iniciar recolhido por padrão.');
 assert.match(html, /thumbDiagnosticLed/, 'O painel deve apresentar um LED de situação.');
 assert.match(app, /classifyDiagnosticSeverity\(record\)/, 'A lista deve usar a classificação comum de gravidade.');
+assert.match(app, /source: 'staged-copy'/, 'A cópia temporária deve ser usada como alternativa para anexar a foto.');
+assert.match(app, /Não foi possível anexar as imagens ao ZIP[\s\S]*JSON foi exportado normalmente/, 'Falha ao gerar ZIP deve resultar na exportação do JSON.');
 assert.match(app, /if \(!isNativeAndroid && item\.gpsStatus === 'redacted'\)/, 'A comparação independente deve ficar restrita ao PWA e ao caso redacted.');
 assert.match(app, /sourceAndReadableBytesEqual/, 'O diagnóstico deve comparar os bytes do original e do staging.');
 assert.match(changelog, /version: '0\.6\.56'[\s\S]*?build: 56/, 'A versão 0.6.56 deve estar registrada.');
