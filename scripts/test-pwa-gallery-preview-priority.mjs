@@ -7,7 +7,7 @@ const addEnd = app.indexOf('\nfunction ', addStart + 20);
 const addFiles = app.slice(addStart, addEnd > addStart ? addEnd : undefined);
 
 assert.match(addFiles, /const isPwaGalleryImport = source === 'gallery' && !isNativeAndroid;/, 'Deve isolar o fluxo do botão Escolher da Galeria no PWA.');
-assert.match(addFiles, /const startStagingImmediately = \(!isNativeAndroid && !isPwaGalleryImport\) \|\| \(isNativeAndroid && source === 'gallery'\);/, 'No PWA Galeria não deve haver disparo simultâneo de staging antes do loop sequencial.');
+assert.match(addFiles, /const stagingPromise = isPwaGalleryImport\s*\?\s*\(captureChain = captureChain\.then\(runStage, runStage\)\)\s*:\s*runStage\(\);/, 'No PWA Galeria a captura imediata deve ocorrer em cadeia sequencial (captureChain) antes de operações assíncronas.');
 
 const stagingLoopPos = addFiles.indexOf('if (shouldStageFiles)');
 const renderPos = addFiles.indexOf('renderGallery();', stagingLoopPos);
