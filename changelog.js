@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.66';
-export const APP_BUILD = 66;
+export const APP_VERSION = '0.6.67';
+export const APP_BUILD = 67;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.67',
+    build: 67,
+    date: '2026-12-17',
+    changes: [
+      'No PWA (Escolher da Galeria), copia os arquivos selecionados sequencialmente para o cache temporário antes de iniciar a geração de miniaturas ou a leitura de metadados/EXIF, sem disparar leituras simultâneas.',
+      'Valida o conteúdo gravado no cache temporário (tamanho, leitura de confirmação e assinatura binária não vazia) antes de considerar a cópia concluída.',
+      'Impede a geração de miniaturas a partir do arquivo original quando a leitura ou cópia para o cache temporário falhar no PWA.',
+      'Identifica individualmente cada foto que falhar na cópia com botão de nova tentativa individual, mantendo intactos os fluxos nativos do APK.'
+    ]
+  },
   {
     version: '0.6.66',
     build: 66,

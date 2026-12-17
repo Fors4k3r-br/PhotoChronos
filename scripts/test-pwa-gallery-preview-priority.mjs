@@ -2,22 +2,18 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 
 const app = fs.readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
-const primeStart = app.indexOf('function primeGalleryThumbnail(item)');
-const primeEnd = app.indexOf('function createLazyThumbImage(item', primeStart);
-assert.ok(primeStart >= 0 && primeEnd > primeStart, 'A função de prioridade da miniatura deve existir.');
-const prime = app.slice(primeStart, primeEnd);
-assert.match(prime, /URL\.createObjectURL\(item\.file\)/, 'A URL da foto original deve ser criada antes do staging.');
-assert.match(prime, /warmup\.src = item\.thumbnailUrl/, 'A decodificação da miniatura deve começar imediatamente.');
-assert.match(prime, /item\.previewWarmupSucceeded = true/, 'O sucesso da prévia antecipada deve ser preservado.');
-
 const addStart = app.indexOf('async function addFiles(');
 const addEnd = app.indexOf('\nfunction ', addStart + 20);
 const addFiles = app.slice(addStart, addEnd > addStart ? addEnd : undefined);
-const primeCall = addFiles.indexOf('primeGalleryThumbnail(firstPreviewable)');
-const stagingCall = addFiles.indexOf('stageGalleryFile(');
-assert.ok(primeCall >= 0 && stagingCall > primeCall, 'A primeira prévia deve ser iniciada antes de stageGalleryFile().');
-assert.match(addFiles.slice(0, stagingCall), /source === 'gallery' && !isNativeAndroid/, 'A alteração deve ficar restrita à galeria no PWA.');
 
-assert.match(app, /!item\.previewWarmupSucceeded\)\s*\{/, 'A falha de staging não deve descartar uma miniatura já decodificada.');
-assert.match(app, /prioritizeThumbnail\) \? 'lazy' : 'eager'/, 'A primeira miniatura deve carregar sem lazy loading.');
-console.log('OK: primeira miniatura pré-carregada antes do staging no Android PWA; prioridade eager; APK preservado.');
+assert.match(addFiles, /const isPwaGalleryImport = source === 'gallery' && !isNativeAndroid;/, 'Deve isolar o fluxo do botão Escolher da Galeria no PWA.');
+assert.match(addFiles, /const startStagingImmediately = \(!isNativeAndroid && !isPwaGalleryImport\) \|\| \(isNativeAndroid && source === 'gallery'\);/, 'No PWA Galeria não deve haver disparo simultâneo de staging antes do loop sequencial.');
+
+const stagingLoopPos = addFiles.indexOf('if (shouldStageFiles)');
+const renderPos = addFiles.indexOf('renderGallery();', stagingLoopPos);
+const metaLoopPos = addFiles.indexOf('readPhotoMetadata(readableFile)', stagingLoopPos);
+assert.ok(stagingLoopPos >= 0 && renderPos > stagingLoopPos && metaLoopPos > renderPos, 'Cópia sequencial deve concluir antes de renderizar miniaturas e ler metadados.');
+
+assert.match(app, /isPwaGallery && \(item\.copyFailed \|\| item\.readBlocked/, 'Não deve tentar gerar miniatura a partir do arquivo original quando a leitura/cópia falhar no PWA.');
+assert.match(app, /async function retrySingleGalleryCopy\(itemId\)/, 'Deve permitir nova tentativa individual para fotos com falha na cópia.');
+console.log('OK: cópia sequencial validada antes de miniaturas e metadados no PWA Galeria; retry individual ativo; APK preservado.');

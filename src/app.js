@@ -1060,7 +1060,7 @@ function createLazyThumbImage(item, altText = '') {
   let fallbackInProgress = false;
   const refreshPreviewFiles = () => {
     const candidates = isPwaGallery
-      ? [item.previewBlob, item.stagedFile, item.file]
+      ? ((item.copyFailed || item.readBlocked) ? [] : [item.stagedFile, item.previewBlob])
       : [item.stagedFile || item.file, item.file, item.stagedFile];
     previewFiles = [...new Set(candidates.filter(Boolean))];
   };
@@ -1170,16 +1170,17 @@ function createLazyThumbImage(item, altText = '') {
     if (isPwaGallery && item.thumbnailWarmupPromise && !item.previewWarmupSucceeded) {
       await item.thumbnailWarmupPromise;
     }
-    if (isPwaGallery && item.readBlocked && !item.previewBlob && !item.stagedFile && !item.previewWarmupSucceeded) {
+    if (isPwaGallery && (item.copyFailed || item.readBlocked || (!item.stagedFile && !item.previewBlob && !item.previewWarmupSucceeded))) {
       if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-original-after-read-block', {
         fileSize: item.file?.size ?? null, fileType: item.file?.type || null,
-        blocked: true, previewBlobReady: false, previewWarmupSucceeded: false,
+        blocked: true, copyFailed: Boolean(item.copyFailed), previewBlobReady: false,
+        previewWarmupSucceeded: Boolean(item.previewWarmupSucceeded),
         originalFallbackSuppressed: true
       });
-      showPreviewUnavailable(new Error('O Android não permitiu ler esta foto. Selecione-a novamente ou use Escolher fotos.'));
+      showPreviewUnavailable(new Error('A cópia temporária desta foto falhou. Clique em "Tentar novamente" no cartão.'));
       return;
     }
-    const initialFile = previewFiles[0] || (isPwaGallery && item.readBlocked ? null : item.file);
+    const initialFile = previewFiles[0] || (isPwaGallery ? null : item.file);
     if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-initial-source', {
       source: initialFile === item.previewBlob ? 'captured-blob' : (initialFile === item.file ? 'original-file' : 'staged-file'),
       readBlocked: Boolean(item.readBlocked), fileSize: initialFile?.size ?? null,
@@ -1491,16 +1492,39 @@ function renderGallery() {
 
     thumb.append(badge, grip, mark);
 
+    if (item.copyFailed) {
+      card.classList.add('copy-failed');
+    }
+
     const meta = document.createElement('div');
     meta.className = 'photo-meta';
     const name = document.createElement('div');
     name.className = 'photo-name';
     name.textContent = item.relativePath || item.file.name;
     const date = document.createElement('div');
-    const line = dateLine(item);
-    date.className = 'photo-date' + (line.missing ? ' missing' : '');
-    date.textContent = line.text;
+    if (item.copyFailed) {
+      date.className = 'photo-date missing copy-failed-msg';
+      date.textContent = 'Falha ao copiar da galeria';
+      date.title = item.metadataError || 'Falha ao copiar o arquivo para o cache temporário.';
+    } else {
+      const line = dateLine(item);
+      date.className = 'photo-date' + (line.missing ? ' missing' : '');
+      date.textContent = line.text;
+    }
     meta.append(name, date);
+
+    if (item.copyFailed) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'btn ghost sm js-retry-copy';
+      retryBtn.textContent = 'Tentar novamente';
+      retryBtn.setAttribute('aria-label', `Tentar copiar novamente ${item.file.name}`);
+      retryBtn.addEventListener('click', ev => {
+        ev.stopPropagation();
+        retrySingleGalleryCopy(item.id);
+      });
+      meta.append(retryBtn);
+    }
 
     card.append(thumb, meta);
     gallery.append(card);
@@ -2124,6 +2148,79 @@ async function requestAndroidGpsPermission() {
   }
 }
 
+async function retrySingleGalleryCopy(itemId) {
+  const item = state.items.find(x => x.id === itemId);
+  if (!item) return;
+
+  const executeSingleCopy = async (sourceFile) => {
+    const stagedRef = await stageGalleryFile(item.id, sourceFile);
+    const stagedFile = await readStagedGalleryFile(stagedRef, {
+      name: sourceFile.name,
+      type: sourceFile.type,
+      lastModified: sourceFile.lastModified,
+      size: sourceFile.size
+    });
+    if (!stagedFile || stagedFile.size !== sourceFile.size) {
+      throw new Error('A cópia temporária não passou na validação de conteúdo.');
+    }
+    releaseThumbnail(item);
+    item.file = sourceFile;
+    item.relativePath = sourceFile.webkitRelativePath || sourceFile.name;
+    item.stagedRef = stagedRef;
+    item.stagedFile = stagedFile;
+    item.previewBlob = null;
+    item.copyFailed = false;
+    item.readBlocked = false;
+    item.metadataError = null;
+
+    if (isJpeg(item)) {
+      try {
+        item.gpsInfo = await readJpegGps(stagedFile);
+        item.gpsStatus = item.gpsInfo.status;
+      } catch (gpsErr) {
+        item.gpsStatus = 'unknown';
+        item.gpsInfo = { status: 'unknown', reason: gpsErr?.message || 'gps-error' };
+      }
+    }
+    const meta = await readPhotoMetadata(stagedFile);
+    if (meta.date) {
+      item.metadataDate = meta.date;
+      item.dateFromName = false;
+    } else {
+      const nameDate = extractDateFromFilename(sourceFile.name);
+      if (nameDate) {
+        item.metadataDate = nameDate;
+        item.dateFromName = true;
+      }
+    }
+    renderGallery();
+    updateChrome();
+    toast(`Cópia concluída: ${sourceFile.name}`, 'ok');
+  };
+
+  try {
+    await executeSingleCopy(item.file);
+  } catch {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*,.jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp';
+    input.onchange = async () => {
+      const chosen = input.files?.[0];
+      if (!chosen) return;
+      try {
+        await executeSingleCopy(chosen);
+      } catch (retryErr) {
+        item.copyFailed = true;
+        item.readBlocked = true;
+        item.metadataError = `Falha ao copiar "${chosen.name}" para o cache temporário: ${retryErr?.message || retryErr}`;
+        renderGallery();
+        toast(item.metadataError, 'error', 6000);
+      }
+    };
+    input.click();
+  }
+}
+
 async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false } = {}) {
   if (state.loading) {
     toast('Aguarde o carregamento atual terminar.');
@@ -2174,16 +2271,13 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   // No PWA, todas as origens usam a mesma cópia temporária validada.
   // No APK, preserva-se exatamente a regra anterior: staging JS apenas na galeria.
   const shouldStageFiles = !isNativeAndroid || source === 'gallery';
+  const isPwaGalleryImport = source === 'gallery' && !isNativeAndroid;
 
-  // No Android PWA, a primeira prévia começa antes da leitura binária/staging.
-  // O APK mantém seu caminho nativo sem esta preparação adicional.
-  if (source === 'gallery' && !isNativeAndroid) {
-    const firstPreviewable = candidateItems.find(item => browserPreviewable.has(item.format));
-    if (firstPreviewable) primeGalleryThumbnail(firstPreviewable);
-  }
-
+  // No PWA (Escolher da Galeria), não dispara leituras simultâneas nem miniaturas
+  // antes de concluir a cópia sequencial e validada para o cache temporário.
+  // Os fluxos nativos do APK permanecem intactos.
   const immediateStagingPromises = new Map();
-  const startStagingImmediately = !isNativeAndroid || source === 'gallery';
+  const startStagingImmediately = (!isNativeAndroid && !isPwaGalleryImport) || (isNativeAndroid && source === 'gallery');
   if (startStagingImmediately) {
     for (let i = 0; i < candidateItems.length; i++) {
       const item = candidateItems[i];
@@ -2260,7 +2354,16 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         const item = candidateItems[i];
         loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
-          const stagingPromise = immediateStagingPromises.get(item.id) || stageGalleryFile(item.id, item.file);
+          if (isPwaGalleryImport && i < 3) {
+            recordThumbDiagnostic(item, 'staging-start', {
+              size: item.file.size, type: item.file.type || null, sequentialPwaGallery: true
+            });
+          }
+          const stagingPromise = immediateStagingPromises.get(item.id) || stageGalleryFile(
+            item.id,
+            item.file,
+            i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined
+          );
           item.stagedRef = await stagingPromise;
           if (item.stagedRef?.previewBlob) item.previewBlob = item.stagedRef.previewBlob;
           if (item.requiresStaging) {
@@ -2269,6 +2372,8 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             });
             if (!item.stagedFile || item.stagedFile.size !== item.file.size) throw new Error('A cópia temporária não passou na validação de leitura.');
           }
+          item.copyFailed = false;
+          item.readBlocked = false;
           if (i < 3) recordThumbDiagnostic(item, 'staging-success', {
             backend: item.stagedRef?.backend || null,
             stagedBackend: item.stagedRef?.stagedBackend || null,
@@ -2280,12 +2385,24 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             errorName: stageErr?.name || null,
             errorMessage: stageErr?.message || String(stageErr)
           });
-          if (stageErr?.previewBlob) item.previewBlob = stageErr.previewBlob;
-          if (item.requiresStaging || stageErr?.name === 'NotReadableError' || /NotReadableError/i.test(stageErr?.message || '')) {
+          if (isPwaGalleryImport) {
+            if (item.stagedRef) {
+              await removeStagedGalleryFile(item.stagedRef).catch(() => {});
+              item.stagedRef = null;
+            }
+            item.stagedFile = null;
+            item.previewBlob = null;
+            item.copyFailed = true;
             item.readBlocked = true;
-            item.metadataError = `O navegador não permitiu criar uma cópia temporária legível (${item.file.name}).`;
+            item.metadataError = `Falha ao copiar "${item.file.name}" para o cache temporário: ${stageErr?.message || 'erro de leitura'}`;
           } else {
-            item.metadataError = `Falha ao criar/validar a cópia temporária (${item.file.name}): ${stageErr.message}`;
+            if (stageErr?.previewBlob) item.previewBlob = stageErr.previewBlob;
+            if (item.requiresStaging || stageErr?.name === 'NotReadableError' || /NotReadableError/i.test(stageErr?.message || '')) {
+              item.readBlocked = true;
+              item.metadataError = `O navegador não permitiu criar uma cópia temporária legível (${item.file.name}).`;
+            } else {
+              item.metadataError = `Falha ao criar/validar a cópia temporária (${item.file.name}): ${stageErr.message}`;
+            }
           }
         }
         if (loadCancelRequested) {
@@ -2324,6 +2441,10 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       }
       const item = addedItems[n];
       loadProgress.set(baseFraction + (n / addedItems.length) * spanFraction, `Carregando ${n + 1} de ${addedItems.length} · ${item.file.name}`);
+
+      if (item.copyFailed) {
+        continue;
+      }
 
       try {
         const readableFile = await resolveReadableSourceFile(item);

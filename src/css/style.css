@@ -873,3 +873,6 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 .thumb-diag-info { color: var(--ok); }
 .thumb-diag-attention { color: #d99018; }
 .thumb-diag-error { color: var(--danger); }
+
+.photo.copy-failed { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 24%, transparent); }
+.photo.copy-failed .js-retry-copy { margin-top: 6px; width: 100%; border-color: var(--danger); color: var(--danger); }

@@ -49,6 +49,23 @@ function elapsed(start) {
   return Math.round((performance.now() - start) * 10) / 10;
 }
 
+function validateStagedBinaryContent(bytes, expectedSize, fileName = '') {
+  if (!bytes || bytes.byteLength <= 0 || bytes.byteLength !== expectedSize) {
+    throw new Error(`Cópia temporária incompleta (${bytes?.byteLength ?? 0} de ${expectedSize} bytes).`);
+  }
+  const probe = new Uint8Array(bytes, 0, Math.min(32, bytes.byteLength));
+  let hasNonZeroByte = false;
+  for (let i = 0; i < probe.length; i++) {
+    if (probe[i] !== 0) {
+      hasNonZeroByte = true;
+      break;
+    }
+  }
+  if (!hasNonZeroByte) {
+    throw new Error(`Conteúdo inválido ou vazio na cópia temporária (${fileName || 'arquivo'}).`);
+  }
+}
+
 async function readFileBytes(file, onDiagnostic) {
   const started = performance.now();
   let arrayBufferError = null;
@@ -173,6 +190,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
         expectedSize: file.size, sizeMatches: stored.size === file.size
       });
       if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
+      validateStagedBinaryContent(await stored.arrayBuffer(), file.size, file.name);
       emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', totalDurationMs: elapsed(totalStarted) });
       return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', previewBlob, stagedBackend };
     } catch (error) {
@@ -208,6 +226,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
         expectedSize: file.size, sizeMatches: stored.size === file.size
       });
       if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
+      validateStagedBinaryContent(await stored.arrayBuffer(), file.size, file.name);
       emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
       return {
         backend: 'opfs', key: id, writeMode: 'array-buffer-fallback',
@@ -240,6 +259,16 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
     });
     emitDiagnostic(onDiagnostic, 'idb-write-complete', { durationMs: elapsed(dbStarted), blobSize: blob.size });
     if (blob.size !== file.size) throw new Error(`Cópia temporária incompleta (${blob.size} de ${file.size} bytes).`);
+    const confirmedRecord = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(id);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    if (!confirmedRecord?.blob || confirmedRecord.blob.size !== file.size) {
+      throw new Error(`Cópia temporária IndexedDB incompleta (${confirmedRecord?.blob?.size ?? 0} de ${file.size} bytes).`);
+    }
+    validateStagedBinaryContent(await confirmedRecord.blob.arrayBuffer(), file.size, file.name);
     emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'idb', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
     return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null, previewBlob, stagedBackend };
   } catch (error) {
@@ -265,7 +294,11 @@ export async function readStagedGalleryFile(stagedRef, fallbackMeta, onDiagnosti
     const stored = await handle.getFile();
     emitDiagnostic(onDiagnostic, 'staged-opfs-read', { durationMs: elapsed(started), storedSize: stored.size, expectedSize: fallbackMeta.size ?? null, sizeMatches: !Number.isFinite(fallbackMeta.size) || stored.size === fallbackMeta.size });
     if (Number.isFinite(fallbackMeta.size) && stored.size !== fallbackMeta.size) return null;
-    return new File([stored], fallbackMeta.name, {
+    const storedBytes = await stored.arrayBuffer();
+    if (Number.isFinite(fallbackMeta.size)) {
+      validateStagedBinaryContent(storedBytes, fallbackMeta.size, fallbackMeta.name);
+    }
+    return new File([storedBytes], fallbackMeta.name, {
       type: fallbackMeta.type || stored.type || 'application/octet-stream',
       lastModified: fallbackMeta.lastModified || stored.lastModified
     });
@@ -282,7 +315,11 @@ export async function readStagedGalleryFile(stagedRef, fallbackMeta, onDiagnosti
     if (!record?.blob) { emitDiagnostic(onDiagnostic, 'staged-idb-missing'); return null; }
     emitDiagnostic(onDiagnostic, 'staged-idb-read', { durationMs: elapsed(started), storedSize: record.blob.size, expectedSize: fallbackMeta.size ?? null, sizeMatches: !Number.isFinite(fallbackMeta.size) || record.blob.size === fallbackMeta.size });
     if (Number.isFinite(fallbackMeta.size) && record.blob.size !== fallbackMeta.size) return null;
-    return new File([record.blob], record.name || fallbackMeta.name, {
+    const recordBytes = await record.blob.arrayBuffer();
+    if (Number.isFinite(fallbackMeta.size)) {
+      validateStagedBinaryContent(recordBytes, fallbackMeta.size, record.name || fallbackMeta.name);
+    }
+    return new File([recordBytes], record.name || fallbackMeta.name, {
       type: record.type || fallbackMeta.type || 'application/octet-stream',
       lastModified: record.lastModified || fallbackMeta.lastModified
     });
