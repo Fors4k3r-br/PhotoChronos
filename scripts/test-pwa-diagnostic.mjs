@@ -16,6 +16,8 @@ assert.match(app, /Relatório sem coordenadas GPS/, 'O relatório deve declarar 
 assert.doesNotMatch(app, /latitude:\s*item\.gpsInfo\.lat|longitude:\s*item\.gpsInfo\.lon/, 'Não pode exportar coordenadas GPS.');
 assert.match(html, /exportPhotoChronosDiagnosticBtn/, 'A interface deve oferecer exportação do diagnóstico.');
 assert.match(html, /Não inclui coordenadas nem conteúdo das fotos/, 'A interface deve informar os limites de privacidade.');
-assert.match(changelog, /version: '0\.6\.55'[\s\S]*?build: 55/, 'A versão 0.6.55 deve estar registrada.');
+assert.match(app, /if \(!isNativeAndroid && item\.gpsStatus === 'redacted'\)/, 'A comparação independente deve ficar restrita ao PWA e ao caso redacted.');
+assert.match(app, /sourceAndReadableBytesEqual/, 'O diagnóstico deve comparar os bytes do original e do staging.');
+assert.match(changelog, /version: '0\.6\.56'[\s\S]*?build: 56/, 'A versão 0.6.56 deve estar registrada.');
 
 console.log('OK: relatório PWA exportável, comparação GPS original/staging, erros de leitura e exclusão de coordenadas.');

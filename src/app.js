@@ -28,7 +28,7 @@ import {
   deleteSafUri,
   setKeepScreenOn
 } from './js/platform/fileAccess.js';
-import { readPhotoMetadata, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
+import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { readJpegGps } from './js/metadata/jpegExif.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder } from './js/reorder.js';
@@ -700,6 +700,22 @@ function renderThumbDiagnosticPanel() {
     row.append(title, detail);
     list.append(row);
   });
+}
+
+async function compareFileBytesInChunks(first, second, chunkSize = 1024 * 1024) {
+  if (!first || !second || first.size !== second.size) return false;
+  for (let offset = 0; offset < first.size; offset += chunkSize) {
+    const end = Math.min(first.size, offset + chunkSize);
+    const [a, b] = await Promise.all([
+      first.slice(offset, end).arrayBuffer(),
+      second.slice(offset, end).arrayBuffer()
+    ]);
+    const left = new Uint8Array(a);
+    const right = new Uint8Array(b);
+    if (left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
 
 function recordGpsDiagnostic(item, details = {}) {
@@ -2040,9 +2056,36 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
               hasLongitude: Array.isArray(item.gpsInfo.lon),
               hasAltitude: Array.isArray(item.gpsInfo.altitude)
             });
+            let exifToolComparison = null;
+            // O ExifTool é consultado somente no PWA e somente quando o parser rápido
+            // acusa GPS zerado. O fluxo nativo do APK não executa esta rotina.
+            if (!isNativeAndroid && item.gpsStatus === 'redacted') {
+              try {
+                const exifToolOriginal = await readJpegGpsWithExifTool(item.file);
+                const readableIsOriginal = readableFile === item.file;
+                const exifToolReadable = readableIsOriginal
+                  ? exifToolOriginal
+                  : await readJpegGpsWithExifTool(readableFile);
+                const sourceAndStagedBytesEqual = readableIsOriginal
+                  ? true
+                  : await compareFileBytesInChunks(item.file, readableFile);
+                exifToolComparison = {
+                  source: exifToolOriginal,
+                  readable: exifToolReadable,
+                  sourceAndReadableAreSameObject: readableIsOriginal,
+                  sourceAndReadableBytesEqual: sourceAndStagedBytesEqual
+                };
+              } catch (exifToolError) {
+                exifToolComparison = {
+                  error: exifToolError?.name || 'ExifToolError',
+                  message: String(exifToolError?.message || 'ExifTool GPS diagnostic failed').slice(0, 240)
+                };
+              }
+            }
             item.gpsDiagnosticRecorded = true;
             recordGpsDiagnostic(item, {
               stage: 'gps-read-complete', originalGpsStatus, originalGpsReason,
+              exifToolComparison,
               gpsStatus: item.gpsStatus, gpsReason: item.gpsInfo.reason || null,
               metadataSource: item.stagedRef?.backend || 'original',
               stagedSize: item.stagedFile?.size ?? null,

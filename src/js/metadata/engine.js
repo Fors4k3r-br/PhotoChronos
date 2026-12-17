@@ -160,6 +160,83 @@ function parseJsonResult(result) {
   return result.data || {};
 }
 
+// Leitura independente do GPS pelo ExifTool. Usada apenas pelo diagnóstico PWA
+// quando o parser rápido classifica um JPEG como redacted; não grava metadados.
+function findExifTag(tags, name) {
+  if (!tags || typeof tags !== 'object') return undefined;
+  if (Object.prototype.hasOwnProperty.call(tags, name)) return tags[name];
+  const suffix = `:${name}`;
+  const key = Object.keys(tags).find(candidate => candidate.endsWith(suffix));
+  return key ? tags[key] : undefined;
+}
+
+export function summarizeExifToolGps(tags) {
+  const version = findExifTag(tags, 'GPSVersionID');
+  const latRefValue = findExifTag(tags, 'GPSLatitudeRef');
+  const lonRefValue = findExifTag(tags, 'GPSLongitudeRef');
+  const latValue = findExifTag(tags, 'GPSLatitude');
+  const lonValue = findExifTag(tags, 'GPSLongitude');
+  const altitudeValue = findExifTag(tags, 'GPSAltitude');
+  const normalizeReference = value => {
+    const text = String(value ?? '').trim().toUpperCase();
+    if (text === 'NORTH') return 'N';
+    if (text === 'SOUTH') return 'S';
+    if (text === 'EAST') return 'E';
+    if (text === 'WEST') return 'W';
+    return text;
+  };
+  const latRef = normalizeReference(latRefValue);
+  const lonRef = normalizeReference(lonRefValue);
+  const lat = latValue === undefined || latValue === null || latValue === '' ? NaN : Number(latValue);
+  const lon = lonValue === undefined || lonValue === null || lonValue === '' ? NaN : Number(lonValue);
+  const altitude = altitudeValue === undefined || altitudeValue === null || altitudeValue === '' ? NaN : Number(altitudeValue);
+  const hasLatitude = Number.isFinite(lat);
+  const hasLongitude = Number.isFinite(lon);
+  const hasAltitude = Number.isFinite(altitude);
+  const hasLatRef = ['N', 'S'].includes(latRef);
+  const hasLonRef = ['E', 'W'].includes(lonRef);
+  const hasAnyGpsTag = version !== undefined || latRefValue !== undefined || lonRefValue !== undefined || latValue !== undefined || lonValue !== undefined || altitudeValue !== undefined;
+  const coordinatesZero = hasLatitude && hasLongitude && lat === 0 && lon === 0;
+  let status = 'incomplete';
+  let reason = 'gps-tags-incomplete';
+  if (!hasAnyGpsTag) {
+    status = 'absent';
+    reason = 'no-gps-tags-found-by-exiftool';
+  } else if (hasLatitude && hasLongitude && hasLatRef && hasLonRef) {
+    status = 'valid';
+    reason = 'coordinates-and-references-valid';
+  } else if (coordinatesZero && !hasLatRef && !hasLonRef) {
+    status = 'redacted';
+    reason = 'zero-coordinates-without-valid-references';
+  }
+  return {
+    status,
+    reason,
+    gpsVersionPresent: version !== undefined,
+    hasLatitude,
+    hasLongitude,
+    hasAltitude,
+    hasLatitudeReference: hasLatRef,
+    hasLongitudeReference: hasLonRef,
+    referencesValid: hasLatRef && hasLonRef,
+    coordinatesZero
+  };
+}
+
+export async function readJpegGpsWithExifTool(file) {
+  if (!file || typeof file.slice !== 'function') throw new Error('Arquivo JPEG indisponível para leitura pelo ExifTool.');
+  const result = await runExif({
+    op: 'parse',
+    file,
+    args: [
+      '-json', '-G1', '-s', '-a',
+      '-GPSVersionID', '-GPSLatitudeRef', '-GPSLongitudeRef',
+      '-GPSLatitude#', '-GPSLongitude#', '-GPSAltitude#', '-GPSAltitudeRef'
+    ]
+  });
+  return summarizeExifToolGps(parseJsonResult(result));
+}
+
 export async function readPhotoMetadata(file) {
   if (!isSupportedImage(file)) {
     throw new Error(`Formato não suportado: ${file.name}`);

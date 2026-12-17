@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.55';
-export const APP_BUILD = 55;
+export const APP_VERSION = '0.6.56';
+export const APP_BUILD = 56;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.56',
+    build: 56,
+    date: '2026-12-17',
+    changes: [
+      'No PWA, compara o diagnóstico GPS do parser rápido com uma leitura independente do ExifTool quando um JPEG é classificado como GPS zerado; verifica também se os bytes do arquivo original e do staging são idênticos.',
+      'A comparação registra somente estados e indicadores, nunca coordenadas GPS nem conteúdo das fotos. A rotina não é executada no APK e não altera gravação ou processamento de metadados.'
+    ]
+  },
   {
     version: '0.6.55',
     build: 55,
