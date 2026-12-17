@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.56';
-export const APP_BUILD = 56;
+export const APP_VERSION = '0.6.57';
+export const APP_BUILD = 57;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.57',
+    build: 57,
+    date: '2026-12-17',
+    changes: [
+      'Introduz um núcleo comum de diagnóstico com schema versionado, identificação padronizada de plataforma e módulo, classificação de gravidade e resumo consolidado.',
+      'Mantém a coleta e os mecanismos específicos de cada plataforma; esta etapa não altera a interface do painel nem a exportação de fotos.'
+    ]
+  },
   {
     version: '0.6.56',
     build: 56,

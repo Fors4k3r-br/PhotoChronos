@@ -32,6 +32,7 @@ import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineLi
 import { readJpegGps } from './js/metadata/jpegExif.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder } from './js/reorder.js';
+import { createDiagnosticRecord, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
   stageGalleryFile,
@@ -603,7 +604,7 @@ async function resolveReadableSourceFile(item) {
    ============================================================ */
 function recordThumbDiagnostic(item, stage, details = {}) {
   // Diagnóstico temporário da primeira miniatura; não altera o arquivo nem o fluxo EXIF.
-  const record = {
+  const record = createDiagnosticRecord({
     at: new Date().toISOString(),
     itemId: item?.id || null,
     selectionIndex: item ? state.entries.findIndex(entry => entry.kind === 'photo' && entry.id === item.id) : null,
@@ -613,8 +614,10 @@ function recordThumbDiagnostic(item, stage, details = {}) {
     source: item?.source || null,
     stagedBackend: item?.stagedRef?.backend || null,
     stage,
-    ...details
-  };
+    ...details,
+    module: 'thumbnail',
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web')
+  });
   window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
   window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
   console.info('[PhotoChronos][THUMB-DIAG]', record);
@@ -720,30 +723,38 @@ async function compareFileBytesInChunks(first, second, chunkSize = 1024 * 1024) 
 
 function recordGpsDiagnostic(item, details = {}) {
   // Nunca incluir coordenadas ou conteúdo binário no relatório.
-  const record = {
+  const record = createDiagnosticRecord({
     at: new Date().toISOString(),
     itemId: item?.id || null,
     file: item?.file?.name || null,
     fileSize: item?.file?.size ?? null,
     mimeType: item?.file?.type || null,
     source: item?.source || null,
-    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'web-pwa'),
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
     stagedBackend: item?.stagedRef?.backend || null,
     stagedSize: item?.stagedFile?.size ?? null,
     userAgent: navigator.userAgent,
+    module: 'metadata.gps',
     ...details
-  };
+  });
   window.__PHOTOCHRONOS_GPS_DIAGNOSTICS ||= [];
   window.__PHOTOCHRONOS_GPS_DIAGNOSTICS.push(record);
   renderThumbDiagnosticPanel();
 }
 
 function exportPhotoChronosDiagnostic() {
+  const allRecords = [
+    ...(window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || []),
+    ...(window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [])
+  ];
+  const diagnosticSummary = summarizeDiagnostics(allRecords);
   const payload = {
     app: 'PhotoChronos',
+    diagnosticSchemaVersion: 1,
+    diagnosticSummary,
     version: document.getElementById('appVersion')?.textContent || null,
     exportedAt: new Date().toISOString(),
-    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'web-pwa'),
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
     userAgent: navigator.userAgent,
     note: 'Relatório sem coordenadas GPS e sem conteúdo das fotos.',
     gps: window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || [],
