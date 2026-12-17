@@ -15,7 +15,10 @@ assert.match(app, /hasLongitude: Array\.isArray/, 'Apenas a presença da longitu
 assert.match(app, /Relatório sem coordenadas GPS/, 'O relatório deve declarar a exclusão de coordenadas.');
 assert.doesNotMatch(app, /latitude:\s*item\.gpsInfo\.lat|longitude:\s*item\.gpsInfo\.lon/, 'Não pode exportar coordenadas GPS.');
 assert.match(html, /exportPhotoChronosDiagnosticBtn/, 'A interface deve oferecer exportação do diagnóstico.');
-assert.match(html, /não inclui coordenadas GPS nem conteúdo das fotos/i, 'A interface deve informar os limites de privacidade.');
+assert.match(html, /não inclui coordenadas GPS[\s\S]*autorizar a inclusão das fotos originais no ZIP[\s\S]*metadados pessoais/i, 'A interface deve informar os limites de privacidade e pedir autorização antes dos anexos.');
+assert.match(app, /window\.confirm\([\s\S]*incluir as fotos originais no arquivo ZIP/i, 'A inclusão de fotos originais deve depender de consentimento explícito.');
+assert.match(app, /classifyDiagnosticSeverity\(record\) === 'error'/, 'Somente fotos ligadas a erros podem ser anexadas.');
+assert.match(app, /PhotoChronos_diagnostico\.json/, 'O ZIP deve conter o JSON do diagnóstico.');
 assert.match(html, /<details id="thumbDiagnosticDetails"/, 'O painel deve iniciar recolhido por padrão.');
 assert.match(html, /thumbDiagnosticLed/, 'O painel deve apresentar um LED de situação.');
 assert.match(app, /classifyDiagnosticSeverity\(record\)/, 'A lista deve usar a classificação comum de gravidade.');

@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.58';
-export const APP_BUILD = 58;
+export const APP_VERSION = '0.6.59';
+export const APP_BUILD = 59;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.59',
+    build: 59,
+    date: '2026-12-17',
+    changes: [
+      'Permite exportar o diagnóstico em JSON e, mediante autorização explícita, incluir no ZIP as fotos originais associadas somente a erros.',
+      'Informa sobre metadados pessoais nas fotos, registra no manifesto anexos incluídos ou indisponíveis e remove campos de coordenadas GPS do JSON exportado.'
+    ]
+  },
   {
     version: '0.6.58',
     build: 58,

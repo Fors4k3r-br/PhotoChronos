@@ -33,6 +33,8 @@ import { readJpegGps } from './js/metadata/jpegExif.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
+import { sanitizeDiagnosticData, makeDiagnosticPhotoPath } from './js/diagnostics/diagnosticExport.js';
+import { createZipBlob } from './js/zip.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
   stageGalleryFile,
@@ -757,36 +759,120 @@ function recordGpsDiagnostic(item, details = {}) {
   renderThumbDiagnosticPanel();
 }
 
-function exportPhotoChronosDiagnostic() {
+function downloadDiagnosticBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+function buildPhotoChronosDiagnosticPayload(records, attachments = [], attachmentsConsent = 'not-requested') {
+  const safeGps = sanitizeDiagnosticData(window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || []);
+  const safeFileAccess = sanitizeDiagnosticData(window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || []);
+  return {
+    app: 'PhotoChronos',
+    diagnosticSchemaVersion: 1,
+    diagnosticSummary: summarizeDiagnostics(records),
+    version: document.getElementById('appVersion')?.textContent || null,
+    exportedAt: new Date().toISOString(),
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
+    userAgent: navigator.userAgent,
+    note: 'Relatório sem coordenadas GPS e sem conteúdo binário das fotos. As fotos originais só são incluídas quando há autorização explícita.',
+    photoAttachmentsConsent: attachmentsConsent,
+    photoAttachments: attachments,
+    gps: safeGps,
+    fileAccess: safeFileAccess
+  };
+}
+
+async function exportPhotoChronosDiagnostic() {
   const allRecords = [
     ...(window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || []),
     ...(window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [])
   ];
   const diagnosticSummary = summarizeDiagnostics(allRecords);
-  const payload = {
-    app: 'PhotoChronos',
-    diagnosticSchemaVersion: 1,
-    diagnosticSummary,
-    version: document.getElementById('appVersion')?.textContent || null,
-    exportedAt: new Date().toISOString(),
-    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
-    userAgent: navigator.userAgent,
-    note: 'Relatório sem coordenadas GPS e sem conteúdo das fotos.',
-    gps: window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || [],
-    fileAccess: window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || []
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `PhotoChronos_diagnostico_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
-  toast('Diagnóstico exportado. Envie o arquivo JSON para análise.', 'ok', 5000);
-}
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const errorRecords = allRecords.filter(record => classifyDiagnosticSeverity(record) === 'error');
+  const errorItemIds = [...new Set(errorRecords.map(record => record.itemId || record.id).filter(Boolean))];
+  let includeOriginals = false;
 
+  if (errorItemIds.length) {
+    includeOriginals = window.confirm(
+      `O diagnóstico contém ${errorItemIds.length} foto(s) associada(s) a erro(s).\n\n` +
+      'Deseja incluir as fotos originais no arquivo ZIP?\n\n' +
+      'Atenção: as fotos podem conter localização GPS, data, horário e outros metadados pessoais. ' +
+      'Os arquivos originais serão incluídos sem alteração. Compartilhe o ZIP somente se estiver de acordo.'
+    );
+  }
+
+  const attachmentEntries = [];
+  const attachmentManifest = [];
+  if (includeOriginals) {
+    for (const itemId of errorItemIds) {
+      const item = state.items.find(candidate => candidate.id === itemId);
+      let original = item?.file || null;
+      let accessError = null;
+      try {
+        if ((!original || typeof original.slice !== 'function') && item?.handle?.getFile) {
+          original = await item.handle.getFile();
+        }
+        if ((!original || typeof original.slice !== 'function') && item?.safUri) {
+          original = await readSafFile(item.safUri, {
+            name: item.file?.name || 'foto', type: item.file?.type || 'application/octet-stream',
+            lastModified: item.file?.lastModified || 0, size: item.file?.size
+          });
+        }
+      } catch (error) {
+        accessError = String(error?.message || error).slice(0, 240);
+      }
+
+      if (original && typeof original.slice === 'function') {
+        const path = makeDiagnosticPhotoPath(original.name || item?.file?.name || `foto-${itemId}`, itemId);
+        attachmentEntries.push({ path, file: original });
+        attachmentManifest.push({ itemId, file: path, size: original.size, included: true });
+      } else {
+        attachmentManifest.push({
+          itemId,
+          file: item?.file?.name || null,
+          included: false,
+          reason: accessError || 'Arquivo original indisponível nesta sessão.'
+        });
+      }
+    }
+  }
+
+  const payload = buildPhotoChronosDiagnosticPayload(
+    allRecords, attachmentManifest, errorItemIds.length ? (includeOriginals ? 'granted' : 'declined') : 'not-requested'
+  );
+  const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+
+  if (attachmentEntries.length) {
+    const zip = await createZipBlob([
+      { path: 'PhotoChronos_diagnostico.json', file: jsonBlob },
+      ...attachmentEntries
+    ]);
+    downloadDiagnosticBlob(zip, `PhotoChronos_diagnostico_${timestamp}.zip`);
+    const unavailable = attachmentManifest.filter(entry => !entry.included).length;
+    toast(
+      unavailable
+        ? `Diagnóstico ZIP exportado. ${attachmentEntries.length} foto(s) incluída(s); ${unavailable} indisponível(is).`
+        : `Diagnóstico ZIP exportado com ${attachmentEntries.length} foto(s) original(is).`,
+      unavailable ? 'info' : 'ok', 6000
+    );
+    return;
+  }
+
+  downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
+  if (includeOriginals) {
+    toast('JSON exportado. Nenhuma foto original pôde ser anexada; consulte o manifesto no relatório.', 'info', 6000);
+  } else {
+    toast('Diagnóstico JSON exportado sem anexos de fotos.', 'ok', 5000);
+  }
+}
 async function copyThumbDiagnostic() {
   const records = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
   if (!records.length) return;
@@ -815,7 +901,12 @@ async function copyThumbDiagnostic() {
 }
 
 const exportDiagnosticButton = document.getElementById('exportPhotoChronosDiagnosticBtn');
-if (exportDiagnosticButton) exportDiagnosticButton.addEventListener('click', exportPhotoChronosDiagnostic);
+if (exportDiagnosticButton) exportDiagnosticButton.addEventListener('click', () => {
+  exportPhotoChronosDiagnostic().catch(error => {
+    console.error('[PhotoChronos][DIAGNOSTIC] Falha ao exportar relatório:', error);
+    toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error', 6000);
+  });
+});
 
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
