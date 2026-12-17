@@ -2152,8 +2152,19 @@ async function retrySingleGalleryCopy(itemId) {
   const item = state.items.find(x => x.id === itemId);
   if (!item) return;
 
-  const executeSingleCopy = async (sourceFile) => {
-    const stagedRef = await stageGalleryFile(item.id, sourceFile);
+  try {
+    const sourceFile = item.file;
+    const stagedRef = await stageGalleryFile(
+      item.id,
+      sourceFile,
+      (stage, details) => recordThumbDiagnostic(item, stage, details),
+      {
+        captureBeforeStorage: !isNativeAndroid,
+        onPreviewBlob: blob => {
+          item.previewBlob = blob;
+        }
+      }
+    );
     const stagedFile = await readStagedGalleryFile(stagedRef, {
       name: sourceFile.name,
       type: sourceFile.type,
@@ -2168,7 +2179,7 @@ async function retrySingleGalleryCopy(itemId) {
     item.relativePath = sourceFile.webkitRelativePath || sourceFile.name;
     item.stagedRef = stagedRef;
     item.stagedFile = stagedFile;
-    item.previewBlob = null;
+    if (stagedRef?.previewBlob) item.previewBlob = stagedRef.previewBlob;
     item.copyFailed = false;
     item.readBlocked = false;
     item.metadataError = null;
@@ -2196,28 +2207,21 @@ async function retrySingleGalleryCopy(itemId) {
     renderGallery();
     updateChrome();
     toast(`Cópia concluída: ${sourceFile.name}`, 'ok');
-  };
-
-  try {
-    await executeSingleCopy(item.file);
-  } catch {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*,.jpg,.jpeg,.png,.heic,.heif,.tif,.tiff,.webp';
-    input.onchange = async () => {
-      const chosen = input.files?.[0];
-      if (!chosen) return;
-      try {
-        await executeSingleCopy(chosen);
-      } catch (retryErr) {
-        item.copyFailed = true;
-        item.readBlocked = true;
-        item.metadataError = `Falha ao copiar "${chosen.name}" para o cache temporário: ${retryErr?.message || retryErr}`;
-        renderGallery();
-        toast(item.metadataError, 'error', 6000);
-      }
-    };
-    input.click();
+  } catch (retryErr) {
+    if (item.stagedRef) {
+      await removeStagedGalleryFile(item.stagedRef).catch(() => {});
+      item.stagedRef = null;
+    }
+    item.stagedFile = null;
+    item.previewBlob = null;
+    item.copyFailed = true;
+    item.readBlocked = true;
+    const isRevoked = retryErr?.name === 'NotReadableError' || /NotReadableError/i.test(retryErr?.message || '');
+    item.metadataError = isRevoked
+      ? `O navegador revogou o acesso temporário ao arquivo "${item.file.name}". Remova este cartão e selecione a foto novamente pela galeria.`
+      : `Falha ao copiar "${item.file.name}" para o cache temporário: ${retryErr?.message || retryErr}`;
+    renderGallery();
+    toast(item.metadataError, 'error', 7000);
   }
 }
 
@@ -2273,20 +2277,24 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   const shouldStageFiles = !isNativeAndroid || source === 'gallery';
   const isPwaGalleryImport = source === 'gallery' && !isNativeAndroid;
 
-  // No PWA (Escolher da Galeria), não dispara leituras simultâneas nem miniaturas
-  // antes de concluir a cópia sequencial e validada para o cache temporário.
-  // Os fluxos nativos do APK permanecem intactos.
+  // Inicia a captura sequencial dos bytes em memória imediatamente no mesmo tick
+  // do evento de seleção (antes de qualquer await de permissão ou OPFS) para que
+  // o Android Chrome PWA não revogue o descritor temporário, mantendo a ordem
+  // estrita (cópia validada → renderização das miniaturas → leitura de metadados).
   const immediateStagingPromises = new Map();
-  const startStagingImmediately = (!isNativeAndroid && !isPwaGalleryImport) || (isNativeAndroid && source === 'gallery');
-  if (startStagingImmediately) {
+  if (shouldStageFiles) {
+    let captureChain = Promise.resolve();
     for (let i = 0; i < candidateItems.length; i++) {
       const item = candidateItems[i];
       if (i < 3) recordThumbDiagnostic(item, 'staging-start', {
-        size: item.file.size, type: item.file.type || null, initiatedImmediately: true
+        size: item.file.size,
+        type: item.file.type || null,
+        initiatedImmediately: true,
+        sequentialPwaGallery: isPwaGalleryImport
       });
       let resolvePreviewBlob;
       item.previewBlobPromise = new Promise(resolve => { resolvePreviewBlob = resolve; });
-      const stagingPromise = stageGalleryFile(
+      const runStage = () => stageGalleryFile(
         item.id,
         item.file,
         i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined,
@@ -2298,6 +2306,9 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           }
         }
       );
+      const stagingPromise = isPwaGalleryImport
+        ? (captureChain = captureChain.then(runStage, runStage))
+        : runStage();
       stagingPromise.then(stagedRef => {
         if (!item.previewBlob) resolvePreviewBlob(stagedRef?.previewBlob || null);
       }).catch(stageError => {
@@ -2354,11 +2365,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         const item = candidateItems[i];
         loadProgress.set((i / candidateItems.length) * 0.4, `Salvando cópia temporária ${i + 1} de ${candidateItems.length} · ${item.file.name}`);
         try {
-          if (isPwaGalleryImport && i < 3) {
-            recordThumbDiagnostic(item, 'staging-start', {
-              size: item.file.size, type: item.file.type || null, sequentialPwaGallery: true
-            });
-          }
+
           const stagingPromise = immediateStagingPromises.get(item.id) || stageGalleryFile(
             item.id,
             item.file,

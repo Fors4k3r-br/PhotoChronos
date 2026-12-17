@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'photochronos-shell-v66';
-const ASSET_CACHE = 'photochronos-assets-v66';
+const SHELL_CACHE = 'photochronos-shell-v68';
+const ASSET_CACHE = 'photochronos-assets-v68';
 
 const SCOPE = new URL(self.registration.scope);
 const BASE_PATH = SCOPE.pathname.endsWith('/') ? SCOPE.pathname : `${SCOPE.pathname}/`;

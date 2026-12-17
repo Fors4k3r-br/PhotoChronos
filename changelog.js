@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.67';
-export const APP_BUILD = 67;
+export const APP_VERSION = '0.6.68';
+export const APP_BUILD = 68;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.68',
+    build: 68,
+    date: '2026-12-17',
+    changes: [
+      'No Android Chrome PWA, inicia a captura sequencial dos bytes em memória imediatamente no evento de seleção, antes de qualquer espera por permissão ou OPFS, evitando NotReadableError na primeira foto da galeria.',
+      'Remove o fallback que reabria o seletor de arquivos no botão "Tentar novamente" dos cartões com falha, repetindo apenas a leitura e cópia temporária em memória e exibindo mensagem clara se o navegador já tiver revogado a permissão.'
+    ]
+  },
   {
     version: '0.6.67',
     build: 67,
