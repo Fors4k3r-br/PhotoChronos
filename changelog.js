@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.65';
-export const APP_BUILD = 65;
+export const APP_VERSION = '0.6.66';
+export const APP_BUILD = 66;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.66',
+    build: 66,
+    date: '2026-12-17',
+    changes: [
+      'No Android PWA, inicia a prévia da primeira foto da galeria imediatamente após a seleção, antes do staging e da leitura de metadados.',
+      'Prioriza a primeira miniatura com carregamento eager e alta prioridade, preservando as correções de captura, fallback e os fluxos nativos do APK.'
+    ]
+  },
   {
     version: '0.6.65',
     build: 65,

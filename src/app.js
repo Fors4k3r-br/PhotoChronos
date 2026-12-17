@@ -959,6 +959,50 @@ if (exportDiagnosticButton) exportDiagnosticButton.addEventListener('click', () 
   });
 });
 
+// Inicia a decodificação da primeira miniatura ainda no fluxo síncrono
+// da seleção, antes de qualquer espera por staging ou processamento EXIF.
+// Isso recupera a prioridade usada na 0.6.42 sem alterar o fluxo nativo do APK.
+function primeGalleryThumbnail(item) {
+  if (!item?.file || item.thumbnailUrl || !browserPreviewable.has(item.format)) return false;
+  try {
+    item.thumbnailUrl = URL.createObjectURL(item.file);
+    item.thumbnailFile = item.file;
+    item.prioritizeThumbnail = true;
+    const warmup = new Image();
+    warmup.decoding = 'async';
+    warmup.fetchPriority = 'high';
+    warmup.src = item.thumbnailUrl;
+    item.thumbnailWarmupImage = warmup;
+    recordThumbDiagnostic(item, 'gallery-preview-prime-start', {
+      fileSize: item.file.size, fileType: item.file.type || null,
+      urlCreated: Boolean(item.thumbnailUrl), beforeStaging: true
+    });
+    if (typeof warmup.decode === 'function') {
+      item.thumbnailWarmupPromise = warmup.decode().then(() => {
+        item.previewWarmupSucceeded = true;
+        item.thumbnailWarmupImage = null;
+        recordThumbDiagnostic(item, 'gallery-preview-prime-success', {
+          naturalWidth: warmup.naturalWidth, naturalHeight: warmup.naturalHeight
+        });
+        return true;
+      }).catch(error => {
+        item.previewWarmupSucceeded = false;
+        item.thumbnailWarmupImage = null;
+        recordThumbDiagnostic(item, 'gallery-preview-prime-failure', {
+          errorName: error?.name || null, errorMessage: error?.message || String(error)
+        });
+        return false;
+      });
+    }
+    return true;
+  } catch (error) {
+    recordThumbDiagnostic(item, 'gallery-preview-prime-failure', {
+      errorName: error?.name || null, errorMessage: error?.message || String(error)
+    });
+    return false;
+  }
+}
+
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
   const galleryPhotoIndex = item.source === 'gallery' ? state.entries.findIndex(entry => entry.kind === 'photo' && entry.id === item.id) : -1;
@@ -978,7 +1022,9 @@ function createLazyThumbImage(item, altText = '') {
     });
   });
   img.alt = altText;
-  img.loading = (isAndroid && !isNativeAndroid) ? 'lazy' : 'eager';
+  const prioritizeThumbnail = Boolean(item.prioritizeThumbnail);
+  img.loading = (isAndroid && !isNativeAndroid && !prioritizeThumbnail) ? 'lazy' : 'eager';
+  if (prioritizeThumbnail) img.fetchPriority = 'high';
   img.decoding = 'async';
 
   const applyFile = (file, replace = false) => {
@@ -1121,10 +1167,14 @@ function createLazyThumbImage(item, altText = '') {
       }
     }
     refreshPreviewFiles();
-    if (isPwaGallery && item.readBlocked && !item.previewBlob && !item.stagedFile) {
+    if (isPwaGallery && item.thumbnailWarmupPromise && !item.previewWarmupSucceeded) {
+      await item.thumbnailWarmupPromise;
+    }
+    if (isPwaGallery && item.readBlocked && !item.previewBlob && !item.stagedFile && !item.previewWarmupSucceeded) {
       if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-original-after-read-block', {
         fileSize: item.file?.size ?? null, fileType: item.file?.type || null,
-        blocked: true, previewBlobReady: false, originalFallbackSuppressed: true
+        blocked: true, previewBlobReady: false, previewWarmupSucceeded: false,
+        originalFallbackSuppressed: true
       });
       showPreviewUnavailable(new Error('O Android não permitiu ler esta foto. Selecione-a novamente ou use Escolher fotos.'));
       return;
@@ -2124,6 +2174,14 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   // No PWA, todas as origens usam a mesma cópia temporária validada.
   // No APK, preserva-se exatamente a regra anterior: staging JS apenas na galeria.
   const shouldStageFiles = !isNativeAndroid || source === 'gallery';
+
+  // No Android PWA, a primeira prévia começa antes da leitura binária/staging.
+  // O APK mantém seu caminho nativo sem esta preparação adicional.
+  if (source === 'gallery' && !isNativeAndroid) {
+    const firstPreviewable = candidateItems.find(item => browserPreviewable.has(item.format));
+    if (firstPreviewable) primeGalleryThumbnail(firstPreviewable);
+  }
+
   const immediateStagingPromises = new Map();
   const startStagingImmediately = !isNativeAndroid || source === 'gallery';
   if (startStagingImmediately) {
