@@ -52,12 +52,47 @@ const diagnosticStages = [];
 const originalArrayBuffer = earlyFile.arrayBuffer.bind(earlyFile);
 earlyFile.arrayBuffer = async () => { operationOrder.push('file-bytes-read'); return originalArrayBuffer(); };
 operationOrder.length = 0;
-const earlyRef = await stageGalleryFile('gallery-immediate', earlyFile, stage => diagnosticStages.push(stage), { captureBeforeStorage: true });
+let callbackBlob = null;
+const earlyRef = await stageGalleryFile('gallery-immediate', earlyFile, stage => diagnosticStages.push(stage), {
+  captureBeforeStorage: true,
+  onPreviewBlob: blob => { callbackBlob = blob; operationOrder.push('preview-blob-ready'); }
+});
 assert.ok(operationOrder.indexOf('file-bytes-read') >= 0);
 assert.ok(operationOrder.indexOf('file-bytes-read') < operationOrder.indexOf('storage-directory'), 'a leitura do arquivo deve acontecer antes de qualquer acesso ao OPFS');
+assert.ok(operationOrder.indexOf('preview-blob-ready') < operationOrder.indexOf('storage-directory'), 'o Blob de prévia deve ficar disponível antes do round-trip de armazenamento');
+assert.ok(callbackBlob instanceof Blob, 'o callback deve expor o Blob capturado em memória');
 assert.ok(diagnosticStages.includes('immediate-capture-complete'));
+assert.ok(earlyRef.previewBlob instanceof Blob, 'o staging PWA deve devolver Blob de prévia criado dos bytes capturados');
+assert.equal(earlyRef.previewBlob.size, earlyFile.size, 'o Blob de prévia deve ter o tamanho integral');
+assert.deepEqual(new Uint8Array(await earlyRef.previewBlob.arrayBuffer()), earlyBytes, 'o Blob de prévia deve reutilizar exatamente os bytes capturados');
 const earlyStaged = await readStagedGalleryFile(earlyRef, { name: earlyFile.name, type: earlyFile.type, size: earlyFile.size, lastModified: earlyFile.lastModified });
 assert.deepEqual(new Uint8Array(await earlyStaged.arrayBuffer()), earlyBytes, 'a cópia PWA deve preservar exatamente os bytes capturados');
 await removeStagedGalleryFile(earlyRef);
+
+// Mesmo que o app solicite staging de vários itens de uma vez, as leituras
+// iniciais dos File do Photo Picker devem ocorrer uma por vez.
+let activeReads = 0;
+let maxActiveReads = 0;
+const makeQueuedFile = name => {
+  const file = new File([Uint8Array.from([1, 2, 3, 4])], name, { type: 'image/jpeg' });
+  const read = file.arrayBuffer.bind(file);
+  file.arrayBuffer = async () => {
+    activeReads++;
+    maxActiveReads = Math.max(maxActiveReads, activeReads);
+    await new Promise(resolve => setTimeout(resolve, 8));
+    try { return await read(); } finally { activeReads--; }
+  };
+  return file;
+};
+const queuedA = makeQueuedFile('fila-a.jpg');
+const queuedB = makeQueuedFile('fila-b.jpg');
+const [queuedRefA, queuedRefB] = await Promise.all([
+  stageGalleryFile('gallery-queue-a', queuedA, undefined, { captureBeforeStorage: true }),
+  stageGalleryFile('gallery-queue-b', queuedB, undefined, { captureBeforeStorage: true })
+]);
+assert.equal(maxActiveReads, 1, 'as leituras iniciais de arquivos PWA devem ser serializadas');
+assert.ok(queuedRefA.previewBlob instanceof Blob && queuedRefB.previewBlob instanceof Blob);
+await removeStagedGalleryFile(queuedRefA);
+await removeStagedGalleryFile(queuedRefB);
 
 console.log('OK: staging OPFS e integridade byte a byte para Escolher arquivo, Escolher pasta e Escolher da galeria; limpeza validada.');

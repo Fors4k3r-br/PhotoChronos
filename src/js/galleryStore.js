@@ -3,6 +3,15 @@ const IDB_NAME = 'photochronos-gallery-staging-db';
 const IDB_STORE = 'files';
 
 let idbPromise = null;
+let pwaCaptureQueue = Promise.resolve();
+
+// Serializa somente a leitura inicial dos File do Photo Picker no PWA.
+// A próxima captura começa quando a anterior já está materializada em RAM.
+function captureFileBytesQueued(file, onDiagnostic) {
+  const capture = pwaCaptureQueue.then(() => readFileBytes(file, onDiagnostic));
+  pwaCaptureQueue = capture.then(() => undefined, () => undefined);
+  return capture;
+}
 
 function openFallbackDb() {
   if (idbPromise) return idbPromise;
@@ -86,17 +95,25 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
   // No PWA, captura os bytes antes de qualquer espera por OPFS/permissões.
   // O APK mantém o comportamento anterior, pois não ativa captureBeforeStorage.
   let bytes = null;
+  let previewBlob = null;
   if (options.captureBeforeStorage) {
     emitDiagnostic(onDiagnostic, 'immediate-capture-start', { fileSize: file.size });
-    bytes = await readFileBytes(file, onDiagnostic);
+    bytes = await captureFileBytesQueued(file, onDiagnostic);
     if (bytes.byteLength !== file.size) {
       const error = new Error(`Leitura inicial incompleta (${bytes.byteLength} de ${file.size} bytes).`);
       error.name = 'NotReadableError';
       throw error;
     }
+    previewBlob = new Blob([bytes], { type: file.type || 'application/octet-stream' });
+    if (previewBlob.size !== file.size) {
+      const error = new Error(`Blob de prévia incompleto (${previewBlob.size} de ${file.size} bytes).`);
+      error.name = 'NotReadableError';
+      throw error;
+    }
     emitDiagnostic(onDiagnostic, 'immediate-capture-complete', {
-      bytesRead: bytes.byteLength, sizeMatches: true
+      bytesRead: bytes.byteLength, sizeMatches: true, previewBlobReady: true
     });
+    try { options.onPreviewBlob?.(previewBlob); } catch {}
   }
   emitDiagnostic(onDiagnostic, 'staging-capabilities', {
     fileSize: file.size, fileType: file.type || null,
@@ -133,7 +150,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       });
       if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
       emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', totalDurationMs: elapsed(totalStarted) });
-      return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream' };
+      return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', previewBlob };
     } catch (error) {
       opfsError = error;
       emitDiagnostic(onDiagnostic, 'opfs-file-write-failure', {
@@ -144,9 +161,10 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       catch (cleanupError) { emitDiagnostic(onDiagnostic, 'opfs-partial-cleanup-failure', { errorName: cleanupError?.name || null, errorMessage: cleanupError?.message || String(cleanupError) }); }
     }
 
-    // Materializa o File por API explícita e mede separadamente leitura e escrita.
+    // Se a captura inicial já produziu bytes, reutiliza-os; nunca disputa
+    // uma segunda leitura do content:// apenas porque a gravação OPFS falhou.
     try {
-      bytes = await readFileBytes(file, onDiagnostic);
+      if (!bytes) bytes = await readFileBytes(file, onDiagnostic);
       const byteWriteStarted = performance.now();
       emitDiagnostic(onDiagnostic, 'opfs-bytes-write-start', { bytesToWrite: bytes.byteLength });
       const handle = await dir.getFileHandle(id, { create: true });
@@ -169,7 +187,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
       return {
         backend: 'opfs', key: id, writeMode: 'array-buffer-fallback',
-        fallbackReason: opfsError?.name || 'OPFS file-stream failed'
+        fallbackReason: opfsError?.name || 'OPFS file-stream failed', previewBlob
       };
     } catch (bufferWriteError) {
       emitDiagnostic(onDiagnostic, 'opfs-bytes-write-failure', {
@@ -199,12 +217,14 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
     emitDiagnostic(onDiagnostic, 'idb-write-complete', { durationMs: elapsed(dbStarted), blobSize: blob.size });
     if (blob.size !== file.size) throw new Error(`Cópia temporária incompleta (${blob.size} de ${file.size} bytes).`);
     emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'idb', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
-    return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null };
+    return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null, previewBlob };
   } catch (error) {
     emitDiagnostic(onDiagnostic, 'staging-terminal-failure', {
       totalDurationMs: elapsed(totalStarted), errorName: error?.name || null,
-      errorMessage: error?.message || String(error), bytesAvailable: bytes?.byteLength ?? null
+      errorMessage: error?.message || String(error), bytesAvailable: bytes?.byteLength ?? null,
+      previewBlobReady: Boolean(previewBlob)
     });
+    if (previewBlob) error.previewBlob = previewBlob;
     throw error;
   }
 }

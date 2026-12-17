@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.63';
-export const APP_BUILD = 63;
+export const APP_VERSION = '0.6.64';
+export const APP_BUILD = 64;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.64',
+    build: 64,
+    date: '2026-12-17',
+    changes: [
+      'No PWA, serializa a captura inicial dos arquivos da galeria e reutiliza os bytes capturados como Blob para as miniaturas.',
+      'A miniatura aguarda a captura/staging no PWA antes de usar o arquivo original e revoga URLs de prévia que falharam, sem alterar o fluxo nativo do APK.'
+    ]
+  },
   {
     version: '0.6.63',
     build: 63,

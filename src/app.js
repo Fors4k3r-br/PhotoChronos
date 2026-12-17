@@ -962,8 +962,8 @@ if (exportDiagnosticButton) exportDiagnosticButton.addEventListener('click', () 
 function createLazyThumbImage(item, altText = '') {
   const img = document.createElement('img');
   const galleryPhotoIndex = item.source === 'gallery' ? state.entries.findIndex(entry => entry.kind === 'photo' && entry.id === item.id) : -1;
-  // Instrumenta as três primeiras fotos para capturar também falhas que só aparecem no segundo item.
   const isDiagnosticGalleryPhoto = galleryPhotoIndex >= 0 && galleryPhotoIndex < 3;
+  const isPwaGallery = item.source === 'gallery' && !isNativeAndroid;
   if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'element-created', {
     previewable: browserPreviewable.has(item.format), format: item.format,
     fileLastModified: item.file?.lastModified ?? null,
@@ -978,22 +978,18 @@ function createLazyThumbImage(item, altText = '') {
     });
   });
   img.alt = altText;
-  // No WebView Android, usar lazy também na primeira foto. O carregamento
-  // eager/high-priority antes de a imagem entrar no DOM falhava no primeiro
-  // item do seletor de galeria em alguns provedores Android.
   img.loading = (isAndroid && !isNativeAndroid) ? 'lazy' : 'eager';
   img.decoding = 'async';
 
-  const applyFile = file => {
-    if (!file) {
-      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'apply-file-empty');
-      return;
-    }
+  const applyFile = (file, replace = false) => {
+    if (!file) return false;
+    if (replace || (item.thumbnailUrl && item.thumbnailFile !== file)) releaseThumbnail(item);
     if (!item.thumbnailUrl) {
       item.thumbnailUrl = URL.createObjectURL(file);
       item.thumbnailFile = file;
       if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'object-url-created', {
         fileSize: file.size, fileType: file.type || null,
+        source: file === item.previewBlob ? 'captured-blob' : (file === item.stagedFile ? 'staged-file' : 'original-file'),
         urlCreated: Boolean(item.thumbnailUrl)
       });
     }
@@ -1009,16 +1005,21 @@ function createLazyThumbImage(item, altText = '') {
         errorName: error?.name || null, errorMessage: error?.message || String(error)
       }));
     }
+    return true;
   };
 
-  // A primeira fonte pode falhar na decodificação mesmo quando a outra é
-  // utilizável. Na galeria, tenta staged -> File original (ou original -> staged)
-  // sem confundir falha de leitura binária com impossibilidade de pré-visualizar.
-  const previewFiles = [...new Set([item.stagedFile || item.file, item.file, item.stagedFile].filter(Boolean))];
-  let previewFileIndex = 0;
+  let previewFiles = [];
+  let previewFileIndex = -1;
   let triedStagedFallback = false;
+  let fallbackInProgress = false;
+  const refreshPreviewFiles = () => {
+    const candidates = isPwaGallery
+      ? [item.previewBlob, item.stagedFile, item.file]
+      : [item.stagedFile || item.file, item.file, item.stagedFile];
+    previewFiles = [...new Set(candidates.filter(Boolean))];
+  };
   const showPreviewUnavailable = error => {
-    if (isDiagnosticGalleryPhoto && error) recordThumbDiagnostic(item, 'preview-all-sources-failed', {
+    if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-all-sources-failed', {
       errorName: error?.name || null, errorMessage: error?.message || String(error)
     });
     const box = img.parentElement;
@@ -1030,49 +1031,66 @@ function createLazyThumbImage(item, altText = '') {
       box.append(none);
     }
   };
+  const tryNextSource = async error => {
+    if (fallbackInProgress) return;
+    fallbackInProgress = true;
+    try {
+      // No PWA, nunca troca para o File original enquanto a captura inicial
+      // estiver pendente: os bytes capturados são a fonte prioritária da prévia.
+      if (isPwaGallery && item.stagingPromise) {
+        try {
+          if (item.previewBlobPromise) await item.previewBlobPromise;
+          const stagedRef = await item.stagingPromise;
+          if (stagedRef?.previewBlob) item.previewBlob = stagedRef.previewBlob;
+          if (stagedRef && !item.stagedRef) item.stagedRef = stagedRef;
+        } catch (stageError) {
+          if (stageError?.previewBlob) item.previewBlob = stageError.previewBlob;
+          if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-staging-wait-failure', {
+            errorName: stageError?.name || null,
+            previewBlobReady: Boolean(item.previewBlob)
+          });
+        }
+      }
+      refreshPreviewFiles();
+      if (previewFileIndex + 1 < previewFiles.length) {
+        previewFileIndex += 1;
+        const nextFile = previewFiles[previewFileIndex];
+        if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-source-fallback', {
+          source: nextFile === item.previewBlob ? 'captured-blob' : (nextFile === item.file ? 'original-file' : 'staged-file'),
+          fileSize: nextFile.size, fileType: nextFile.type || null
+        });
+        applyFile(nextFile, true);
+        return;
+      }
+      if (!triedStagedFallback && item.stagedRef) {
+        triedStagedFallback = true;
+        if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-start');
+        const staged = await readStagedGalleryFile(item.stagedRef, {
+          name: item.file.name, type: item.file.type, lastModified: item.file.lastModified, size: item.file.size
+        }, (stage, details) => recordThumbDiagnostic(item, stage, details));
+        if (staged && staged.size === item.file.size) {
+          if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-read', { stagedSize: staged.size, stagedType: staged.type || null });
+          applyFile(staged, true);
+          return;
+        }
+      }
+      showPreviewUnavailable(error || new Error('Nenhuma fonte de prévia válida.'));
+    } catch (fallbackError) {
+      showPreviewUnavailable(fallbackError);
+    } finally {
+      fallbackInProgress = false;
+    }
+  };
   img.onerror = () => {
     if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'image-error', {
       complete: img.complete, naturalWidth: img.naturalWidth,
       naturalHeight: img.naturalHeight, currentSrc: img.currentSrc || null,
-      readyState: img.readyState, connected: img.isConnected,
-      triedStagedFallback, previewFileIndex
+      connected: img.isConnected, triedStagedFallback, previewFileIndex
     });
-    if (previewFileIndex + 1 < previewFiles.length) {
-      previewFileIndex += 1;
-      const nextFile = previewFiles[previewFileIndex];
-      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-source-fallback', {
-        source: nextFile === item.file ? 'original-file' : 'staged-file',
-        fileSize: nextFile.size, fileType: nextFile.type || null
-      });
-      releaseThumbnail(item);
-      applyFile(nextFile);
-      return;
-    }
-    if (!triedStagedFallback && item.stagedRef) {
-      triedStagedFallback = true;
-      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-start');
-      readStagedGalleryFile(item.stagedRef, {
-        name: item.file.name,
-        type: item.file.type,
-        lastModified: item.file.lastModified,
-        size: item.file.size
-      }, (stage, details) => recordThumbDiagnostic(item, stage, details)).then(staged => {
-        if (staged && staged.size === item.file.size) {
-          if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'staged-fallback-read', { stagedSize: staged.size, stagedType: staged.type || null });
-          releaseThumbnail(item);
-          applyFile(staged);
-          return;
-        }
-        throw new Error('Cópia temporária indisponível');
-      }).catch(error => showPreviewUnavailable(error));
-      return;
-    }
-    showPreviewUnavailable();
+    tryNextSource(new Error('Falha ao decodificar a fonte da miniatura.'));
   };
 
-  // Aguarda a inserção efetiva no DOM antes de iniciar a decodificação.
-  // Isso evita a corrida observada no primeiro JPG da galeria no WebView.
-  requestAnimationFrame(() => {
+  const startPreview = async () => {
     if (!img.isConnected) {
       if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'raf-not-connected');
       return;
@@ -1080,25 +1098,43 @@ function createLazyThumbImage(item, altText = '') {
     if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'raf-connected', {
       loading: img.loading, parentTag: img.parentElement?.tagName || null
     });
-    // Mesmo quando a leitura binária (arrayBuffer/FileReader) falha no PWA,
-    // tentamos a prévia nativa do navegador diretamente do File selecionado.
-    // Alguns provedores Android permitem decodificar a imagem via blob URL,
-    // embora bloqueiem a leitura dos bytes para EXIF/staging.
     if (item.readBlocked && isDiagnosticGalleryPhoto) {
       recordThumbDiagnostic(item, 'preview-original-after-read-block', {
-        fileSize: item.file?.size ?? null, fileType: item.file?.type || null
+        fileSize: item.file?.size ?? null, fileType: item.file?.type || null,
+        waitingForCapturedBytes: Boolean(isPwaGallery && item.stagingPromise)
       });
     }
-    if (item.thumbnailUrl) img.src = item.thumbnailUrl;
-    else {
-      const initialFile = previewFiles[0] || item.file;
-      if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-initial-source', {
-        source: initialFile === item.file ? 'original-file' : 'staged-file',
-        readBlocked: Boolean(item.readBlocked), fileSize: initialFile?.size ?? null
-      });
-      applyFile(initialFile);
+    if (isPwaGallery && item.stagingPromise) {
+      try {
+        if (item.previewBlobPromise) await item.previewBlobPromise;
+        if (!item.previewBlob) {
+          const stagedRef = await item.stagingPromise;
+          if (stagedRef?.previewBlob) item.previewBlob = stagedRef.previewBlob;
+          if (stagedRef && !item.stagedRef) item.stagedRef = stagedRef;
+        }
+      } catch (stageError) {
+        if (stageError?.previewBlob) item.previewBlob = stageError.previewBlob;
+        if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-staging-wait-failure', {
+          errorName: stageError?.name || null, previewBlobReady: Boolean(item.previewBlob)
+        });
+      }
     }
-  });
+    refreshPreviewFiles();
+    const initialFile = previewFiles[0] || item.file;
+    if (isDiagnosticGalleryPhoto) recordThumbDiagnostic(item, 'preview-initial-source', {
+      source: initialFile === item.previewBlob ? 'captured-blob' : (initialFile === item.file ? 'original-file' : 'staged-file'),
+      readBlocked: Boolean(item.readBlocked), fileSize: initialFile?.size ?? null,
+      stagingSettled: !isPwaGallery || !item.stagingPromise || Boolean(item.previewBlob)
+    });
+    if (initialFile) {
+      previewFileIndex = 0;
+      applyFile(initialFile, Boolean(item.thumbnailUrl && item.thumbnailFile !== initialFile));
+    } else {
+      showPreviewUnavailable(new Error('Arquivo sem fonte para pré-visualização.'));
+    }
+  };
+
+  requestAnimationFrame(() => { startPreview().catch(error => showPreviewUnavailable(error)); });
   return img;
 }
 
@@ -2087,12 +2123,28 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       if (i < 3) recordThumbDiagnostic(item, 'staging-start', {
         size: item.file.size, type: item.file.type || null, initiatedImmediately: true
       });
-      immediateStagingPromises.set(item.id, stageGalleryFile(
+      let resolvePreviewBlob;
+      item.previewBlobPromise = new Promise(resolve => { resolvePreviewBlob = resolve; });
+      const stagingPromise = stageGalleryFile(
         item.id,
         item.file,
         i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined,
-        { captureBeforeStorage: !isNativeAndroid }
-      ));
+        {
+          captureBeforeStorage: !isNativeAndroid,
+          onPreviewBlob: blob => {
+            item.previewBlob = blob;
+            resolvePreviewBlob(blob);
+          }
+        }
+      );
+      stagingPromise.then(stagedRef => {
+        if (!item.previewBlob) resolvePreviewBlob(stagedRef?.previewBlob || null);
+      }).catch(stageError => {
+        if (stageError?.previewBlob) item.previewBlob = stageError.previewBlob;
+        resolvePreviewBlob(item.previewBlob || null);
+      });
+      immediateStagingPromises.set(item.id, stagingPromise);
+      item.stagingPromise = stagingPromise;
     }
   }
 
@@ -2143,6 +2195,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         try {
           const stagingPromise = immediateStagingPromises.get(item.id) || stageGalleryFile(item.id, item.file);
           item.stagedRef = await stagingPromise;
+          if (item.stagedRef?.previewBlob) item.previewBlob = item.stagedRef.previewBlob;
           if (item.requiresStaging) {
             item.stagedFile = await readStagedGalleryFile(item.stagedRef, {
               name: item.file.name, type: item.file.type, lastModified: item.file.lastModified, size: item.file.size
@@ -2159,6 +2212,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             errorName: stageErr?.name || null,
             errorMessage: stageErr?.message || String(stageErr)
           });
+          if (stageErr?.previewBlob) item.previewBlob = stageErr.previewBlob;
           if (item.requiresStaging || stageErr?.name === 'NotReadableError' || /NotReadableError/i.test(stageErr?.message || '')) {
             item.readBlocked = true;
             item.metadataError = `O navegador não permitiu criar uma cópia temporária legível (${item.file.name}).`;

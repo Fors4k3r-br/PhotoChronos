@@ -36,6 +36,9 @@ assert.match(changelog, /version: '0\.6\.56'[\s\S]*?build: 56/, 'A versão 0.6.5
 
 assert.match(app, /preview-source-fallback/, 'A miniatura deve tentar uma segunda fonte quando a primeira falhar.');
 assert.match(app, /preview-initial-source/, 'O diagnóstico deve registrar se a primeira miniatura usa original ou staging.');
+assert.match(app, /await item\.stagingPromise/, 'A miniatura PWA deve aguardar a captura inicial antes de usar o File original.');
+assert.match(app, /item\.previewBlob/, 'A miniatura deve priorizar o Blob materializado dos bytes capturados.');
+assert.match(app, /URL\.revokeObjectURL/, 'URLs de miniatura que falharam devem ser revogadas antes da troca de fonte.');
 assert.match(app, /createDiagnosticDocument/, 'O APK deve usar o seletor nativo para salvar o diagnóstico.');
 assert.match(app, /await writeSafFile\(result\.uri, blob, mimeType\)/, 'O diagnóstico do APK deve ser gravado pelo SAF em blocos.');
 assert.match(app, /await downloadDiagnosticBlob\(zip/, 'A exportação ZIP deve aguardar o salvamento nativo.');
