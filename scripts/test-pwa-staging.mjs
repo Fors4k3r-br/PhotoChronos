@@ -119,4 +119,19 @@ assert.ok(queuedRefA.previewBlob instanceof Blob && queuedRefB.previewBlob insta
 await removeStagedGalleryFile(queuedRefA);
 await removeStagedGalleryFile(queuedRefB);
 
-console.log('OK: staging OPFS/IDB, primeira captura síncrona, fila sequencial, validação byte a byte, fallback e limpeza.');
+// Cada seleção da Galeria PWA ignora a fila global herdada de seleções
+// anteriores: o primeiro arrayBuffer deve ser disparado no mesmo stack.
+let firstSelectionReadStarted = false;
+const nextSelectionFile = new File([Uint8Array.from([9, 8, 7, 6])], 'nova-selecao.jpg', { type: 'image/jpeg' });
+const nextSelectionRead = nextSelectionFile.arrayBuffer.bind(nextSelectionFile);
+nextSelectionFile.arrayBuffer = async () => { firstSelectionReadStarted = true; return nextSelectionRead(); };
+const nextSelectionPromise = stageGalleryFile('gallery-next-selection', nextSelectionFile, undefined, {
+  captureBeforeStorage: true,
+  bypassCaptureQueue: true
+});
+assert.equal(firstSelectionReadStarted, true, 'o primeiro arquivo de uma nova seleção da Galeria PWA deve iniciar arrayBuffer no mesmo stack, sem aguardar a fila global');
+const nextSelectionRef = await nextSelectionPromise;
+assert.ok(nextSelectionRef.previewBlob instanceof Blob);
+await removeStagedGalleryFile(nextSelectionRef);
+
+console.log('OK: staging OPFS/IDB, captura imediata por seleção, fila serial para demais origens, validação byte a byte, fallback e limpeza.');

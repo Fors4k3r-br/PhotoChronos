@@ -151,11 +151,20 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
   let previewBlob = null;
   let stagedBackend = null;
   if (options.captureBeforeStorage) {
-    emitDiagnostic(onDiagnostic, 'immediate-capture-start', { fileSize: file.size });
-    bytes = await captureFileBytesQueued(file, (stage, details) => {
+    emitDiagnostic(onDiagnostic, 'immediate-capture-start', {
+      fileSize: file.size,
+      captureQueueBypassed: options.bypassCaptureQueue === true
+    });
+    const reportCapture = (stage, details) => {
       if (details?.stagedBackend) stagedBackend = details.stagedBackend;
       emitDiagnostic(onDiagnostic, stage, details);
-    });
+    };
+    // O Photo Picker PWA já serializa os itens por seleção em app.js. O
+    // primeiro item de cada seleção precisa chamar arrayBuffer no mesmo tick
+    // do change, sem herdar a fila global de uma seleção anterior.
+    bytes = await (options.bypassCaptureQueue === true
+      ? readFileBytes(file, reportCapture)
+      : captureFileBytesQueued(file, reportCapture));
     if (bytes.byteLength !== file.size) {
       const error = new Error(`Leitura inicial incompleta (${bytes.byteLength} de ${file.size} bytes).`);
       error.name = 'NotReadableError';

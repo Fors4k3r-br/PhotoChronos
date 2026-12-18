@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.69';
-export const APP_BUILD = 69;
+export const APP_VERSION = '0.6.70';
+export const APP_BUILD = 70;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.70',
+    build: 70,
+    date: '2026-12-18',
+    changes: [
+      'No Android PWA em Escolher da galeria, o primeiro arquivo de cada nova seleção inicia file.arrayBuffer() diretamente, sem aguardar a fila global de capturas de seleções anteriores.',
+      'Mantém a leitura dos arquivos seguintes da mesma seleção estritamente sequencial por captureChain; as demais origens PWA continuam usando a fila global.',
+      'A espera de permissão GPS continua depois do disparo imediato da primeira captura; fluxo nativo do APK preservado.'
+    ]
+  },
   {
     version: '0.6.69',
     build: 69,

@@ -2303,6 +2303,9 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined,
         {
           captureBeforeStorage: !isNativeAndroid,
+          // A galeria PWA usa captureChain local: não deve aguardar a fila
+          // global, que pode pertencer a uma seleção anterior já concluída.
+          bypassCaptureQueue: isPwaGalleryImport,
           onPreviewBlob: blob => {
             item.previewBlob = blob;
             resolvePreviewBlob(blob);
