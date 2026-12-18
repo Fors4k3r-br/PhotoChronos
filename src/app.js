@@ -2227,7 +2227,7 @@ async function retrySingleGalleryCopy(itemId) {
   }
 }
 
-async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false } = {}) {
+async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false, browserReturnWaitMs = null } = {}) {
   if (state.loading) {
     toast('Aguarde o carregamento atual terminar.');
     return;
@@ -2293,7 +2293,8 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         size: item.file.size,
         type: item.file.type || null,
         initiatedImmediately: true,
-        sequentialPwaGallery: isPwaGalleryImport
+        sequentialPwaGallery: isPwaGalleryImport,
+        browserReturnWaitMs: isPwaGalleryImport ? browserReturnWaitMs : null
       });
       let resolvePreviewBlob;
       item.previewBlobPromise = new Promise(resolve => { resolvePreviewBlob = resolve; });
@@ -2709,12 +2710,65 @@ onEvent(document, 'click', async e => {
   }
 }, true);
 
+async function waitForPwaGalleryBrowserReturn() {
+  const started = performance.now();
+  const minimumDelayMs = 250;
+  const stableWindowMs = 120;
+  const maximumWaitMs = 1600;
+  const isReturned = () => document.visibilityState === 'visible' &&
+    (typeof document.hasFocus !== 'function' || document.hasFocus());
+
+  // O evento change pode chegar enquanto o Chrome ainda está retomando o foco
+  // depois do seletor Android. Aguarda visibilidade/foco estáveis antes de ler
+  // qualquer File; o limite evita bloquear a importação em navegadores que não
+  // reportam hasFocus() de forma confiável.
+  await new Promise(resolve => {
+    let stableTimer = null;
+    let minimumTimer = null;
+    let maximumTimer = null;
+    let finished = false;
+    const cleanup = () => {
+      if (stableTimer !== null) clearTimeout(stableTimer);
+      if (minimumTimer !== null) clearTimeout(minimumTimer);
+      if (maximumTimer !== null) clearTimeout(maximumTimer);
+      window.removeEventListener('focus', evaluate);
+      window.removeEventListener('pageshow', evaluate);
+      document.removeEventListener('visibilitychange', evaluate);
+    };
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      resolve();
+    };
+    const evaluate = () => {
+      if (finished) return;
+      if (stableTimer !== null) clearTimeout(stableTimer);
+      stableTimer = null;
+      if (performance.now() - started < minimumDelayMs || !isReturned()) return;
+      stableTimer = setTimeout(finish, stableWindowMs);
+    };
+    window.addEventListener('focus', evaluate);
+    window.addEventListener('pageshow', evaluate);
+    document.addEventListener('visibilitychange', evaluate);
+    minimumTimer = setTimeout(evaluate, minimumDelayMs);
+    maximumTimer = setTimeout(finish, maximumWaitMs);
+    evaluate();
+  });
+
+  return Math.round((performance.now() - started) * 10) / 10;
+}
+
 onEvent($('#galeria'), 'change', async e => {
   const input = e.target;
   const selectedFiles = [...(input.files || [])];
   try {
-    // Mantém o input e as referências dos arquivos vivos até o staging terminar.
-    await addFiles(selectedFiles, new Map(), { source: 'gallery' });
+    // Mantém o input e as referências dos arquivos vivos durante a retomada
+    // do Chrome e até o staging terminar. Aplica-se somente ao PWA da galeria.
+    const browserReturnWaitMs = !isNativeAndroid && selectedFiles.length
+      ? await waitForPwaGalleryBrowserReturn()
+      : null;
+    await addFiles(selectedFiles, new Map(), { source: 'gallery', browserReturnWaitMs });
   } finally {
     input.value = '';
   }

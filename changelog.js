@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.70';
-export const APP_BUILD = 70;
+export const APP_VERSION = '0.6.71';
+export const APP_BUILD = 71;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.71',
+    build: 71,
+    date: '2026-12-18',
+    changes: [
+      'No Android PWA em Escolher da galeria, aguarda o Chrome retomar visibilidade e foco de forma estável, com atraso mínimo de 250 ms e limite de 1,6 s, antes de iniciar a leitura dos arquivos.',
+      'Mantém as referências dos arquivos selecionados vivas durante a espera e registra a duração da retomada nos diagnósticos.',
+      'A espera aplica-se somente à galeria do PWA; fluxos nativos do APK permanecem inalterados.'
+    ]
+  },
   {
     version: '0.6.70',
     build: 70,
