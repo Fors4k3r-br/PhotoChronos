@@ -709,11 +709,11 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
   line-height: 1.35;
   text-align: center;
 
-  /* Tema claro (padrão) */
-  background: #172033;
-  color: #f8fafc;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.32);
+  /* Acompanha automaticamente os tokens de tema claro e escuro */
+  background: var(--surface);
+  color: var(--text);
+  border: 1.5px solid var(--line);
+  box-shadow: var(--shadow);
 
   opacity: 0;
   pointer-events: none;
@@ -730,75 +730,53 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
   pointer-events: auto;
 }
 
-/* Tema escuro */
-html[data-theme="dark"] #toast,
-html[data-theme="dark"] .toast {
-  background: #1e293b;
-  color: #f1f5f9;
-  border-color: rgba(148, 163, 184, 0.24);
-  box-shadow: 0 12px 30px -6px rgba(0, 0, 0, 0.65);
+/* Diferenciação por tipo usando os tokens do tema */
+#toast.info,
+.toast.info {
+  background: var(--surface);
+  border-color: var(--primary);
+  color: var(--text);
 }
 
-/* Diferenciação por tipo (Tema claro) */
 #toast[data-type="success"],
 .toast.is-success,
 .toast.ok,
 .toast.success {
-  background: #064e3b;
-  border-color: #10b981;
-  color: #ecfdf5;
+  background: var(--ok-weak);
+  border-color: var(--ok);
+  color: var(--ok);
 }
 
 #toast[data-type="warning"],
 .toast.is-warning,
 .toast.warn {
-  background: #78350f;
-  border-color: #f59e0b;
-  color: #fffbeb;
+  background: var(--warn-bg);
+  border-color: color-mix(in srgb, var(--warn-text) 35%, transparent);
+  color: var(--warn-text);
 }
 
 #toast[data-type="error"],
 .toast.is-error,
 .toast.error {
-  background: #7f1d1d;
-  border-color: #ef4444;
-  color: #fef2f2;
-}
-
-/* Diferenciação por tipo (Tema escuro) */
-html[data-theme="dark"] #toast[data-type="success"],
-html[data-theme="dark"] .toast.is-success,
-html[data-theme="dark"] .toast.ok,
-html[data-theme="dark"] .toast.success {
-  background: #065f46;
-  border-color: #34d399;
-  color: #ecfdf5;
-}
-
-html[data-theme="dark"] #toast[data-type="warning"],
-html[data-theme="dark"] .toast.is-warning,
-html[data-theme="dark"] .toast.warn {
-  background: #92400e;
-  border-color: #fbbf24;
-  color: #fffbeb;
-}
-
-html[data-theme="dark"] #toast[data-type="error"],
-html[data-theme="dark"] .toast.is-error,
-html[data-theme="dark"] .toast.error {
-  background: #991b1b;
-  border-color: #f87171;
-  color: #fef2f2;
+  background: var(--danger-weak);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .toast-message { flex: 1; min-width: 0; }
 .toast-close {
-  flex: none; width: 28px; height: 28px; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12); color: inherit; font-size: 1.2rem; line-height: 1;
+  flex: none; width: 28px; height: 28px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 1.2rem; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 }
-.toast-close:hover { background: rgba(255, 255, 255, 0.24); }
+.toast-close:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
 
 .dialog { border: 0; border-radius: 18px; padding: 22px; max-width: min(92vw, 440px); background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4); }
 .dialog::backdrop, .viewer::backdrop { background: rgba(8, 12, 22, 0.6); }
