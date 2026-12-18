@@ -2181,6 +2181,7 @@ async function retrySingleGalleryCopy(itemId) {
     item.stagedFile = stagedFile;
     if (stagedRef?.previewBlob) item.previewBlob = stagedRef.previewBlob;
     item.copyFailed = false;
+    item.copyStatus = 'success';
     item.readBlocked = false;
     item.metadataError = null;
 
@@ -2215,6 +2216,7 @@ async function retrySingleGalleryCopy(itemId) {
     item.stagedFile = null;
     item.previewBlob = null;
     item.copyFailed = true;
+    item.copyStatus = 'failed';
     item.readBlocked = true;
     const isRevoked = retryErr?.name === 'NotReadableError' || /NotReadableError/i.test(retryErr?.message || '');
     item.metadataError = isRevoked
@@ -2253,6 +2255,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       source,
       stagedRef: null,
       stagedFile: null,
+      copyStatus: (!isNativeAndroid && source === 'gallery') ? 'pending' : 'not_required',
       requiresStaging: !isNativeAndroid,
       format,
       relativePath,
@@ -2283,7 +2286,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   // estrita (cópia validada → renderização das miniaturas → leitura de metadados).
   const immediateStagingPromises = new Map();
   if (shouldStageFiles) {
-    let captureChain = Promise.resolve();
+    let captureChain = null;
     for (let i = 0; i < candidateItems.length; i++) {
       const item = candidateItems[i];
       if (i < 3) recordThumbDiagnostic(item, 'staging-start', {
@@ -2306,8 +2309,10 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           }
         }
       );
+      // A primeira captura começa imediatamente no mesmo stack do evento change;
+      // somente os arquivos seguintes aguardam a conclusão do anterior.
       const stagingPromise = isPwaGalleryImport
-        ? (captureChain = captureChain.then(runStage, runStage))
+        ? (i === 0 ? (captureChain = runStage()) : (captureChain = captureChain.then(runStage, runStage)))
         : runStage();
       stagingPromise.then(stagedRef => {
         if (!item.previewBlob) resolvePreviewBlob(stagedRef?.previewBlob || null);
@@ -2380,6 +2385,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             if (!item.stagedFile || item.stagedFile.size !== item.file.size) throw new Error('A cópia temporária não passou na validação de leitura.');
           }
           item.copyFailed = false;
+          if (isPwaGalleryImport) item.copyStatus = 'success';
           item.readBlocked = false;
           if (i < 3) recordThumbDiagnostic(item, 'staging-success', {
             backend: item.stagedRef?.backend || null,
@@ -2400,6 +2406,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             item.stagedFile = null;
             item.previewBlob = null;
             item.copyFailed = true;
+            item.copyStatus = 'failed';
             item.readBlocked = true;
             item.metadataError = `Falha ao copiar "${item.file.name}" para o cache temporário: ${stageErr?.message || 'erro de leitura'}`;
           } else {
@@ -2459,7 +2466,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           try {
             let originalGpsStatus = 'not_compared';
             let originalGpsReason = null;
-            if (item.requiresStaging) {
+            if (item.requiresStaging && !(item.source === 'gallery' && !isNativeAndroid)) {
               try {
                 const originalGps = await readJpegGps(item.file);
                 originalGpsStatus = originalGps.status;
@@ -2495,7 +2502,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             let exifToolComparison = null;
             // O ExifTool é consultado somente no PWA e somente quando o parser rápido
             // acusa GPS zerado. O fluxo nativo do APK não executa esta rotina.
-            if (!isNativeAndroid && item.gpsStatus === 'redacted') {
+            if (!isNativeAndroid && item.gpsStatus === 'redacted' && item.source !== 'gallery') {
               try {
                 const exifToolOriginal = await readJpegGpsWithExifTool(item.file);
                 const readableIsOriginal = readableFile === item.file;
@@ -2553,13 +2560,18 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         if (isJpeg(item) && !item.gpsDiagnosticRecorded) {
           let originalStatus = 'not_read';
           let originalReason = null;
-          try {
-            const originalGps = await readJpegGps(item.file);
-            originalStatus = originalGps.status;
-            originalReason = originalGps.reason || null;
-          } catch (diagnosticReadError) {
-            originalStatus = 'read_failed';
-            originalReason = diagnosticReadError?.name || diagnosticReadError?.message || 'read-error';
+          if (item.source === 'gallery' && !isNativeAndroid) {
+            originalStatus = 'not_compared';
+            originalReason = 'original-read-skipped-after-gallery-staging';
+          } else {
+            try {
+              const originalGps = await readJpegGps(item.file);
+              originalStatus = originalGps.status;
+              originalReason = originalGps.reason || null;
+            } catch (diagnosticReadError) {
+              originalStatus = 'read_failed';
+              originalReason = diagnosticReadError?.name || diagnosticReadError?.message || 'read-error';
+            }
           }
           recordGpsDiagnostic(item, {
             stage: item.stagedRef ? 'metadata-read-failure' : (item.readBlocked ? 'staging-failure' : 'source-read-failure'),

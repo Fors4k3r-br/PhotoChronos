@@ -29,7 +29,7 @@ assert.match(app, /const \{ itemId, occurrences \} = request/, 'cada foto distin
 assert.match(app, /preview-original-after-read-block/, 'quando a leitura binária falhar, ainda deve tentar gerar miniatura diretamente do File original');
 assert.doesNotMatch(app, /if \(item\.readBlocked\) \{[\s\S]{0,500}?Arquivo sem acesso/, 'falha de staging não deve bloquear antecipadamente a tentativa de miniatura do File original');
 assert.match(app, /Não foi possível anexar as imagens ao ZIP[\s\S]*JSON foi salvo normalmente/, 'Falha ao gerar ZIP deve resultar na exportação do JSON.');
-assert.match(app, /if \(!isNativeAndroid && item\.gpsStatus === 'redacted'\)/, 'A comparação independente deve ficar restrita ao PWA e ao caso redacted.');
+assert.match(app, /if \(!isNativeAndroid && item\.gpsStatus === 'redacted' && item\.source !== 'gallery'\)/, 'A comparação independente deve ficar restrita ao PWA, fora da galeria que usa somente staging.');
 assert.match(app, /sourceAndReadableBytesEqual/, 'O diagnóstico deve comparar os bytes do original e do staging.');
 assert.match(changelog, /version: '0\.6\.56'[\s\S]*?build: 56/, 'A versão 0.6.56 deve estar registrada.');
 

@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.68';
-export const APP_BUILD = 68;
+export const APP_VERSION = '0.6.69';
+export const APP_BUILD = 69;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.69',
+    build: 69,
+    date: '2026-12-18',
+    changes: [
+      'No PWA em Escolher da galeria, inicia a primeira captura de bytes diretamente no evento de seleção; as capturas seguintes permanecem sequenciais.',
+      'Após o staging da galeria no PWA, GPS, EXIF e miniaturas usam somente a cópia temporária; leituras diagnósticas do arquivo original foram removidas desse fluxo.',
+      'Valida a igualdade integral byte a byte entre os dados capturados e o conteúdo relido do OPFS ou IndexedDB antes de marcar a cópia como concluída.',
+      'Preserva a sinalização individual de cópia concluída/falha e a nova tentativa por foto; fluxo nativo do APK não alterado.'
+    ]
+  },
   {
     version: '0.6.68',
     build: 68,

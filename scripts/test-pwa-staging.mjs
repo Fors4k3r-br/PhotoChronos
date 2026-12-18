@@ -3,6 +3,7 @@ import { stageGalleryFile, readStagedGalleryFile, removeStagedGalleryFile } from
 
 const files = new Map();
 const operationOrder = [];
+let corruptNextWrite = false;
 const directory = {
   async getFileHandle(key) {
     return {
@@ -10,7 +11,15 @@ const directory = {
         let pending = null;
         return {
           async write(value) { pending = new Blob([value]); },
-          async close() { files.set(key, pending); },
+          async close() {
+            if (corruptNextWrite) {
+              corruptNextWrite = false;
+              const bytes = new Uint8Array(await pending.arrayBuffer());
+              bytes[bytes.length - 1] ^= 0x01;
+              pending = new Blob([bytes]);
+            }
+            files.set(key, pending);
+          },
           async abort() { pending = null; }
         };
       },
@@ -53,10 +62,12 @@ const originalArrayBuffer = earlyFile.arrayBuffer.bind(earlyFile);
 earlyFile.arrayBuffer = async () => { operationOrder.push('file-bytes-read'); return originalArrayBuffer(); };
 operationOrder.length = 0;
 let callbackBlob = null;
-const earlyRef = await stageGalleryFile('gallery-immediate', earlyFile, stage => diagnosticStages.push(stage), {
+const earlyPromise = stageGalleryFile('gallery-immediate', earlyFile, stage => diagnosticStages.push(stage), {
   captureBeforeStorage: true,
   onPreviewBlob: blob => { callbackBlob = blob; operationOrder.push('preview-blob-ready'); }
 });
+assert.ok(operationOrder.indexOf('file-bytes-read') >= 0, 'a primeira leitura deve começar sincronicamente antes de stageGalleryFile devolver o controle');
+const earlyRef = await earlyPromise;
 assert.ok(operationOrder.indexOf('file-bytes-read') >= 0);
 assert.ok(operationOrder.indexOf('file-bytes-read') < operationOrder.indexOf('storage-directory'), 'a leitura do arquivo deve acontecer antes de qualquer acesso ao OPFS');
 assert.ok(operationOrder.indexOf('preview-blob-ready') < operationOrder.indexOf('storage-directory'), 'o Blob de prévia deve ficar disponível antes do round-trip de armazenamento');
@@ -68,6 +79,19 @@ assert.deepEqual(new Uint8Array(await earlyRef.previewBlob.arrayBuffer()), early
 const earlyStaged = await readStagedGalleryFile(earlyRef, { name: earlyFile.name, type: earlyFile.type, size: earlyFile.size, lastModified: earlyFile.lastModified });
 assert.deepEqual(new Uint8Array(await earlyStaged.arrayBuffer()), earlyBytes, 'a cópia PWA deve preservar exatamente os bytes capturados');
 await removeStagedGalleryFile(earlyRef);
+
+
+// A confirmação do cache deve comparar todos os bytes capturados, não apenas tamanho/cabeçalho.
+const mismatchBytes = Uint8Array.from([0xff, 0xd8, 0x10, 0x20, 0x30, 0xff, 0xd9]);
+const mismatchFile = new File([mismatchBytes], 'byte-a-byte.jpg', { type: 'image/jpeg' });
+const mismatchStages = [];
+corruptNextWrite = true;
+const mismatchRef = await stageGalleryFile('gallery-byte-compare', mismatchFile, (stage, details) => mismatchStages.push({ stage, details }), { captureBeforeStorage: true });
+assert.ok(mismatchStages.some(x => x.stage === 'opfs-file-write-failure' && /diverge dos bytes capturados/.test(x.details?.errorMessage || '')), 'a divergência em qualquer byte deve ser detectada na validação de confirmação');
+assert.equal(mismatchRef.backend, 'opfs', 'deve recuperar a gravação usando os bytes capturados, sem reler o original');
+const mismatchStaged = await readStagedGalleryFile(mismatchRef, { name: mismatchFile.name, type: mismatchFile.type, size: mismatchFile.size });
+assert.deepEqual(new Uint8Array(await mismatchStaged.arrayBuffer()), mismatchBytes, 'o fallback deve armazenar exatamente os bytes originais capturados');
+await removeStagedGalleryFile(mismatchRef);
 
 // Mesmo que o app solicite staging de vários itens de uma vez, as leituras
 // iniciais dos File do Photo Picker devem ocorrer uma por vez.
@@ -95,4 +119,4 @@ assert.ok(queuedRefA.previewBlob instanceof Blob && queuedRefB.previewBlob insta
 await removeStagedGalleryFile(queuedRefA);
 await removeStagedGalleryFile(queuedRefB);
 
-console.log('OK: staging OPFS e integridade byte a byte para Escolher arquivo, Escolher pasta e Escolher da galeria; limpeza validada.');
+console.log('OK: staging OPFS/IDB, primeira captura síncrona, fila sequencial, validação byte a byte, fallback e limpeza.');

@@ -49,7 +49,7 @@ function elapsed(start) {
   return Math.round((performance.now() - start) * 10) / 10;
 }
 
-function validateStagedBinaryContent(bytes, expectedSize, fileName = '') {
+function validateStagedBinaryContent(bytes, expectedSize, fileName = '', expectedBytes = null) {
   if (!bytes || bytes.byteLength <= 0 || bytes.byteLength !== expectedSize) {
     throw new Error(`Cópia temporária incompleta (${bytes?.byteLength ?? 0} de ${expectedSize} bytes).`);
   }
@@ -63,6 +63,22 @@ function validateStagedBinaryContent(bytes, expectedSize, fileName = '') {
   }
   if (!hasNonZeroByte) {
     throw new Error(`Conteúdo inválido ou vazio na cópia temporária (${fileName || 'arquivo'}).`);
+  }
+  if (expectedBytes) {
+    const expected = expectedBytes instanceof Uint8Array ? expectedBytes : new Uint8Array(expectedBytes);
+    const actual = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (actual.byteLength !== expected.byteLength) {
+      throw new Error(`A cópia temporária tem tamanho diferente dos bytes capturados (${actual.byteLength}/${expected.byteLength}).`);
+    }
+    // Confirma a igualdade integral, não apenas o tamanho ou uma amostra inicial.
+    for (let offset = 0; offset < actual.byteLength; offset += 65536) {
+      const end = Math.min(offset + 65536, actual.byteLength);
+      for (let i = offset; i < end; i++) {
+        if (actual[i] !== expected[i]) {
+          throw new Error(`A cópia temporária diverge dos bytes capturados no deslocamento ${i}.`);
+        }
+      }
+    }
   }
 }
 
@@ -190,8 +206,9 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
         expectedSize: file.size, sizeMatches: stored.size === file.size
       });
       if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
-      validateStagedBinaryContent(await stored.arrayBuffer(), file.size, file.name);
-      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', totalDurationMs: elapsed(totalStarted) });
+      const storedBytes = await stored.arrayBuffer();
+      validateStagedBinaryContent(storedBytes, file.size, file.name, bytes);
+      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', byteForByteMatch: Boolean(bytes), totalDurationMs: elapsed(totalStarted) });
       return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', previewBlob, stagedBackend };
     } catch (error) {
       opfsError = error;
@@ -226,8 +243,9 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
         expectedSize: file.size, sizeMatches: stored.size === file.size
       });
       if (stored.size !== file.size) throw new Error(`Cópia temporária incompleta (${stored.size} de ${file.size} bytes).`);
-      validateStagedBinaryContent(await stored.arrayBuffer(), file.size, file.name);
-      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
+      const storedBytes = await stored.arrayBuffer();
+      validateStagedBinaryContent(storedBytes, file.size, file.name, bytes);
+      emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: 'array-buffer-fallback', byteForByteMatch: true, totalDurationMs: elapsed(totalStarted) });
       return {
         backend: 'opfs', key: id, writeMode: 'array-buffer-fallback',
         fallbackReason: opfsError?.name || 'OPFS file-stream failed', previewBlob, stagedBackend
@@ -268,8 +286,9 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
     if (!confirmedRecord?.blob || confirmedRecord.blob.size !== file.size) {
       throw new Error(`Cópia temporária IndexedDB incompleta (${confirmedRecord?.blob?.size ?? 0} de ${file.size} bytes).`);
     }
-    validateStagedBinaryContent(await confirmedRecord.blob.arrayBuffer(), file.size, file.name);
-    emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'idb', writeMode: 'array-buffer-fallback', totalDurationMs: elapsed(totalStarted) });
+    const confirmedBytes = await confirmedRecord.blob.arrayBuffer();
+    validateStagedBinaryContent(confirmedBytes, file.size, file.name, bytes);
+    emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'idb', writeMode: 'array-buffer-fallback', byteForByteMatch: true, totalDurationMs: elapsed(totalStarted) });
     return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null, previewBlob, stagedBackend };
   } catch (error) {
     emitDiagnostic(onDiagnostic, 'staging-terminal-failure', {
