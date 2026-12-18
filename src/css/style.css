@@ -63,6 +63,18 @@ button, input, select { font: inherit; color: inherit; }
   position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important;
   margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; border: 0 !important;
 }
+/*  regras de alternância do ícone tema*/
+#themeBtn .icon-sun {
+  display: none;
+}
+
+html[data-theme="dark"] #themeBtn .icon-moon {
+  display: none;
+}
+
+html[data-theme="dark"] #themeBtn .icon-sun {
+  display: block;
+}
 
 /* 3 botões em 3 linhas na tela inicial */
 .empty-state .btn-row {
