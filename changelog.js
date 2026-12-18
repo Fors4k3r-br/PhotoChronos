@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.71';
-export const APP_BUILD = 71;
+export const APP_VERSION = '0.6.72';
+export const APP_BUILD = 72;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.72',
+    build: 72,
+    date: '2026-12-18',
+    changes: [
+      'Corrige o arraste de fotos entre grupos adjacentes: as bordas dos cartões de grupo permitem inserir a foto antes ou depois, sem exigir uma foto intermediária.',
+      'Preserva a região central do cartão como destino para adicionar a foto ao grupo; aplica-se igualmente ao PWA, desktop e APK.'
+    ]
+  },
   {
     version: '0.6.71',
     build: 71,

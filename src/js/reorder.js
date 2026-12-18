@@ -2,6 +2,23 @@
 // A ordem é atualizada diretamente no DOM durante o arraste. Isso evita
 // divergência entre a ordem visual do CSS Grid e a ordem real dos cartões.
 
+// Define a mesma zona de soltura para os dois gestos: inserir antes/depois
+// de um grupo pelas bordas ou adicionar a foto ao grupo pela região central.
+export function getGroupDropPosition(rect, x, y) {
+  const width = Math.max(1, rect.width);
+  const height = Math.max(1, rect.height);
+  const distances = [
+    { edge: 'left', value: Math.max(0, (x - rect.left) / width) },
+    { edge: 'right', value: Math.max(0, (rect.right - x) / width) },
+    { edge: 'top', value: Math.max(0, (y - rect.top) / height) },
+    { edge: 'bottom', value: Math.max(0, (rect.bottom - y) / height) }
+  ];
+  distances.sort((a, b) => a.value - b.value);
+  const nearest = distances[0];
+  if (nearest.value > 0.22) return 'inside';
+  return nearest.edge === 'left' || nearest.edge === 'top' ? 'before' : 'after';
+}
+
 export function enableReorder(container, onReorder) {
   if (!container || typeof container.addEventListener !== 'function') return;
 
@@ -13,16 +30,23 @@ export function enableReorder(container, onReorder) {
     const target = document.elementFromPoint(x, y)?.closest?.('.photo') || null;
     if (!target || target === drag.card || target.parentElement !== container) return;
 
-    // Foto individual sobre grupo: preserva o gesto de soltar no grupo.
     const draggingIsGroup = (drag.id || '').startsWith('group:');
     const targetIsGroup = (target.dataset.id || '').startsWith('group:');
-    if (!draggingIsGroup && targetIsGroup) return;
-
     const rect = target.getBoundingClientRect();
-    // Em uma grade, usa o eixo dominante: vertical entre linhas e horizontal
-    // dentro da mesma linha. A posição é aplicada no DOM imediatamente.
-    const sameRow = y >= rect.top && y <= rect.bottom;
-    const insertBefore = sameRow ? x < rect.left + rect.width / 2 : y < rect.top + rect.height / 2;
+    let insertBefore;
+
+    if (!draggingIsGroup && targetIsGroup) {
+      // O centro continua reservado para adicionar a foto ao grupo. As bordas
+      // passam a funcionar como zonas explícitas de inserção antes/depois.
+      const position = getGroupDropPosition(rect, x, y);
+      if (position === 'inside') return;
+      insertBefore = position === 'before';
+    } else {
+      // Em uma grade, usa o eixo dominante: horizontal na mesma linha e
+      // vertical ao alcançar outra linha.
+      const sameRow = y >= rect.top && y <= rect.bottom;
+      insertBefore = sameRow ? x < rect.left + rect.width / 2 : y < rect.top + rect.height / 2;
+    }
     const reference = insertBefore ? target : target.nextElementSibling;
     if (reference === drag.card) return;
     if (reference) container.insertBefore(drag.card, reference);

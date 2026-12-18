@@ -31,7 +31,7 @@ import {
 import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { readJpegGps } from './js/metadata/jpegExif.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
-import { enableReorder } from './js/reorder.js';
+import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
 import { sanitizeDiagnosticData, makeDiagnosticPhotoPath, buildDiagnosticAttachmentRequests } from './js/diagnostics/diagnosticExport.js';
 import { createZipBlob } from './js/zip.js';
@@ -1857,7 +1857,10 @@ onEvent(groupConfigForm, 'submit', e => {
   onEvent(window, 'pointermove', e => {
     if (!draggingPhotoId) return;
     const el = document.elementFromPoint(e.clientX, e.clientY);
-    const groupCard = el?.closest?.('.photo.group-card') || null;
+    const candidate = el?.closest?.('.photo.group-card') || null;
+    const groupCard = candidate && getGroupDropPosition(
+      candidate.getBoundingClientRect(), e.clientX, e.clientY
+    ) === 'inside' ? candidate : null;
     if (groupCard !== hoveredGroupCard) {
       clearHover();
       if (groupCard) {
