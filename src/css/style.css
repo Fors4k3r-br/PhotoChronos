@@ -662,88 +662,261 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
 #nextBtn { flex: 1; }
 #backBtn[hidden] { display: none !important; }
 
-#toast, .toast {
+.toast {
+  position: fixed; left: 50%; top: 50%; bottom: auto;
+  transform: translate(-50%, -46%) scale(0.98);
+  width: max-content; max-width: min(92vw, 520px); max-height: min(78vh, 320px); overflow-y: auto;
+  padding: 12px 12px 12px 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface); color: var(--text); font-size: 0.92rem;
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  z-index: 60; text-align: left; box-shadow: var(--shadow), 0 10px 28px rgba(0, 0, 0, 0.16);
+  display: flex; align-items: center; gap: 12px;
+}
+
+/* ==========================================
+   TOAST - NOTIFICACOES
+   ========================================== */
+
+#toast,
+.toast {
   position: fixed;
   top: 50%;
   left: 50%;
   bottom: auto;
   z-index: 9999;
+
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 12px;
+
+  box-sizing: border-box;
   width: max-content;
   max-width: min(92vw, 520px);
   max-height: min(78vh, 320px);
+
   padding: 12px 14px 12px 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
+
   background: var(--surface);
   color: var(--text);
-  font-size: .92rem;
+
+  font-size: 0.92rem;
   font-weight: 500;
   line-height: 1.4;
   text-align: left;
-  box-shadow: var(--shadow), 0 10px 28px rgba(0,0,0,.10);
+
+  box-shadow:
+    var(--shadow),
+    0 10px 28px rgba(0, 0, 0, 0.10);
+
   opacity: 0;
   pointer-events: none;
   overflow: hidden;
-  transform: translate(-50%,-46%) scale(.98);
-  transition: opacity .2s ease, transform .2s ease, background .2s ease, border-color .2s ease, color .2s ease;
+
+  transform: translate(-50%, -46%) scale(0.98);
+
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
-#toast.show, #toast.visible, .toast.show, .toast.visible {
+
+/* ESTADO VISIVEL */
+
+#toast.show,
+.toast.show,
+#toast.visible,
+.toast.visible {
   opacity: 1;
   pointer-events: auto;
-  transform: translate(-50%,-50%) scale(1);
+  transform: translate(-50%, -50%) scale(1);
 }
-.toast-message {
+
+/* CONTEUDO DA MENSAGEM */
+
+#toast .toast-message,
+.toast .toast-message {
   flex: 1;
   min-width: 0;
-  max-height: calc(min(78vh,320px) - 26px);
+
+  max-height: calc(min(78vh, 320px) - 26px);
   overflow-y: auto;
   overflow-wrap: anywhere;
+
   scrollbar-width: thin;
 }
-.toast-close {
+
+/* BOTAO DE FECHAR */
+
+#toast .toast-close,
+.toast .toast-close {
   flex: none;
+
   width: 28px;
   height: 28px;
-  border: 1px solid color-mix(in srgb,var(--text) 30%,transparent);
+
+  border: 1px solid color-mix(
+    in srgb,
+    var(--text) 30%,
+    transparent
+  );
+
   border-radius: 50%;
+
   background: transparent;
   color: var(--text);
+
   font-size: 1.2rem;
   line-height: 1;
+
   display: inline-flex;
   align-items: center;
   justify-content: center;
+
   cursor: pointer;
-  transition: background .2s ease, color .2s ease, border-color .2s ease;
+
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
 }
-.toast-close:hover { background: color-mix(in srgb,var(--text) 12%,transparent); }
-.toast-close:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-.toast.info, .toast.is-info, .toast[data-type="info"] {
-  background: color-mix(in srgb,var(--primary) 7%,var(--surface));
-  border-color: color-mix(in srgb,var(--primary) 55%,var(--line));
+
+/* EFEITO AO PASSAR O MOUSE */
+
+#toast .toast-close:hover,
+.toast .toast-close:hover {
+  background: color-mix(
+    in srgb,
+    var(--text) 12%,
+    transparent
+  );
+}
+
+/* DESTAQUE AO NAVEGAR PELO TECLADO */
+
+#toast .toast-close:focus-visible,
+.toast .toast-close:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+/* ==========================================
+   TIPOS DE NOTIFICACAO
+   ========================================== */
+
+/* INFORMACAO - AZUL SUAVE */
+
+#toast.info,
+.toast.info,
+#toast.is-info,
+.toast.is-info,
+#toast[data-type="info"] {
+  background: color-mix(
+    in srgb,
+    var(--primary) 7%,
+    var(--surface)
+  );
+
+  color: var(--text);
+
+  border-color: color-mix(
+    in srgb,
+    var(--primary) 55%,
+    var(--line)
+  );
+
   border-left: 3px solid var(--primary);
 }
-.toast.ok, .toast.success, .toast.is-success, .toast[data-type="success"] {
-  background: color-mix(in srgb,var(--ok-weak) 65%,var(--surface));
-  border-color: color-mix(in srgb,var(--ok) 50%,var(--line));
+
+/* SUCESSO - VERDE SUAVE */
+
+#toast.ok,
+.toast.ok,
+#toast.success,
+.toast.success,
+#toast.is-success,
+.toast.is-success,
+#toast[data-type="success"] {
+  background: color-mix(
+    in srgb,
+    var(--ok-weak) 65%,
+    var(--surface)
+  );
+
+  color: var(--text);
+
+  border-color: color-mix(
+    in srgb,
+    var(--ok) 50%,
+    var(--line)
+  );
+
   border-left: 3px solid var(--ok);
 }
-.toast.warn, .toast.warning, .toast.is-warning, .toast[data-type="warning"] {
-  background: color-mix(in srgb,var(--warn-bg) 65%,var(--surface));
-  border-color: color-mix(in srgb,var(--warn-text) 45%,var(--line));
+
+/* AVISO - AMARELO/LARANJA SUAVE */
+
+#toast.warn,
+.toast.warn,
+#toast.warning,
+.toast.warning,
+#toast.is-warning,
+.toast.is-warning,
+#toast[data-type="warning"] {
+  background: color-mix(
+    in srgb,
+    var(--warn-bg) 65%,
+    var(--surface)
+  );
+
+  color: var(--text);
+
+  border-color: color-mix(
+    in srgb,
+    var(--warn-text) 45%,
+    var(--line)
+  );
+
   border-left: 3px solid var(--warn-text);
 }
-.toast.error, .toast.is-error, .toast[data-type="error"] {
-  background: color-mix(in srgb,var(--danger-weak) 65%,var(--surface));
-  border-color: color-mix(in srgb,var(--danger) 55%,var(--line));
+
+/* ERRO - VERMELHO SUAVE */
+
+#toast.error,
+.toast.error,
+#toast.is-error,
+.toast.is-error,
+#toast[data-type="error"] {
+  background: color-mix(
+    in srgb,
+    var(--danger-weak) 65%,
+    var(--surface)
+  );
+
+  color: var(--text);
+
+  border-color: color-mix(
+    in srgb,
+    var(--danger) 55%,
+    var(--line)
+  );
+
   border-left: 3px solid var(--danger);
 }
+
+/* ACESSIBILIDADE - MOVIMENTO REDUZIDO */
+
 @media (prefers-reduced-motion: reduce) {
-  #toast, .toast { transition: opacity .01ms, transform .01ms, background .01ms, border-color .01ms, color .01ms; }
+  #toast,
+  .toast {
+    transition:
+      opacity 0.01ms,
+      transform 0.01ms;
+  }
 }
 
 .dialog { border: 0; border-radius: 18px; padding: 22px; max-width: min(92vw, 440px); background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.4); }
