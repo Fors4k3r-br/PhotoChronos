@@ -3703,19 +3703,68 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     writable = await handle.createWritable({ keepExistingData: false });
     // Envia bytes explícitos em blocos para evitar depender do caminho de
     // streaming Blob do File System Access e limitar o pico de memória.
+    const writeStartedAt = performance.now();
     const writeChunkSize = 4 * 1024 * 1024;
+    let chunksWritten = 0;
     for (let offset = 0; offset < result.file.size; offset += writeChunkSize) {
       const chunk = new Uint8Array(await result.file.slice(offset, offset + writeChunkSize).arrayBuffer());
       await writable.write(chunk);
+      chunksWritten++;
     }
+    const closeStartedAt = performance.now();
     await writable.close();
+    const closeDurationMs = Math.round((performance.now() - closeStartedAt) * 10) / 10;
+    const writeDurationMs = Math.round((performance.now() - writeStartedAt) * 10) / 10;
     writable = null;
-    onStage('check');
-    const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
-    const integrity = await compareFileBytesDetailed(result.file, saved);
-    recordSaveIntegrityDiagnostic(item, result.file, saved, integrity, 'file-system-access', 'uint8array-chunks-4mb');
-    if (!integrity.matches) {
-      throw new Error(`A cópia gravada diverge do arquivo processado (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize} bytes${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).`);
+
+    // Diagnóstico adicional exclusivo do PWA/desktop web: lê o mesmo destino
+    // duas vezes, em snapshots independentes, para distinguir divergência
+    // persistente de uma leitura inconsistente do File System Access.
+    const isWebFileSystemAccess = !isNativeAndroid && typeof handle.getFile === 'function';
+    let saved;
+    if (isWebFileSystemAccess) {
+      recordSaveIntegrityEvent(item, {
+        phase: 'write-closed', target: 'file-system-access',
+        writeMode: 'uint8array-chunks-4mb', expectedSize: result.file.size,
+        chunksWritten, writeDurationMs, closeDurationMs
+      });
+      onStage('check');
+      const firstReadStartedAt = performance.now();
+      const firstSnapshot = await handle.getFile();
+      const firstReadDurationMs = Math.round((performance.now() - firstReadStartedAt) * 10) / 10;
+      const firstIntegrity = await compareFileBytesDetailed(result.file, firstSnapshot);
+      recordSaveIntegrityDiagnostic(item, result.file, firstSnapshot, firstIntegrity, 'file-system-access', 'readback-1', {
+        phase: 'readback-1', chunksWritten, writeDurationMs, closeDurationMs, readDurationMs: firstReadDurationMs
+      });
+
+      const secondReadStartedAt = performance.now();
+      const secondSnapshot = await handle.getFile();
+      const secondReadDurationMs = Math.round((performance.now() - secondReadStartedAt) * 10) / 10;
+      const secondIntegrity = await compareFileBytesDetailed(result.file, secondSnapshot);
+      recordSaveIntegrityDiagnostic(item, result.file, secondSnapshot, secondIntegrity, 'file-system-access', 'readback-2', {
+        phase: 'readback-2', chunksWritten, writeDurationMs, closeDurationMs, readDurationMs: secondReadDurationMs
+      });
+
+      const stability = await compareFileBytesDetailed(firstSnapshot, secondSnapshot);
+      recordSaveIntegrityDiagnostic(item, firstSnapshot, secondSnapshot, stability, 'file-system-access', 'readback-stability', {
+        phase: 'readback-stability', chunksWritten, writeDurationMs, closeDurationMs,
+        firstReadDurationMs, secondReadDurationMs,
+        firstReadMatchesExpected: firstIntegrity.matches,
+        secondReadMatchesExpected: secondIntegrity.matches
+      });
+      saved = firstSnapshot;
+      const integrity = firstIntegrity;
+      if (!firstIntegrity.matches || !secondIntegrity.matches || !stability.matches) {
+        throw new Error(`A cópia gravada não passou na verificação independente (esperado: ${integrity.expectedSize} bytes; primeira leitura: ${firstIntegrity.actualSize}; segunda leitura: ${secondIntegrity.actualSize}${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).`);
+      }
+    } else {
+      onStage('check');
+      saved = await readUpdatedFileFromTarget({ handle, file: result.file });
+      const integrity = await compareFileBytesDetailed(result.file, saved);
+      recordSaveIntegrityDiagnostic(item, result.file, saved, integrity, 'file-system-access', 'uint8array-chunks-4mb');
+      if (!integrity.matches) {
+        throw new Error(`A cópia gravada diverge do arquivo processado (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize}${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).`);
+      }
     }
     const check = await readPhotoMetadata(saved);
     if (!confirmsDate(check.date, date)) {
@@ -3866,7 +3915,21 @@ async function matchesFileBytes(expected, actual) {
   return (await compareFileBytesDetailed(expected, actual)).matches;
 }
 
-function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target, writeMode = null) {
+function recordSaveIntegrityEvent(item, details = {}) {
+  const record = createDiagnosticRecord({
+    at: new Date().toISOString(), itemId: item?.id || null,
+    file: item?.file?.name || null, fileSize: item?.file?.size ?? null,
+    stage: details.phase || 'save-event', severity: 'info', status: 'recorded',
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
+    module: 'save.integrity', ...details
+  });
+  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
+  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
+  console.info('[PhotoChronos][SAVE-INTEGRITY]', record);
+  renderThumbDiagnosticPanel();
+}
+
+function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target, writeMode = null, extra = {}) {
   const record = createDiagnosticRecord({
     at: new Date().toISOString(), itemId: item?.id || null,
     file: item?.file?.name || expected?.name || null,
@@ -3889,7 +3952,8 @@ function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target
     reason: integrity.reason, writeMode,
     processedType: expected?.type || null, savedType: actual?.type || null,
     platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
-    module: 'save.integrity'
+    module: 'save.integrity',
+    ...extra
   });
   window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
   window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);

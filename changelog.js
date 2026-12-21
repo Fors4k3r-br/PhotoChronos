@@ -1,7 +1,27 @@
-export const APP_VERSION = '0.6.77';
-export const APP_BUILD = 77;
+export const APP_VERSION = '0.6.79';
+export const APP_BUILD = 79;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.79',
+    build: 79,
+    date: '2026-12-21',
+    changes: [
+      'No PWA e desktop web, registra o fechamento da gravação e realiza duas leituras independentes do arquivo salvo para distinguir divergência persistente de inconsistência de leitura.',
+      'Compara também as duas leituras entre si e registra tempos, quantidade de blocos, tamanhos e janelas hexadecimais limitadas da primeira divergência, sem incluir conteúdo completo nem coordenadas GPS.',
+      'Preserva a verificação de integridade, o CSS de referência dos toasts e os fluxos nativos do APK.'
+    ]
+  },
+  {
+    version: '0.6.78',
+    build: 78,
+    date: '2026-12-21',
+    changes: [
+      'Aplica integralmente o CSS de referência dos toasts, incluindo seletores por ID e classe, dimensionamento, estados visíveis, botão de fechar, quatro tipos de notificação e acessibilidade para movimento reduzido.',
+      'Preserva a centralização, adaptação aos temas claro e escuro e duração de 1.800 ms implementadas na versão 0.6.77.',
+      'Não altera o diagnóstico de integridade ao salvar nem os fluxos nativos do APK.'
+    ]
+  },
   {
     version: '0.6.77',
     build: 77,
