@@ -3692,11 +3692,13 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     await writable.write(result.file);
     await writable.close();
     writable = null;
-    const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
-    if (!await matchesFileBytes(result.file, saved)) {
-      throw new Error('A cópia gravada não corresponde byte a byte ao arquivo processado.');
-    }
     onStage('check');
+    const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
+    const integrity = await compareFileBytesDetailed(result.file, saved);
+    recordSaveIntegrityDiagnostic(item, result.file, saved, integrity, 'file-system-access');
+    if (!integrity.matches) {
+      throw new Error(`A cópia gravada diverge do arquivo processado (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize} bytes${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).`);
+    }
     const check = await readPhotoMetadata(saved);
     if (!confirmsDate(check.date, date)) {
       throw new Error('A cópia gravada não passou na verificação da data.');
@@ -3794,21 +3796,56 @@ async function exportCopies(results, maxCount = null) {
   }
 }
 
-async function matchesFileBytes(expected, actual) {
-  if (!expected || !actual || typeof expected.slice !== 'function' || typeof actual.slice !== 'function') return false;
-  if (expected.size !== actual.size) return false;
+async function compareFileBytesDetailed(expected, actual) {
+  const expectedSize = Number(expected?.size) || 0;
+  const actualSize = Number(actual?.size) || 0;
+  if (!expected || !actual || typeof expected.slice !== 'function' || typeof actual.slice !== 'function') {
+    return { matches: false, expectedSize, actualSize, firstMismatchOffset: null, reason: 'file-unreadable' };
+  }
+  if (expectedSize !== actualSize) {
+    return { matches: false, expectedSize, actualSize, firstMismatchOffset: null, reason: 'size-mismatch' };
+  }
   const chunkSize = 256 * 1024;
-  for (let offset = 0; offset < expected.size; offset += chunkSize) {
+  for (let offset = 0; offset < expectedSize; offset += chunkSize) {
     const [expectedBuffer, actualBuffer] = await Promise.all([
       expected.slice(offset, offset + chunkSize).arrayBuffer(),
       actual.slice(offset, offset + chunkSize).arrayBuffer()
     ]);
     const a = new Uint8Array(expectedBuffer);
     const b = new Uint8Array(actualBuffer);
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    if (a.length !== b.length) {
+      return { matches: false, expectedSize, actualSize, firstMismatchOffset: offset + Math.min(a.length, b.length), reason: 'chunk-length-mismatch' };
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] !== b[i]) return { matches: false, expectedSize, actualSize, firstMismatchOffset: offset + i, reason: 'byte-mismatch' };
+    }
   }
-  return true;
+  return { matches: true, expectedSize, actualSize, firstMismatchOffset: null, reason: null };
+}
+
+async function matchesFileBytes(expected, actual) {
+  return (await compareFileBytesDetailed(expected, actual)).matches;
+}
+
+function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target) {
+  const record = createDiagnosticRecord({
+    at: new Date().toISOString(), itemId: item?.id || null,
+    file: item?.file?.name || expected?.name || null,
+    fileSize: item?.file?.size ?? null, source: item?.source || null,
+    stagedBackend: item?.stagedRef?.backend || null,
+    stage: integrity.matches ? 'save-integrity-verified' : 'save-integrity-failure',
+    severity: integrity.matches ? 'info' : 'error',
+    status: integrity.matches ? 'verified' : 'mismatch', target,
+    expectedSize: integrity.expectedSize, actualSize: integrity.actualSize,
+    firstMismatchOffset: integrity.firstMismatchOffset, reason: integrity.reason,
+    processedType: expected?.type || null, savedType: actual?.type || null,
+    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
+    module: 'save.integrity'
+  });
+  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
+  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
+  console.info('[PhotoChronos][SAVE-INTEGRITY]', record);
+  renderThumbDiagnosticPanel();
 }
 
 async function exportReplace(results, maxCount = null) {

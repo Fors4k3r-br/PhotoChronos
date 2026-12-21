@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.73';
-export const APP_BUILD = 73;
+export const APP_VERSION = '0.6.74';
+export const APP_BUILD = 74;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.74',
+    build: 74,
+    date: '2026-12-21',
+    changes: [
+      'Adiciona diagnóstico detalhado da conferência byte a byte após salvar uma cópia, registrando tamanhos e a posição da primeira divergência sem expor conteúdo da foto nem ignorar falhas de integridade.',
+      'Corrige a alternância visual dos ícones de lua e sol no botão de tema, mantendo o tema aplicado em document.documentElement.',
+      'Mantém a importação ZIP, a espera de retorno do navegador e os fluxos nativos do APK.'
+    ]
+  },
   {
     version: '0.6.73',
     build: 73,
