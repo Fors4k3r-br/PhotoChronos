@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.75';
-export const APP_BUILD = 75;
+export const APP_VERSION = '0.6.76';
+export const APP_BUILD = 76;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.76',
+    build: 76,
+    date: '2026-12-21',
+    changes: [
+      'Move o bloco Pasta de destino para antes de Nome dos arquivos na guia Salvar, em todas as plataformas.',
+      'Inclui uma seção saveIntegrity explícita no JSON de diagnóstico, com os bytes hexadecimais, posição da divergência, tamanhos, destino e modo de gravação.',
+      'Identifica visualmente os registros de integridade no painel técnico. Não altera a lógica de gravação nem os fluxos nativos do APK.'
+    ]
+  },
   {
     version: '0.6.75',
     build: 75,

@@ -712,7 +712,10 @@ function renderThumbDiagnosticPanel() {
     const row = document.createElement('li');
     const severity = classifyDiagnosticSeverity(record);
     const title = document.createElement('strong');
-    title.textContent = `${index + 1}. ${record.diagnosticType === 'GPS/EXIF' ? 'GPS/EXIF · ' + (record.file || 'foto') : (THUMB_DIAG_LABELS[record.stage] || record.stage)}`;
+    const recordLabel = record.module === 'save.integrity'
+      ? `Integridade da gravação · ${record.file || 'foto'}`
+      : (record.diagnosticType === 'GPS/EXIF' ? 'GPS/EXIF · ' + (record.file || 'foto') : (THUMB_DIAG_LABELS[record.stage] || record.stage));
+    title.textContent = `${index + 1}. ${recordLabel}`;
     title.className = `thumb-diag-${severity}`;
     const detail = document.createElement('small');
     const values = Object.entries(record)
@@ -791,7 +794,11 @@ async function downloadDiagnosticBlob(blob, filename) {
 
 function buildPhotoChronosDiagnosticPayload(records, attachments = [], attachmentsConsent = 'not-requested') {
   const safeGps = sanitizeDiagnosticData(window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || []);
-  const safeFileAccess = sanitizeDiagnosticData(window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || []);
+  const allFileAccess = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
+  const safeFileAccess = sanitizeDiagnosticData(allFileAccess);
+  // Integridade da gravação fica em uma seção própria do JSON para facilitar
+  // a localização do diagnóstico, sem depender de procurar em fileAccess.
+  const safeSaveIntegrity = sanitizeDiagnosticData(allFileAccess.filter(record => record?.module === 'save.integrity'));
   return {
     app: 'PhotoChronos',
     diagnosticSchemaVersion: 1,
@@ -804,7 +811,8 @@ function buildPhotoChronosDiagnosticPayload(records, attachments = [], attachmen
     photoAttachmentsConsent: attachmentsConsent,
     photoAttachments: attachments,
     gps: safeGps,
-    fileAccess: safeFileAccess
+    fileAccess: safeFileAccess,
+    saveIntegrity: safeSaveIntegrity
   };
 }
 
