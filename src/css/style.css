@@ -762,14 +762,14 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
 
   border: 1px solid color-mix(
     in srgb,
-    currentColor 30%,
+    var(--text) 30%,
     transparent
   );
 
   border-radius: 50%;
 
   background: transparent;
-  color: inherit;
+  color: var(--text);
 
   font-size: 1.2rem;
   line-height: 1;
@@ -785,18 +785,22 @@ input[type='checkbox']:disabled { opacity: .5; cursor: not-allowed; }
     border-color 0.15s ease;
 }
 
+/* EFEITO AO PASSAR O MOUSE */
+
 #toast .toast-close:hover,
 .toast .toast-close:hover {
   background: color-mix(
     in srgb,
-    currentColor 12%,
+    var(--text) 12%,
     transparent
   );
 }
 
+/* DESTAQUE AO NAVEGAR PELO TECLADO */
+
 #toast .toast-close:focus-visible,
 .toast .toast-close:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--text);
   outline-offset: 2px;
 }
 
