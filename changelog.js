@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.79';
-export const APP_BUILD = 79;
+export const APP_VERSION = '0.6.80';
+export const APP_BUILD = 80;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.80',
+    build: 80,
+    date: '2026-12-21',
+    changes: [
+      'Reverte a instrumentação experimental de dupla leitura do salvamento introduzida na versão 0.6.79, restaurando o fluxo de conferência da versão 0.6.78.',
+      'Mantém os módulos de leitura GPS/EXIF, o staging e os fluxos nativos Android/SAF sem alterações em relação à base 0.6.78.',
+      'Preserva integralmente o CSS de referência dos toasts e a duração de 1.800 ms.'
+    ]
+  },
   {
     version: '0.6.79',
     build: 79,
