@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.76';
-export const APP_BUILD = 76;
+export const APP_VERSION = '0.6.77';
+export const APP_BUILD = 77;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.77',
+    build: 77,
+    date: '2026-12-21',
+    changes: [
+      'Amplia o diagnóstico de divergência ao salvar com janelas hexadecimais limitadas a 32 bytes antes e depois do primeiro byte divergente, sem registrar o conteúdo completo da foto.',
+      'Padroniza os toasts nos tipos informação, aviso, erro e sucesso, preservando o CSS centralizado adaptado aos temas e a duração de 1.800 ms.',
+      'Mantém as verificações de integridade, a ordem dos blocos da guia Salvar e os fluxos nativos do APK sem alterações.'
+    ]
+  },
   {
     version: '0.6.76',
     build: 76,

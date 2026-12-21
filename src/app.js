@@ -182,8 +182,12 @@ function toast(message, kind = 'info') {
   const el = $('#toast');
   const messageEl = $('#toastMessage');
   if (!el || !messageEl) return;
+  const aliases = { ok: 'success', warn: 'warning' };
+  const requestedKind = String(kind || 'info').toLowerCase();
+  const normalizedKind = aliases[requestedKind] || (['info', 'warning', 'error', 'success'].includes(requestedKind) ? requestedKind : 'info');
   messageEl.textContent = message;
-  el.className = `toast show ${kind}`;
+  el.className = `toast show ${normalizedKind}`;
+  el.dataset.type = normalizedKind;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hideToast, 1800);
 }
@@ -516,7 +520,7 @@ if (nextBtn) {
   nextBtn.onclick = async () => {
     switch (state.step) {
       case 1:
-        if (state.loading) return toast('Aguarde o carregamento das fotos terminar.');
+        if (state.loading) return toast('Aguarde o carregamento das fotos terminar.', 'warning');
         if (!state.items.length) return toast('Adicione ao menos uma foto.', 'error');
         goTo(2);
         break;
@@ -921,7 +925,7 @@ async function exportPhotoChronosDiagnostic() {
       console.warn('[PhotoChronos] Falha ao criar ZIP do diagnóstico; exportando JSON.', zipError);
       const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
       if (saved?.cancelled) return;
-      toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi salvo normalmente.', 'info', 8000);
+      toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi salvo normalmente.', 'warning', 8000);
       return;
     }
   }
@@ -929,7 +933,7 @@ async function exportPhotoChronosDiagnostic() {
   const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
   if (saved?.cancelled) return;
   if (includeOriginals) {
-    toast('Não foi possível anexar as imagens. O diagnóstico JSON foi salvo normalmente.', 'info', 8000);
+    toast('Não foi possível anexar as imagens. O diagnóstico JSON foi salvo normalmente.', 'warning', 8000);
   } else {
     toast('Diagnóstico JSON salvo sem anexos de fotos.', 'ok', 5000);
   }
@@ -2080,7 +2084,7 @@ async function openViewer(id) {
   const viewer = $('#viewer');
   if (!item || !viewer || typeof viewer.showModal !== 'function') return;
   if (!browserPreviewable.has(item.format)) {
-    toast('Este formato não tem visualização no navegador.');
+    toast('Este formato não tem visualização no navegador.', 'warning');
     return;
   }
   try {
@@ -2242,7 +2246,7 @@ async function retrySingleGalleryCopy(itemId) {
 
 async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false, browserReturnWaitMs = null } = {}) {
   if (state.loading) {
-    toast('Aguarde o carregamento atual terminar.');
+    toast('Aguarde o carregamento atual terminar.', 'warning');
     return;
   }
 
@@ -3810,6 +3814,15 @@ async function exportCopies(results, maxCount = null) {
   }
 }
 
+async function readIntegrityByteWindow(file, mismatchOffset, radius = 32) {
+  if (!file || typeof file.slice !== 'function' || !Number.isInteger(mismatchOffset)) return null;
+  const start = Math.max(0, mismatchOffset - radius);
+  const end = Math.min(Number(file.size) || 0, mismatchOffset + radius + 1);
+  if (end <= start) return { start, length: 0, hex: '' };
+  const bytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
+  return { start, length: bytes.length, hex: Array.from(bytes, value => value.toString(16).padStart(2, '0')).join(' ') };
+}
+
 async function compareFileBytesDetailed(expected, actual) {
   const expectedSize = Number(expected?.size) || 0;
   const actualSize = Number(actual?.size) || 0;
@@ -3828,10 +3841,22 @@ async function compareFileBytesDetailed(expected, actual) {
     const a = new Uint8Array(expectedBuffer);
     const b = new Uint8Array(actualBuffer);
     if (a.length !== b.length) {
-      return { matches: false, expectedSize, actualSize, firstMismatchOffset: offset + Math.min(a.length, b.length), reason: 'chunk-length-mismatch' };
+      const firstMismatchOffset = offset + Math.min(a.length, b.length);
+      const [expectedWindow, actualWindow] = await Promise.all([
+        readIntegrityByteWindow(expected, firstMismatchOffset),
+        readIntegrityByteWindow(actual, firstMismatchOffset)
+      ]);
+      return { matches: false, expectedSize, actualSize, firstMismatchOffset, expectedWindow, actualWindow, reason: 'chunk-length-mismatch' };
     }
     for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return { matches: false, expectedSize, actualSize, firstMismatchOffset: offset + i, expectedByte: a[i], actualByte: b[i], reason: 'byte-mismatch' };
+      if (a[i] !== b[i]) {
+        const firstMismatchOffset = offset + i;
+        const [expectedWindow, actualWindow] = await Promise.all([
+          readIntegrityByteWindow(expected, firstMismatchOffset),
+          readIntegrityByteWindow(actual, firstMismatchOffset)
+        ]);
+        return { matches: false, expectedSize, actualSize, firstMismatchOffset, expectedByte: a[i], actualByte: b[i], expectedWindow, actualWindow, reason: 'byte-mismatch' };
+      }
     }
   }
   return { matches: true, expectedSize, actualSize, firstMismatchOffset: null, reason: null };
@@ -3854,6 +3879,13 @@ function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target
     firstMismatchOffset: integrity.firstMismatchOffset,
     expectedByteHex: Number.isInteger(integrity.expectedByte) ? integrity.expectedByte.toString(16).padStart(2, '0') : null,
     actualByteHex: Number.isInteger(integrity.actualByte) ? integrity.actualByte.toString(16).padStart(2, '0') : null,
+    byteWindowRadius: 32,
+    expectedWindowStart: integrity.expectedWindow?.start ?? null,
+    expectedWindowLength: integrity.expectedWindow?.length ?? null,
+    expectedWindowHex: integrity.expectedWindow?.hex ?? null,
+    actualWindowStart: integrity.actualWindow?.start ?? null,
+    actualWindowLength: integrity.actualWindow?.length ?? null,
+    actualWindowHex: integrity.actualWindow?.hex ?? null,
     reason: integrity.reason, writeMode,
     processedType: expected?.type || null, savedType: actual?.type || null,
     platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
