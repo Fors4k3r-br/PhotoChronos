@@ -10,7 +10,7 @@ on:
       release_rascunho:
         description: "Release como rascunho (só visível para você)"
         type: boolean
-        default: false
+        default: true
       apk_direto:
         description: "Artefato como APK direto (sem zip)"
         type: boolean

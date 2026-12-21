@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.72';
-export const APP_BUILD = 72;
+export const APP_VERSION = '0.6.73';
+export const APP_BUILD = 73;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.73',
+    build: 73,
+    date: '2026-12-21',
+    changes: [
+      'Adiciona Importar ZIP no PWA e desktop: extrai fotos localmente sem regravar os bytes dos arquivos.',
+      'Valida estrutura, tamanho e CRC-32 das entradas; rejeita arquivos protegidos, caminhos inseguros e formatos ZIP não suportados. O fluxo nativo do APK não foi alterado.'
+    ]
+  },
   {
     version: '0.6.72',
     build: 72,

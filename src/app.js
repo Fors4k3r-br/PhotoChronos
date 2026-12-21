@@ -35,6 +35,7 @@ import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
 import { sanitizeDiagnosticData, makeDiagnosticPhotoPath, buildDiagnosticAttachmentRequests } from './js/diagnostics/diagnosticExport.js';
 import { createZipBlob } from './js/zip.js';
+import { extractPhotoFilesFromZip } from './js/unzip.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
   stageGalleryFile,
@@ -75,6 +76,7 @@ function isSupportedImageFile(file) {
 
 const INFO_MESSAGES = {
   pickFiles: 'Escolher fotos: abre o seletor de arquivos do aparelho e adiciona apenas fotos compatíveis.',
+  pickZip: 'Importar ZIP: extrai fotos localmente, mantendo os bytes originais dos arquivos compactados. O ZIP não é enviado a servidores.',
   pickGallery: 'Escolher da galeria: abre o seletor de imagens da galeria do aparelho para importar fotos rapidamente.',
   pickFolder: 'Escolher pasta: importa fotos da pasta selecionada. No Android, usa o seletor nativo de pastas.'
 };
@@ -2683,6 +2685,23 @@ if (!isAndroid && 'showOpenFilePicker' in window) {
 onEvent($('#files'), 'change', e => {
   addFiles([...(e.target.files || [])], new Map(), { source: 'files' });
   e.target.value = '';
+});
+onEvent($('#zipFiles'), 'change', async e => {
+  if (isNativeAndroid) return;
+  const zip = e.target.files?.[0];
+  e.target.value = '';
+  if (!zip) return;
+  try {
+    toast('Lendo e verificando o arquivo ZIP…', 'info');
+    const entries = await extractPhotoFilesFromZip(zip, {
+      onProgress: (done, total) => {
+        if (done === total || done % 10 === 0) toast(`Extraindo fotos do ZIP · ${done} de ${total}`, 'info');
+      }
+    });
+    await addFiles(entries, new Map(), { source: 'zip' });
+  } catch (error) {
+    toast(`Não foi possível importar o ZIP: ${error?.message || error}`, 'error');
+  }
 });
 onEvent(document, 'click', async e => {
   const picker = e.target?.closest?.('.js-pick-gallery');
