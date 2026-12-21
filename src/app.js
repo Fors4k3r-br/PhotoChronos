@@ -178,14 +178,14 @@ function hideToast() {
   clearTimeout(toastTimer);
 }
 
-function toast(message, kind = 'info', ms = 4200) {
+function toast(message, kind = 'info') {
   const el = $('#toast');
   const messageEl = $('#toastMessage');
   if (!el || !messageEl) return;
   messageEl.textContent = message;
   el.className = `toast show ${kind}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, ms);
+  toastTimer = setTimeout(hideToast, 1800);
 }
 
 onEvent($('#toastClose'), 'click', hideToast);
@@ -3689,13 +3689,19 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     const handle = await directory.getFileHandle(name, { create: true });
     created = true;
     writable = await handle.createWritable({ keepExistingData: false });
-    await writable.write(result.file);
+    // Envia bytes explícitos em blocos para evitar depender do caminho de
+    // streaming Blob do File System Access e limitar o pico de memória.
+    const writeChunkSize = 4 * 1024 * 1024;
+    for (let offset = 0; offset < result.file.size; offset += writeChunkSize) {
+      const chunk = new Uint8Array(await result.file.slice(offset, offset + writeChunkSize).arrayBuffer());
+      await writable.write(chunk);
+    }
     await writable.close();
     writable = null;
     onStage('check');
     const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
     const integrity = await compareFileBytesDetailed(result.file, saved);
-    recordSaveIntegrityDiagnostic(item, result.file, saved, integrity, 'file-system-access');
+    recordSaveIntegrityDiagnostic(item, result.file, saved, integrity, 'file-system-access', 'uint8array-chunks-4mb');
     if (!integrity.matches) {
       throw new Error(`A cópia gravada diverge do arquivo processado (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize} bytes${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).`);
     }
@@ -3817,7 +3823,7 @@ async function compareFileBytesDetailed(expected, actual) {
       return { matches: false, expectedSize, actualSize, firstMismatchOffset: offset + Math.min(a.length, b.length), reason: 'chunk-length-mismatch' };
     }
     for (let i = 0; i < a.length; i++) {
-      if (a[i] !== b[i]) return { matches: false, expectedSize, actualSize, firstMismatchOffset: offset + i, reason: 'byte-mismatch' };
+      if (a[i] !== b[i]) return { matches: false, expectedSize, actualSize, firstMismatchOffset: offset + i, expectedByte: a[i], actualByte: b[i], reason: 'byte-mismatch' };
     }
   }
   return { matches: true, expectedSize, actualSize, firstMismatchOffset: null, reason: null };
@@ -3827,7 +3833,7 @@ async function matchesFileBytes(expected, actual) {
   return (await compareFileBytesDetailed(expected, actual)).matches;
 }
 
-function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target) {
+function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target, writeMode = null) {
   const record = createDiagnosticRecord({
     at: new Date().toISOString(), itemId: item?.id || null,
     file: item?.file?.name || expected?.name || null,
@@ -3837,7 +3843,10 @@ function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target
     severity: integrity.matches ? 'info' : 'error',
     status: integrity.matches ? 'verified' : 'mismatch', target,
     expectedSize: integrity.expectedSize, actualSize: integrity.actualSize,
-    firstMismatchOffset: integrity.firstMismatchOffset, reason: integrity.reason,
+    firstMismatchOffset: integrity.firstMismatchOffset,
+    expectedByteHex: Number.isInteger(integrity.expectedByte) ? integrity.expectedByte.toString(16).padStart(2, '0') : null,
+    actualByteHex: Number.isInteger(integrity.actualByte) ? integrity.actualByte.toString(16).padStart(2, '0') : null,
+    reason: integrity.reason, writeMode,
     processedType: expected?.type || null, savedType: actual?.type || null,
     platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
     module: 'save.integrity'

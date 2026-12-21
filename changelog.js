@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.74';
-export const APP_BUILD = 74;
+export const APP_VERSION = '0.6.75';
+export const APP_BUILD = 75;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.75',
+    build: 75,
+    date: '2026-12-21',
+    changes: [
+      'Na gravação de cópias pelo File System Access, grava os bytes processados em blocos Uint8Array de 4 MB e mantém a conferência integral antes de confirmar o salvamento.',
+      'O diagnóstico de integridade registra também os valores hexadecimais dos dois bytes na primeira divergência, sem registrar conteúdo da foto.',
+      'Restaura o toast centralizado, com cores dos temas claro/escuro, transição suave e duração fixa de 1.800 ms.',
+      'Mantém a alternância dos ícones de tema e os fluxos nativos do APK.'
+    ]
+  },
   {
     version: '0.6.74',
     build: 74,
