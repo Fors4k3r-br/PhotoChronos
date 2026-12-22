@@ -3768,6 +3768,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
   const name = await unusedNameInDirectory(directory, result.outputName || output.name);
   let created = false;
   let writable = null;
+  let preserveUnverifiedCopy = false;
   try {
     const handle = await directory.getFileHandle(name, { create: true });
     created = true;
@@ -3798,6 +3799,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,
       'file-system-access-reopened-handle', 'uint8array-positioned-chunks-4mb');
     if (!integrity.matches) {
+      preserveUnverifiedCopy = true;
       const firstReadNote = firstReadIntegrity.matches
         ? ' A primeira leitura pelo handle original havia passado, mas a releitura pelo handle reaberto divergiu.'
         : ' As leituras pelo handle original e pelo handle reaberto precisam ser comparadas no diagnóstico.';
@@ -3813,6 +3815,20 @@ async function saveCopyToDirectory(item, date, output, onStage) {
       try {
         await writable.abort();
       } catch {}
+    }
+    if (created && preserveUnverifiedCopy) {
+      const preservedRecord = createDiagnosticRecord({
+        at: new Date().toISOString(), itemId: item?.id || null, file: name,
+        stage: 'unverified-copy-preserved', severity: 'attention',
+        status: 'preserved-for-independent-check', target: 'file-system-access',
+        reason: 'byte-integrity-mismatch', expectedFile: output?.name || null,
+        platform: PLATFORM_ID, module: 'save.integrity'
+      });
+      window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
+      window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(preservedRecord);
+      console.warn('[PhotoChronos][UNVERIFIED-COPY-PRESERVED]', preservedRecord);
+      renderThumbDiagnosticPanel();
+      throw new Error(`${err.message} O arquivo “${name}” foi PRESERVADO na pasta de destino apenas para investigação. Ele não foi validado e não deve ser usado como cópia final. Se possível, anexe esse arquivo original à conversa junto com o diagnóstico.`);
     }
     if (created) {
       try {

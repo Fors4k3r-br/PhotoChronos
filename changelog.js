@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.83';
-export const APP_BUILD = 83;
+export const APP_VERSION = '0.6.84';
+export const APP_BUILD = 84;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.84',
+    build: 84,
+    date: '2026-12-22',
+    changes: [
+      'No salvamento por File System Access do PWA/desktop, preserva a cópia quando a conferência byte a byte final detecta divergência, em vez de apagá-la automaticamente.',
+      'Registra explicitamente o nome e o estado não validado da cópia preservada; a exportação continua marcada como falha e não contabiliza o arquivo como salvo com sucesso.',
+      'Orienta a anexar o arquivo preservado junto ao diagnóstico para inspeção independente. Falhas diferentes de divergência continuam removendo arquivos incompletos; APK/SAF permanece inalterado.'
+    ]
+  },
   {
     version: '0.6.83',
     build: 83,
