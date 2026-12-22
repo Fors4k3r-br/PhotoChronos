@@ -35,6 +35,7 @@ import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
 import { sanitizeDiagnosticData, makeDiagnosticPhotoPath, buildDiagnosticAttachmentRequests } from './js/diagnostics/diagnosticExport.js';
 import { createZipBlob } from './js/zip.js';
+import { detectPhotoChronosPlatform, getPlatformPolicy, Platform } from './js/platform/platformContext.js';
 import { extractPhotoFilesFromZip } from './js/unzip.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
@@ -60,8 +61,10 @@ const allowed = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'w
 const browserPreviewable = new Set(['jpg', 'jpeg', 'png', 'webp']);
 const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
-const isAndroid = /Android/i.test(navigator.userAgent);
-const isNativeAndroid = Boolean(window.Capacitor?.isNativePlatform?.() && window.Capacitor?.getPlatform?.() === 'android');
+const PLATFORM_ID = detectPhotoChronosPlatform({ windowObject: window, userAgent: navigator.userAgent });
+const PLATFORM_POLICY = getPlatformPolicy(PLATFORM_ID);
+const isAndroid = PLATFORM_POLICY.isAndroid;
+const isNativeAndroid = PLATFORM_POLICY.isNativeAndroid;
 if (isNativeAndroid) document.documentElement.classList.add('capacitor-android');
 
 function isSupportedImageFile(file) {
@@ -651,7 +654,7 @@ function recordThumbDiagnostic(item, stage, details = {}) {
     stage,
     ...details,
     module: 'thumbnail',
-    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web')
+    platform: PLATFORM_ID
   });
   window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
   window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
@@ -783,7 +786,7 @@ function recordGpsDiagnostic(item, details = {}) {
     fileSize: item?.file?.size ?? null,
     mimeType: item?.file?.type || null,
     source: item?.source || null,
-    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
+    platform: PLATFORM_ID,
     stagedBackend: item?.stagedRef?.backend || null,
     stagedSize: item?.stagedFile?.size ?? null,
     userAgent: navigator.userAgent,
@@ -836,7 +839,7 @@ function buildPhotoChronosDiagnosticPayload(records, attachments = [], attachmen
     diagnosticSummary: summarizeDiagnostics(records),
     version: document.getElementById('appVersion')?.textContent || null,
     exportedAt: new Date().toISOString(),
-    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
+    platform: PLATFORM_ID,
     userAgent: navigator.userAgent,
     note: 'Relatório sem coordenadas GPS e sem conteúdo binário das fotos. As fotos originais só são incluídas quando há autorização explícita.',
     photoAttachmentsConsent: attachmentsConsent,
@@ -2203,7 +2206,7 @@ async function retrySingleGalleryCopy(itemId) {
       sourceFile,
       (stage, details) => recordThumbDiagnostic(item, stage, details),
       {
-        captureBeforeStorage: !isNativeAndroid,
+        captureBeforeStorage: PLATFORM_POLICY.captureBeforeStorage,
         onPreviewBlob: blob => {
           item.previewBlob = blob;
         }
@@ -2300,7 +2303,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       stagedRef: null,
       stagedFile: null,
       copyStatus: (!isNativeAndroid && source === 'gallery') ? 'pending' : 'not_required',
-      requiresStaging: !isNativeAndroid,
+      requiresStaging: PLATFORM_POLICY.requiresStaging,
       format,
       relativePath,
       selected: false,
@@ -2321,7 +2324,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
 
   // No PWA, todas as origens usam a mesma cópia temporária validada.
   // No APK, preserva-se exatamente a regra anterior: staging JS apenas na galeria.
-  const shouldStageFiles = !isNativeAndroid || source === 'gallery';
+  const shouldStageFiles = PLATFORM_POLICY.requiresStaging || (PLATFORM_ID === Platform.ANDROID_APK && source === 'gallery');
   const isPwaGalleryImport = source === 'gallery' && !isNativeAndroid;
 
   // Inicia a captura sequencial dos bytes em memória imediatamente no mesmo tick
@@ -2347,7 +2350,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
         item.file,
         i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined,
         {
-          captureBeforeStorage: !isNativeAndroid,
+          captureBeforeStorage: PLATFORM_POLICY.captureBeforeStorage,
           // A galeria PWA usa captureChain local: não deve aguardar a fila
           // global, que pode pertencer a uma seleção anterior já concluída.
           bypassCaptureQueue: isPwaGalleryImport,
@@ -2726,7 +2729,7 @@ onEvent($('#files'), 'change', e => {
   e.target.value = '';
 });
 onEvent($('#zipFiles'), 'change', async e => {
-  if (isNativeAndroid) return;
+  if (!PLATFORM_POLICY.zipImport) return;
   const zip = e.target.files?.[0];
   e.target.value = '';
   if (!zip) return;
@@ -2826,7 +2829,7 @@ onEvent($('#galeria'), 'change', async e => {
   try {
     // Mantém o input e as referências dos arquivos vivos durante a retomada
     // do Chrome e até o staging terminar. Aplica-se somente ao PWA da galeria.
-    const browserReturnWaitMs = !isNativeAndroid && selectedFiles.length
+    const browserReturnWaitMs = PLATFORM_POLICY.waitForGalleryBrowserReturn && selectedFiles.length
       ? await waitForPwaGalleryBrowserReturn()
       : null;
     await addFiles(selectedFiles, new Map(), { source: 'gallery', browserReturnWaitMs });
@@ -3667,14 +3670,54 @@ async function outputDirectoryFor(relativeFolder = '') {
 
 const confirmsDate = (checked, date) => normalizeStamp(checked).startsWith(toExifStamp(date));
 
+async function recordZipSaveGpsCheckpoint(item, stage, file) {
+  // Instrumentação temporária e sem coordenadas: localiza se as referências GPS
+  // mudam na transformação EXIF ou somente depois da gravação pelo navegador.
+  if (PLATFORM_ID !== Platform.ANDROID_PWA || item?.source !== 'zip' || !isJpeg(item) || !file) return;
+  try {
+    const gps = await readJpegGps(file);
+    const record = createDiagnosticRecord({
+      at: new Date().toISOString(),
+      itemId: item.id,
+      file: item.file?.name || file.name,
+      fileSize: file.size,
+      source: item.source,
+      stage,
+      status: gps.status,
+      reason: gps.reason || null,
+      latitudeReference: gps.latRef || null,
+      longitudeReference: gps.lonRef || null,
+      latitudeReferenceByteOffset: gps.latRefByteOffset ?? null,
+      longitudeReferenceByteOffset: gps.lonRefByteOffset ?? null,
+      module: 'save.gps-checkpoint',
+      platform: PLATFORM_ID
+    });
+    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
+    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
+    console.info('[PhotoChronos][ZIP-GPS-CHECKPOINT]', record);
+  } catch (error) {
+    const record = createDiagnosticRecord({
+      at: new Date().toISOString(), itemId: item?.id || null,
+      file: item?.file?.name || file.name, stage,
+      status: 'read-failed', reason: error?.name || error?.message || 'read-error',
+      module: 'save.gps-checkpoint', platform: PLATFORM_ID
+    });
+    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
+    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
+    console.warn('[PhotoChronos][ZIP-GPS-CHECKPOINT]', record);
+  }
+}
+
 async function saveCopyToDirectory(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
   const preserveLastModified = getPreserveLastModified();
+  await recordZipSaveGpsCheckpoint(item, 'source-before-date-write', sourceFile);
 
   if (destinationHandle?.kind === 'saf-tree') {
     const okPerm = await ensureWritablePermission(destinationHandle);
     if (!okPerm) throw new Error('Permissão de gravação na pasta SAF revogada ou negada.');
     const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
+    await recordZipSaveGpsCheckpoint(item, 'processed-after-date-write', result.file);
     onStage('save');
     const bridge = getSafBridge();
     if (!bridge || (!bridge.beginCopyToTree && !bridge.writeCopyToTree)) {
@@ -3719,6 +3762,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
   const okPerm = await ensureWritablePermission(destinationHandle);
   if (!okPerm) throw new Error('Permissão de gravação na pasta revogada ou negada.');
   const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
+  await recordZipSaveGpsCheckpoint(item, 'processed-after-date-write', result.file);
   onStage('save');
   const { directory, relativeFolder } = await outputDirectoryFor(output.folder);
   const name = await unusedNameInDirectory(directory, result.outputName || output.name);
@@ -3739,6 +3783,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     writable = null;
     onStage('check');
     const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
+    await recordZipSaveGpsCheckpoint(item, 'saved-file-readback', saved);
     const integrity = await compareFileBytesDetailed(result.file, saved);
     recordSaveIntegrityDiagnostic(item, result.file, saved, integrity, 'file-system-access', 'uint8array-chunks-4mb');
     if (!integrity.matches) {
@@ -3915,7 +3960,7 @@ function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target
     actualWindowHex: integrity.actualWindow?.hex ?? null,
     reason: integrity.reason, writeMode,
     processedType: expected?.type || null, savedType: actual?.type || null,
-    platform: isNativeAndroid ? 'android-apk' : (isAndroid ? 'android-pwa' : 'desktop-web'),
+    platform: PLATFORM_ID,
     module: 'save.integrity'
   });
   window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];

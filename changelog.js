@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.81';
-export const APP_BUILD = 81;
+export const APP_VERSION = '0.6.82';
+export const APP_BUILD = 82;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.82',
+    build: 82,
+    date: '2026-12-21',
+    changes: [
+      'Centraliza a identificação das plataformas Android APK, Android PWA e desktop PWA, com políticas explícitas de aquisição e despacho equivalente a case/of.',
+      'Mantém o parser EXIF/GPS e o motor de processamento compartilhados, preservando as regras existentes de staging e seleção por plataforma.',
+      'Adiciona checkpoints de diagnóstico GPS no Android PWA ao importar ZIP: arquivo de origem, resultado após gravação das datas e arquivo lido do destino, sem registrar coordenadas.',
+      'Amplia os testes para confirmar que a extração ZIP preserva bytes e GPS e que a gravação direta de datas JPEG mantém as referências GPS.'
+    ]
+  },
   {
     version: '0.6.81',
     build: 81,

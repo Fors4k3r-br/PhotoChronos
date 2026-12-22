@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+const app = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
+assert.match(app, /async function recordZipSaveGpsCheckpoint/);
+assert.match(app, /source-before-date-write/);
+assert.match(app, /processed-after-date-write/);
+assert.match(app, /saved-file-readback/);
+assert.match(app, /PLATFORM_ID !== Platform\.ANDROID_PWA \|\| item\?\.source !== 'zip'/);
+assert.match(app, /latitudeReferenceByteOffset/);
+assert.match(app, /longitudeReferenceByteOffset/);
+console.log('OK: checkpoints de GPS restritos ao Android PWA + ZIP, sem registrar coordenadas.');

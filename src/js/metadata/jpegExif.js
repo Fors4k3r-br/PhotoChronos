@@ -161,6 +161,8 @@ function parseJpegGps(bytes, tiff) {
   if (gpsCount == null || gpsOffset + 2 + gpsCount * 12 > bytes.length) return { status: 'unknown', reason: 'truncated-gps-ifd' };
 
   const values = new Map();
+  let latRefByteOffset = null;
+  let lonRefByteOffset = null;
   for (let i = 0; i < gpsCount; i++) {
     const entry = gpsOffset + 2 + i * 12;
     const tag = u16(entry), type = u16(entry + 2), items = u32(entry + 4);
@@ -169,8 +171,11 @@ function parseJpegGps(bytes, tiff) {
       values.set(tag, Array.from(bytes.subarray(entry + 8, entry + 12)));
     } else if ((tag === 0x0001 || tag === 0x0003) && type === 2 && items >= 2) {
       const start = tiff + valueOrOffset;
+      const refOffset = items <= 4 ? entry + 8 : start;
       if (items <= 4) values.set(tag, latin1(bytes, entry + 8, entry + 8 + items).replace(/\0/g, '').trim());
       else if (start >= tiff && start + items <= bytes.length) values.set(tag, latin1(bytes, start, start + items).replace(/\0/g, '').trim());
+      if (tag === 0x0001) latRefByteOffset = refOffset;
+      if (tag === 0x0003) lonRefByteOffset = refOffset;
     } else if ((tag === 0x0002 || tag === 0x0004 || tag === 0x0006) && (type === 5 || type === 10) && items === (tag === 0x0006 ? 1 : 3)) {
       const start = tiff + valueOrOffset;
       if (start >= tiff && start + items * 8 <= bytes.length) {
@@ -204,12 +209,12 @@ function parseJpegGps(bytes, tiff) {
   // longitude e referências válidas. Só classifica como redação quando os dados
   // de posição também estão zerados/inválidos e as referências foram apagadas.
   if (coordinatesZero && (bothRefsMissing || refsInvalid)) {
-    return { status: 'redacted', reason: 'coordinates-and-references-zero', version, latRef, lat, lonRef, lon, altitude };
+    return { status: 'redacted', reason: 'coordinates-and-references-zero', version, latRef, lat, lonRef, lon, altitude, latRefByteOffset, lonRefByteOffset };
   }
   if (['N', 'S'].includes(latRef.toUpperCase()) && ['E', 'W'].includes(lonRef.toUpperCase()) && lat?.length === 3 && lon?.length === 3 && lat.every(Number.isFinite) && lon.every(Number.isFinite)) {
-    return { status: 'valid', version, latRef, lat, lonRef, lon, altitude };
+    return { status: 'valid', version, latRef, lat, lonRef, lon, altitude, latRefByteOffset, lonRefByteOffset };
   }
-  return { status: 'unknown', reason: refsMissing ? 'gps-fields-incomplete' : 'gps-fields-inconsistent', version, latRef, lat, lonRef, lon, altitude };
+  return { status: 'unknown', reason: refsMissing ? 'gps-fields-incomplete' : 'gps-fields-inconsistent', version, latRef, lat, lonRef, lon, altitude, latRefByteOffset, lonRefByteOffset };
 }
 
 export async function readJpegGps(file) {
