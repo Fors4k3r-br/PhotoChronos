@@ -3772,22 +3772,36 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     const handle = await directory.getFileHandle(name, { create: true });
     created = true;
     writable = await handle.createWritable({ keepExistingData: false });
-    // Envia bytes explícitos em blocos para evitar depender do caminho de
-    // streaming Blob do File System Access e limitar o pico de memória.
+    // Grava cada bloco em uma posição explícita. Isso evita depender do cursor
+    // interno do stream, especialmente em implementações móveis do FSA.
     const writeChunkSize = 4 * 1024 * 1024;
     for (let offset = 0; offset < result.file.size; offset += writeChunkSize) {
       const chunk = new Uint8Array(await result.file.slice(offset, offset + writeChunkSize).arrayBuffer());
-      await writable.write(chunk);
+      await writable.write({ type: 'write', position: offset, data: chunk });
     }
     await writable.close();
     writable = null;
     onStage('check');
-    const saved = await readUpdatedFileFromTarget({ handle, file: result.file });
+
+    // Faz duas leituras distintas: primeiro pelo handle que criou o arquivo,
+    // depois reabre o handle pelo diretório. Isso permite diferenciar uma
+    // inconsistência de leitura do handle de uma divergência persistida.
+    const firstRead = await readUpdatedFileFromTarget({ handle, file: result.file });
+    const firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
+    recordSaveIntegrityDiagnostic(item, result.file, firstRead, firstReadIntegrity,
+      'file-system-access-original-handle', 'uint8array-positioned-chunks-4mb');
+
+    const reopenedHandle = await directory.getFileHandle(name, { create: false });
+    const saved = await readUpdatedFileFromTarget({ handle: reopenedHandle, file: result.file });
     await recordZipSaveGpsCheckpoint(item, 'saved-file-readback', saved);
     const integrity = await compareFileBytesDetailed(result.file, saved);
-    recordSaveIntegrityDiagnostic(item, result.file, saved, integrity, 'file-system-access', 'uint8array-chunks-4mb');
+    recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,
+      'file-system-access-reopened-handle', 'uint8array-positioned-chunks-4mb');
     if (!integrity.matches) {
-      throw new Error(`A cópia gravada diverge do arquivo processado (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize} bytes${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).`);
+      const firstReadNote = firstReadIntegrity.matches
+        ? ' A primeira leitura pelo handle original havia passado, mas a releitura pelo handle reaberto divergiu.'
+        : ' As leituras pelo handle original e pelo handle reaberto precisam ser comparadas no diagnóstico.';
+      throw new Error(`A cópia gravada diverge do arquivo processado (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize} bytes${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).${firstReadNote}`);
     }
     const check = await readPhotoMetadata(saved);
     if (!confirmsDate(check.date, date)) {

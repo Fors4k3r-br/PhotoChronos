@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.82';
-export const APP_BUILD = 82;
+export const APP_VERSION = '0.6.83';
+export const APP_BUILD = 83;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.83',
+    build: 83,
+    date: '2026-12-22',
+    changes: [
+      'No PWA e desktop, grava cópias no File System Access com posições explícitas por bloco, evitando depender do cursor sequencial do stream.',
+      'Após fechar a gravação, compara a leitura do handle original com uma segunda leitura obtida ao reabrir o arquivo pelo diretório, registrando diagnósticos independentes para localizar divergências persistidas ou de leitura.',
+      'Mantém a verificação byte a byte obrigatória e a remoção de cópias incompletas; o fluxo Android APK/SAF não é alterado.'
+    ]
+  },
   {
     version: '0.6.82',
     build: 82,
