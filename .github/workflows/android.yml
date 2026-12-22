@@ -213,11 +213,17 @@ jobs:
           // 3. Ajusta AndroidManifest.xml (allowBackup=false, adjustResize e acesso ao GPS original)
           const manifestPath = 'android/app/src/main/AndroidManifest.xml';
           let manifest = fs.readFileSync(manifestPath, 'utf8');
-          if (!/android.permission.ACCESS_MEDIA_LOCATION/.test(manifest)) {
-            manifest = manifest.replace(
-              /<manifest([^>]*)>/,
-              '<manifest$1>\n    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />'
-            );
+          const requiredMediaPermissions = [
+            '<uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />',
+            '<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />',
+            '<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />',
+            '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />'
+          ];
+          for (const permissionTag of requiredMediaPermissions) {
+            const permissionName = permissionTag.match(/android:name="([^"]+)"/)[1];
+            if (!manifest.includes(permissionName)) {
+              manifest = manifest.replace(/<manifest([^>]*)>/, `<manifest$1>\n    ${permissionTag}`);
+            }
           }
           if (/android:allowBackup="[^"]*"/.test(manifest)) {
             manifest = manifest.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"');

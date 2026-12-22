@@ -36,7 +36,10 @@ import java.util.UUID;
 import android.view.WindowManager;
 
 @CapacitorPlugin(name = "PhotoChronosSAF", permissions = {
-    @Permission(alias = "mediaLocation", strings = { Manifest.permission.ACCESS_MEDIA_LOCATION })
+    @Permission(alias = "mediaLocation", strings = { Manifest.permission.ACCESS_MEDIA_LOCATION }),
+    @Permission(alias = "mediaImages", strings = { Manifest.permission.READ_MEDIA_IMAGES }),
+    @Permission(alias = "mediaVisualSelected", strings = { "android.permission.READ_MEDIA_VISUAL_USER_SELECTED" }),
+    @Permission(alias = "legacyStorage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })
 })
 public class PhotoChronosSAFPlugin extends Plugin {
 
@@ -485,6 +488,59 @@ public class PhotoChronosSAFPlugin extends Plugin {
             ret.put("error", e.getMessage());
             call.resolve(ret);
         }
+    }
+
+    @PluginMethod
+    public void getMediaReadPermissions(PluginCall call) {
+        int sdk = Build.VERSION.SDK_INT;
+        JSObject result = new JSObject();
+        boolean full = sdk >= 33
+            ? getPermissionState("mediaImages") == PermissionState.GRANTED
+            : sdk < 23 || getPermissionState("legacyStorage") == PermissionState.GRANTED;
+        boolean selected = sdk >= 34 && getPermissionState("mediaVisualSelected") == PermissionState.GRANTED;
+        result.put("required", sdk >= 23);
+        result.put("fullAccess", full);
+        result.put("selectedAccess", selected);
+        result.put("granted", full || selected);
+        result.put("apiLevel", sdk);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void requestMediaReadPermissions(PluginCall call) {
+        int sdk = Build.VERSION.SDK_INT;
+        if (sdk < 23) {
+            JSObject result = new JSObject(); result.put("required", false); result.put("granted", true); call.resolve(result); return;
+        }
+        if (sdk >= 34) {
+            boolean full = getPermissionState("mediaImages") == PermissionState.GRANTED;
+            boolean selected = getPermissionState("mediaVisualSelected") == PermissionState.GRANTED;
+            if (full || selected) {
+                JSObject result = new JSObject(); result.put("required", true); result.put("granted", true);
+                result.put("fullAccess", full); result.put("selectedAccess", selected); result.put("apiLevel", sdk); call.resolve(result); return;
+            }
+            requestPermissionForAliases(new String[] { "mediaImages", "mediaVisualSelected" }, call, "mediaReadPermissionsResult");
+            return;
+        }
+        String alias = sdk >= 33 ? "mediaImages" : "legacyStorage";
+        String permission = sdk >= 33 ? "mediaImages" : "legacyStorage";
+        if (getPermissionState(permission) == PermissionState.GRANTED) {
+            JSObject result = new JSObject(); result.put("required", true); result.put("granted", true); result.put("apiLevel", sdk); call.resolve(result); return;
+        }
+        requestPermissionForAlias(alias, call, "mediaReadPermissionsResult");
+    }
+
+    @PermissionCallback
+    private void mediaReadPermissionsResult(PluginCall call) {
+        int sdk = Build.VERSION.SDK_INT;
+        boolean full = sdk >= 33
+            ? getPermissionState("mediaImages") == PermissionState.GRANTED
+            : getPermissionState("legacyStorage") == PermissionState.GRANTED;
+        boolean selected = sdk >= 34 && getPermissionState("mediaVisualSelected") == PermissionState.GRANTED;
+        JSObject result = new JSObject();
+        result.put("required", true); result.put("granted", full || selected);
+        result.put("fullAccess", full); result.put("selectedAccess", selected); result.put("apiLevel", sdk);
+        call.resolve(result);
     }
 
     @PluginMethod

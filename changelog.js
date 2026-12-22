@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.80';
-export const APP_BUILD = 80;
+export const APP_VERSION = '0.6.81';
+export const APP_BUILD = 81;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.81',
+    build: 81,
+    date: '2026-12-21',
+    changes: [
+      'Na tela inicial do APK, ao tocar em Começar, verifica e solicita as permissões de leitura de mídia e acesso à localização GPS, respeitando as versões do Android e permitindo continuar se forem negadas.',
+      'Na tela de conclusão do processamento, adiciona Exportar diagnóstico ao lado do relatório CSV, sem exigir nova sessão ou retorno às etapas anteriores.',
+      'Mantém os fluxos de seleção, leitura e salvamento do PWA e desktop sem mudanças; preserva o CSS de referência dos toasts.'
+    ]
+  },
   {
     version: '0.6.80',
     build: 80,

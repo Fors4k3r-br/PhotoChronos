@@ -45,4 +45,12 @@ assert.match(app, /await downloadDiagnosticBlob\(zip/, 'A exportação ZIP deve 
 assert.match(nativePlugin, /public void createDiagnosticDocument\(PluginCall call\)/, 'O plugin Android deve expor o seletor nativo de destino do diagnóstico.');
 assert.match(nativePlugin, /Intent\.ACTION_CREATE_DOCUMENT[\s\S]*?createDiagnosticDocumentResult/, 'O plugin Android deve abrir ACTION_CREATE_DOCUMENT para o diagnóstico.');
 
+
+assert.match(app, /diagnosticBtn\.textContent = 'Exportar diagnóstico'/, 'A tela de conclusão deve permitir exportar o diagnóstico diretamente.');
+assert.match(app, /card\.append\(icon, title, where, stats, csvBtn, diagnosticBtn\)/, 'CSV e diagnóstico devem aparecer juntos na conclusão.');
+assert.match(app, /startFromHomeWithPermissions/, 'O APK deve verificar permissões ao tocar em Começar.');
+assert.match(nativePlugin, /READ_MEDIA_IMAGES/, 'O plugin deve declarar a permissão de leitura de imagens.');
+assert.match(nativePlugin, /READ_MEDIA_VISUAL_USER_SELECTED/, 'O plugin deve tratar acesso parcial no Android 14+.');
+assert.match(nativePlugin, /requestPermissionForAliases/, 'O Android 14+ deve solicitar os acessos de mídia em conjunto.');
+
 console.log('OK: relatório PWA exportável, comparação GPS original/staging, erros de leitura e exclusão de coordenadas.');

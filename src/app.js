@@ -486,7 +486,34 @@ function showHome() {
 }
 if (homeNavButton) homeNavButton.onclick = showHome;
 const startFromHome = $('#startFromHome');
-if (startFromHome) startFromHome.onclick = () => goTo(1);
+async function startFromHomeWithPermissions() {
+  if (isNativeAndroid) {
+    const bridge = getSafBridge();
+    try {
+      const readState = typeof bridge?.getMediaReadPermissions === 'function'
+        ? await bridge.getMediaReadPermissions()
+        : { granted: true, required: false };
+      const gpsState = typeof bridge?.getMediaLocationPermission === 'function'
+        ? await bridge.getMediaLocationPermission()
+        : { granted: true, required: false };
+      if ((!readState.granted && readState.required) || (!gpsState.granted && gpsState.required)) {
+        const shouldContinue = await showMediaPermissionInfoOnce();
+        if (shouldContinue) {
+          if (!readState.granted && readState.required && typeof bridge?.requestMediaReadPermissions === 'function') {
+            const readResult = await bridge.requestMediaReadPermissions();
+            console.info('[PhotoChronos][Android] Permissões de leitura de mídia:', readResult);
+          }
+          await requestAndroidGpsPermission();
+        }
+      }
+    } catch (permissionError) {
+      console.warn('[PhotoChronos][Android] Não foi possível verificar as permissões iniciais:', permissionError);
+      toast('Não foi possível verificar todas as permissões. Você poderá concedê-las quando usar os recursos correspondentes.', 'warning', 6000);
+    }
+  }
+  goTo(1);
+}
+if (startFromHome) startFromHome.onclick = () => { void startFromHomeWithPermissions(); };
 
 $$('.stepper button[data-step]').forEach(button => {
   button.onclick = () => {
@@ -2127,7 +2154,7 @@ async function showMediaPermissionInfoOnce() {
   if (safeStorage('get', MEDIA_PERMISSION_NOTE_KEY) === '1') return true;
   const dialog = $('#mediaPermissionInfoDialog');
   if (!dialog || typeof dialog.showModal !== 'function') {
-    window.alert('O Android pode oferecer acesso parcial ou total às fotos. No acesso parcial, você escolhe quais fotos o PhotoChronos poderá usar; no acesso total, o aplicativo poderá consultar toda a biblioteca. Para preservar a localização GPS original, também poderá ser solicitada uma permissão específica.');
+    window.alert('Para escolher fotos diretamente e preservar a localização GPS original, o PhotoChronos precisa de acesso às fotos. No Android 14 ou superior, você pode permitir acesso total ou selecionar apenas algumas fotos. Também será solicitada a permissão específica para ler a localização GPS dos metadados. Você poderá continuar mesmo se não conceder alguma delas.');
     safeStorage('set', MEDIA_PERMISSION_NOTE_KEY, '1');
     return true;
   }
@@ -4268,7 +4295,16 @@ function renderResult() {
   csvBtn.textContent = 'Baixar relatório (CSV)';
   csvBtn.onclick = downloadReport;
 
-  card.append(icon, title, where, stats, csvBtn);
+  const diagnosticBtn = document.createElement('button');
+  diagnosticBtn.type = 'button';
+  diagnosticBtn.className = 'btn secondary';
+  diagnosticBtn.textContent = 'Exportar diagnóstico';
+  diagnosticBtn.onclick = () => exportPhotoChronosDiagnostic().catch(error => {
+    console.error('[PhotoChronos][DIAGNOSTIC] Falha ao exportar relatório:', error);
+    toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error', 6000);
+  });
+
+  card.append(icon, title, where, stats, csvBtn, diagnosticBtn);
   if (gpsRedactedCount > 0) {
     const gpsWarning = document.createElement('p');
     gpsWarning.className = 'muted';
