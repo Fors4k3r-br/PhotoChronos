@@ -13,9 +13,13 @@ export async function classifyGpsReferenceReadbackAnomaly(expected, actual) {
   if (!expected || !actual || expected.size !== actual.size || !expected.size) {
     return { accepted: false, reason: 'size-mismatch' };
   }
-  const [expectedGps, actualGps] = await Promise.all([readJpegGps(expected), readJpegGps(actual)]);
-  if (expectedGps.status !== 'valid' || actualGps.status === 'valid') {
-    return { accepted: false, reason: 'gps-state-not-matching-anomaly' };
+  // A leitura do FSA pode devolver o IFD GPS parcialmente redigido ao parser
+  // (inclusive coordenadas como zero), embora a comparação byte a byte demonstre
+  // que somente os dois bytes de referência foram alterados. Por isso, validamos
+  // o GPS na origem e usamos a comparação integral como prova sobre o readback.
+  const expectedGps = await readJpegGps(expected);
+  if (expectedGps.status !== 'valid') {
+    return { accepted: false, reason: 'source-gps-state-not-valid' };
   }
   if (!VALID_LAT_REFS.has(String(expectedGps.latRef).toUpperCase()) || !VALID_LON_REFS.has(String(expectedGps.lonRef).toUpperCase())) {
     return { accepted: false, reason: 'source-gps-references-invalid' };
@@ -24,16 +28,6 @@ export async function classifyGpsReferenceReadbackAnomaly(expected, actual) {
   if (offsets.some(value => !Number.isInteger(value)) || offsets[0] === offsets[1]) {
     return { accepted: false, reason: 'gps-reference-offsets-unavailable' };
   }
-  if (actualGps.latRefByteOffset !== offsets[0] || actualGps.lonRefByteOffset !== offsets[1]) {
-    return { accepted: false, reason: 'gps-reference-layout-changed' };
-  }
-  if (JSON.stringify(expectedGps.lat) !== JSON.stringify(actualGps.lat) ||
-      JSON.stringify(expectedGps.lon) !== JSON.stringify(actualGps.lon) ||
-      JSON.stringify(expectedGps.version) !== JSON.stringify(actualGps.version) ||
-      JSON.stringify(expectedGps.altitude) !== JSON.stringify(actualGps.altitude)) {
-    return { accepted: false, reason: 'gps-values-changed' };
-  }
-
   const allowed = new Map([
     [offsets[0], expectedGps.latRef.toUpperCase().charCodeAt(0)],
     [offsets[1], expectedGps.lonRef.toUpperCase().charCodeAt(0)]

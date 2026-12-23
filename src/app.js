@@ -3709,6 +3709,21 @@ async function recordZipSaveGpsCheckpoint(item, stage, file) {
   }
 }
 
+function recordGpsReadbackAnomaly(item, fileName, anomaly, target) {
+  const warning = createDiagnosticRecord({
+    at: new Date().toISOString(), itemId: item?.id || null, file: fileName,
+    stage: 'gps-reference-readback-anomaly', severity: 'attention',
+    status: 'accepted-narrow-browser-readback-anomaly', target,
+    reason: anomaly.reason, mismatchCount: anomaly.mismatchCount,
+    referenceOffsets: anomaly.referenceOffsets,
+    platform: PLATFORM_ID, module: 'save.gps-readback'
+  });
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(warning);
+  console.warn('[PhotoKairos][GPS-READBACK-ANOMALY]', warning);
+  renderThumbDiagnosticPanel();
+}
+
 async function saveCopyToDirectory(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
   const preserveLastModified = getPreserveLastModified();
@@ -3789,7 +3804,14 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     // depois reabre o handle pelo diretório. Isso permite diferenciar uma
     // inconsistência de leitura do handle de uma divergência persistida.
     const firstRead = await readUpdatedFileFromTarget({ handle, file: result.file });
-    const firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
+    let firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
+    if (!firstReadIntegrity.matches && PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
+      const anomaly = await classifyGpsReferenceReadbackAnomaly(result.file, firstRead);
+      if (anomaly.accepted) {
+        firstReadIntegrity = { ...firstReadIntegrity, matches: true, reason: anomaly.reason };
+        recordGpsReadbackAnomaly(item, name, anomaly, 'file-system-access-original-handle');
+      }
+    }
     recordSaveIntegrityDiagnostic(item, result.file, firstRead, firstReadIntegrity,
       'file-system-access-original-handle', 'uint8array-positioned-chunks-4mb');
 
@@ -3802,18 +3824,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
       gpsReadbackAnomaly = await classifyGpsReferenceReadbackAnomaly(result.file, saved);
       if (gpsReadbackAnomaly.accepted) {
         integrity = { ...integrity, matches: true, reason: gpsReadbackAnomaly.reason };
-        const warning = createDiagnosticRecord({
-          at: new Date().toISOString(), itemId: item?.id || null, file: name,
-          stage: 'gps-reference-readback-anomaly', severity: 'attention',
-          status: 'accepted-narrow-browser-readback-anomaly',
-          reason: gpsReadbackAnomaly.reason, mismatchCount: gpsReadbackAnomaly.mismatchCount,
-          referenceOffsets: gpsReadbackAnomaly.referenceOffsets,
-          platform: PLATFORM_ID, module: 'save.gps-readback'
-        });
-        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
-        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(warning);
-        console.warn('[PhotoKairos][GPS-READBACK-ANOMALY]', warning);
-        renderThumbDiagnosticPanel();
+        recordGpsReadbackAnomaly(item, name, gpsReadbackAnomaly, 'file-system-access-reopened-handle');
       }
     }
     recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,

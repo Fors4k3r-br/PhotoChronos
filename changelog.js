@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.85';
-export const APP_BUILD = 85;
+export const APP_VERSION = '0.6.86';
+export const APP_BUILD = 86;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.86',
+    build: 86,
+    date: '2026-12-23',
+    changes: [
+      'Corrige a classificação da anomalia de leitura GPS no Android PWA para ZIPs JPEG: valida as referências na origem e exige que somente os dois bytes GPS sejam lidos como 0x00.',
+      'Aplica a exceção restrita tanto à leitura do handle original quanto à reabertura do handle; qualquer outra divergência continua bloqueando a cópia.',
+      'Mantém o APK/SAF e o Desktop PWA fora da exceção.'
+    ]
+  },
   {
     version: '0.6.85',
     build: 85,

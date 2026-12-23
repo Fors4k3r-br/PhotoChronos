@@ -1,4 +1,4 @@
-# PhotoKairos v0.6.85
+# PhotoKairos v0.6.86
 
 Aplicativo local para ajustar datas e horários de fotos, com edições Free e Pro.
 
@@ -32,3 +32,8 @@ A exceção vale apenas para Android PWA + fotos JPEG importadas de ZIP. A ocorr
 ## Verificações
 
 `npm run check` executa verificações de sintaxe e testes automatizados, incluindo um caso sintético para a anomalia GPS e outro que garante a rejeição de qualquer divergência adicional.
+
+
+## v0.6.86
+
+Correção da validação de leitura GPS no Android PWA para JPEGs importados de ZIP: a exceção aceita somente os dois bytes de referência GPS que retornam como `0x00`, após confirmar que todos os demais bytes e o tamanho permanecem idênticos. A mesma classificação é aplicada à leitura pelo handle original e pelo handle reaberto. APK/SAF e Desktop PWA permanecem fora da exceção.
