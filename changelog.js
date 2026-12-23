@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.86';
-export const APP_BUILD = 86;
+export const APP_VERSION = '0.6.87';
+export const APP_BUILD = 87;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.87',
+    build: 87,
+    date: '2026-12-23',
+    changes: [
+      'Substitui a aceitação automática da anomalia de referências GPS zeradas por uma investigação de leitura independente no Android PWA ao salvar JPEGs provenientes de ZIP.',
+      'Após fechar a gravação e reabrir o arquivo por um novo handle, testa arrayBuffer(), stream() e leitura em blocos de 1 MB; somente uma leitura integral byte a byte idêntica confirma a cópia.',
+      'Registra resultados sem coordenadas pessoais, separa a observação do handle original da validação final e preserva cópias inconclusivas para investigação, sem declará-las concluídas.',
+      'Adiciona testes automatizados para leitura exata e para rejeição de referências GPS convertidas em 0x00; mantém o fluxo nativo APK/SAF e demais plataformas fora desta instrumentação.'
+    ]
+  },
   {
     version: '0.6.86',
     build: 86,

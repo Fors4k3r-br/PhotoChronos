@@ -30,7 +30,7 @@ import {
 } from './js/platform/fileAccess.js';
 import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { readJpegGps } from './js/metadata/jpegExif.js';
-import { classifyGpsReferenceReadbackAnomaly } from './js/metadata/gpsReadbackAnomaly.js';
+import { probeSavedFileReadback } from './js/metadata/gpsReadbackProbe.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
@@ -3709,18 +3709,30 @@ async function recordZipSaveGpsCheckpoint(item, stage, file) {
   }
 }
 
-function recordGpsReadbackAnomaly(item, fileName, anomaly, target) {
-  const warning = createDiagnosticRecord({
+function recordGpsReadbackProbe(item, fileName, probe, target) {
+  const record = createDiagnosticRecord({
     at: new Date().toISOString(), itemId: item?.id || null, file: fileName,
-    stage: 'gps-reference-readback-anomaly', severity: 'attention',
-    status: 'accepted-narrow-browser-readback-anomaly', target,
-    reason: anomaly.reason, mismatchCount: anomaly.mismatchCount,
-    referenceOffsets: anomaly.referenceOffsets,
-    platform: PLATFORM_ID, module: 'save.gps-readback'
+    stage: probe.verified ? 'gps-readback-independently-verified' : 'gps-readback-inconclusive',
+    severity: probe.verified ? 'info' : 'attention',
+    status: probe.status, target, reason: probe.reason || null,
+    verifiedBy: probe.verifiedBy || null,
+    reads: (probe.reads || []).map(read => ({
+      method: read.method, matches: Boolean(read.matches), reason: read.reason || null,
+      firstMismatchOffset: read.firstMismatchOffset ?? null,
+      expectedByte: Number.isInteger(read.expectedByte) ? read.expectedByte : null,
+      actualByte: Number.isInteger(read.actualByte) ? read.actualByte : null,
+      gpsStatus: read.gpsStatus || null, gpsReason: read.gpsReason || null,
+      latitudeReference: read.latitudeReference || null,
+      longitudeReference: read.longitudeReference || null,
+      latitudeReferenceByteOffset: read.latitudeReferenceByteOffset ?? null,
+      longitudeReferenceByteOffset: read.longitudeReferenceByteOffset ?? null,
+      coordinatesValid: read.coordinatesValid ?? null
+    })),
+    platform: PLATFORM_ID, module: 'save.gps-readback-probe'
   });
   window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
-  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(warning);
-  console.warn('[PhotoKairos][GPS-READBACK-ANOMALY]', warning);
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(record);
+  console.info('[PhotoKairos][GPS-READBACK-PROBE]', record);
   renderThumbDiagnosticPanel();
 }
 
@@ -3800,41 +3812,41 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     writable = null;
     onStage('check');
 
-    // Faz duas leituras distintas: primeiro pelo handle que criou o arquivo,
-    // depois reabre o handle pelo diretório. Isso permite diferenciar uma
-    // inconsistência de leitura do handle de uma divergência persistida.
+    // Etapa 1: leitura pelo handle original. É apenas uma observação; não
+    // aprova nem reprova a gravação isoladamente.
     const firstRead = await readUpdatedFileFromTarget({ handle, file: result.file });
-    let firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
-    if (!firstReadIntegrity.matches && PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
-      const anomaly = await classifyGpsReferenceReadbackAnomaly(result.file, firstRead);
-      if (anomaly.accepted) {
-        firstReadIntegrity = { ...firstReadIntegrity, matches: true, reason: anomaly.reason };
-        recordGpsReadbackAnomaly(item, name, anomaly, 'file-system-access-original-handle');
-      }
+    const firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
+    if (PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
+      const firstProbe = await probeSavedFileReadback(result.file, firstRead);
+      recordGpsReadbackProbe(item, name, firstProbe, 'file-system-access-original-handle');
     }
-    recordSaveIntegrityDiagnostic(item, result.file, firstRead, firstReadIntegrity,
-      'file-system-access-original-handle', 'uint8array-positioned-chunks-4mb');
 
+    // Etapa 2: obter um novo handle e testar três APIs independentes de leitura
+    // do Blob (arrayBuffer, stream e slices). Só uma leitura integral e exata
+    // pode confirmar a cópia; referências GPS zeradas nunca são aceitas como êxito.
     const reopenedHandle = await directory.getFileHandle(name, { create: false });
     const saved = await readUpdatedFileFromTarget({ handle: reopenedHandle, file: result.file });
     await recordZipSaveGpsCheckpoint(item, 'saved-file-readback', saved);
     let integrity = await compareFileBytesDetailed(result.file, saved);
-    let gpsReadbackAnomaly = null;
-    if (!integrity.matches && PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
-      gpsReadbackAnomaly = await classifyGpsReferenceReadbackAnomaly(result.file, saved);
-      if (gpsReadbackAnomaly.accepted) {
-        integrity = { ...integrity, matches: true, reason: gpsReadbackAnomaly.reason };
-        recordGpsReadbackAnomaly(item, name, gpsReadbackAnomaly, 'file-system-access-reopened-handle');
+    let readbackProbe = null;
+    if (PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
+      readbackProbe = await probeSavedFileReadback(result.file, saved);
+      recordGpsReadbackProbe(item, name, readbackProbe, 'file-system-access-reopened-handle');
+      if (readbackProbe.verified) {
+        integrity = { ...integrity, matches: true, reason: 'exact-independent-readback',
+          firstMismatchOffset: null, expectedByte: null, actualByte: null };
+      } else {
+        integrity = { ...integrity, matches: false, reason: 'independent-readback-inconclusive' };
       }
     }
     recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,
-      'file-system-access-reopened-handle', 'uint8array-positioned-chunks-4mb');
+      'file-system-access-reopened-handle', 'independent-arraybuffer-stream-sliced-readback');
     if (!integrity.matches) {
       preserveUnverifiedCopy = true;
       const firstReadNote = firstReadIntegrity.matches
-        ? ' A primeira leitura pelo handle original havia passado, mas a releitura pelo handle reaberto divergiu.'
-        : ' As leituras pelo handle original e pelo handle reaberto precisam ser comparadas no diagnóstico.';
-      throw new Error(`A cópia gravada diverge do arquivo processado (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize} bytes${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).${firstReadNote}`);
+        ? ' O handle original leu os bytes corretamente, mas as leituras independentes do handle reaberto não confirmaram o conteúdo.'
+        : ' Nenhum caminho independente confirmou byte a byte o conteúdo salvo.';
+      throw new Error(`A cópia gravada não pôde ser validada com segurança (esperado: ${integrity.expectedSize} bytes; lido: ${integrity.actualSize} bytes${integrity.firstMismatchOffset == null ? '' : `; primeira divergência no byte ${integrity.firstMismatchOffset}`}).${firstReadNote} A cópia foi preservada para investigação; não foi declarada como concluída.`);
     }
     const check = await readPhotoMetadata(saved);
     if (!confirmsDate(check.date, date)) {

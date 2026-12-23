@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { extractPhotoFilesFromZip } from '../src/js/unzip.js';
 import { readJpegGps, patchJpegDates } from '../src/js/metadata/jpegExif.js';
-import { classifyGpsReferenceReadbackAnomaly } from '../src/js/metadata/gpsReadbackAnomaly.js';
+import { probeSavedFileReadback } from '../src/js/metadata/gpsReadbackProbe.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,11 +38,14 @@ try {
   browserReadbackBytes[processedGps.latRefByteOffset] = 0;
   browserReadbackBytes[processedGps.lonRefByteOffset] = 0;
   const browserReadback = new File([browserReadbackBytes], 'gps-readback.jpg', { type: 'image/jpeg' });
-  const anomaly = await classifyGpsReferenceReadbackAnomaly(processed, browserReadback);
-  assert.equal(anomaly.accepted, true, 'somente os dois bytes de referência GPS N/S e E/W virando NUL podem ser aceitos');
+  const anomaly = await probeSavedFileReadback(processed, browserReadback);
+  assert.equal(anomaly.verified, false, 'referências GPS N/S e E/W convertidas em NUL nunca podem aprovar a cópia');
+  assert.equal(anomaly.status, 'inconclusive');
+  const exact = await probeSavedFileReadback(processed, processed);
+  assert.equal(exact.verified, true, 'o arquivo processado idêntico deve ser confirmado');
   const unrelatedBytes = browserReadbackBytes.slice();
   unrelatedBytes[100] ^= 1;
-  const unrelated = await classifyGpsReferenceReadbackAnomaly(processed, new File([unrelatedBytes], 'unrelated.jpg', { type: 'image/jpeg' }));
-  assert.equal(unrelated.accepted, false, 'qualquer divergência fora dos dois bytes GPS deve continuar bloqueada');
-  console.log('OK: ZIP mantém GPS; classifica somente N/S e E/W lidos como NUL; rejeita divergências adicionais.');
+  const unrelated = await probeSavedFileReadback(processed, new File([unrelatedBytes], 'unrelated.jpg', { type: 'image/jpeg' }));
+  assert.equal(unrelated.verified, false, 'qualquer divergência fora dos dois bytes GPS também deve bloquear a confirmação');
+  console.log('OK: ZIP mantém GPS; leitura exata aprovada; referências GPS zeradas e divergências adicionais não aprovadas.');
 } finally { rmSync(dir,{recursive:true,force:true}); }

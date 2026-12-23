@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { classifyGpsReferenceReadbackAnomaly } from '../src/js/metadata/gpsReadbackAnomaly.js';
 import { readJpegGps } from '../src/js/metadata/jpegExif.js';
+import { probeSavedFileReadback } from '../src/js/metadata/gpsReadbackProbe.js';
 
 // Fixture autocontido: o teste não depende de /tmp, arquivos pessoais ou artefatos
 // criados por etapas anteriores do CI.
@@ -38,20 +38,19 @@ assert.equal(expectedGps.lonRef, 'W');
 const anomalyBytes = Buffer.from(sourceBytes);
 anomalyBytes[expectedGps.latRefByteOffset] = 0;
 anomalyBytes[expectedGps.lonRefByteOffset] = 0;
-const accepted = await classifyGpsReferenceReadbackAnomaly(expected, asBlob(anomalyBytes));
-assert.equal(accepted.accepted, true, JSON.stringify(accepted));
-assert.equal(accepted.mismatchCount, 2);
+const exactProbe = await probeSavedFileReadback(expected, expected);
+assert.equal(exactProbe.verified, true, JSON.stringify(exactProbe));
+assert.equal(exactProbe.verifiedBy, 'blob-arrayBuffer');
+const nulReferenceProbe = await probeSavedFileReadback(expected, asBlob(anomalyBytes));
+assert.equal(nulReferenceProbe.verified, false, JSON.stringify(nulReferenceProbe));
+assert.equal(nulReferenceProbe.status, 'inconclusive');
+assert.equal(nulReferenceProbe.reads.length, 3);
+assert.ok(nulReferenceProbe.reads.every(read => read.matches === false));
 
 const otherMismatchBytes = Buffer.from(anomalyBytes);
 otherMismatchBytes[100] ^= 0x01;
-const rejected = await classifyGpsReferenceReadbackAnomaly(expected, asBlob(otherMismatchBytes));
-assert.equal(rejected.accepted, false);
-assert.equal(rejected.reason, 'non-gps-byte-mismatch');
+const unrelatedProbe = await probeSavedFileReadback(expected, asBlob(otherMismatchBytes));
+assert.equal(unrelatedProbe.verified, false);
+assert.equal(unrelatedProbe.status, 'inconclusive');
 
-const oneRefOnlyBytes = Buffer.from(sourceBytes);
-oneRefOnlyBytes[expectedGps.latRefByteOffset] = 0;
-const oneRefOnly = await classifyGpsReferenceReadbackAnomaly(expected, asBlob(oneRefOnlyBytes));
-assert.equal(oneRefOnly.accepted, false);
-assert.equal(oneRefOnly.reason, 'unexpected-gps-reference-mismatch-count');
-
-console.log('OK: fixture JPEG autocontido; aceita somente as duas referências GPS S/W convertidas em 0x00; rejeita qualquer outro byte divergente.');
+console.log('OK: fixture JPEG autocontido; probe confirma leitura byte a byte exata e rejeita referências GPS zeradas ou qualquer outra divergência.');
