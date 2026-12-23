@@ -31,6 +31,7 @@ import {
 import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { readJpegGps } from './js/metadata/jpegExif.js';
 import { probeSavedFileReadback } from './js/metadata/gpsReadbackProbe.js';
+import { sha256Hex, classifySaveWriteTrace, readGpsReferenceBytes } from './js/metadata/saveWriteTrace.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
@@ -3736,6 +3737,42 @@ function recordGpsReadbackProbe(item, fileName, probe, target) {
   renderThumbDiagnosticPanel();
 }
 
+async function recordZipWriteTrace(item, fileName, details) {
+  const record = createDiagnosticRecord({
+    at: new Date().toISOString(), itemId: item?.id || null, file: fileName,
+    stage: 'zip-jpeg-write-trace', severity: 'info',
+    status: details.classification || 'recorded',
+    expectedSize: details.expectedSize ?? null,
+    payloadSize: details.payloadSize ?? null,
+    expectedSha256: details.expectedHash || null,
+    writePayloadSha256: details.payloadHash || null,
+    originalReadSha256: details.originalReadHash || null,
+    reopenedReadSha256: details.reopenedReadHash || null,
+    classification: details.classification || null,
+    gpsBeforeWrite: details.gpsBeforeWrite || null,
+    gpsPayload: details.gpsPayload || null,
+    gpsOriginalRead: details.gpsOriginalRead || null,
+    gpsReopenedRead: details.gpsReopenedRead || null,
+    hashAlgorithm: 'SHA-256',
+    platform: PLATFORM_ID, module: 'save.write-trace'
+  });
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(record);
+  console.info('[PhotoKairos][SAVE-WRITE-TRACE]', record);
+  renderThumbDiagnosticPanel();
+}
+
+async function getGpsReferenceSnapshot(file) {
+  try {
+    const gps = await readJpegGps(file);
+    if (gps?.status !== 'valid') return { status: gps?.status || 'unknown', reason: gps?.reason || null };
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return { status: 'valid', ...readGpsReferenceBytes(bytes, gps) };
+  } catch (error) {
+    return { status: 'read-failed', reason: error?.name || error?.message || 'read-failed' };
+  }
+}
+
 async function saveCopyToDirectory(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
   const preserveLastModified = getPreserveLastModified();
@@ -3800,13 +3837,29 @@ async function saveCopyToDirectory(item, date, output, onStage) {
   try {
     const handle = await directory.getFileHandle(name, { create: true });
     created = true;
+    const traceWrite = PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item);
+    const expectedHash = traceWrite ? await sha256Hex(result.file) : null;
+    const gpsBeforeWrite = traceWrite ? await getGpsReferenceSnapshot(result.file) : null;
+    const payloadChunks = traceWrite ? [] : null;
     writable = await handle.createWritable({ keepExistingData: false });
-    // Grava cada bloco em uma posição explícita. Isso evita depender do cursor
-    // interno do stream, especialmente em implementações móveis do FSA.
+    // Grava cada bloco em uma posição explícita. No Android PWA + ZIP/JPEG,
+    // conserva exatamente os arrays enviados ao writer para calcular seu hash.
     const writeChunkSize = 4 * 1024 * 1024;
     for (let offset = 0; offset < result.file.size; offset += writeChunkSize) {
       const chunk = new Uint8Array(await result.file.slice(offset, offset + writeChunkSize).arrayBuffer());
+      if (payloadChunks) payloadChunks.push(new Uint8Array(chunk));
       await writable.write({ type: 'write', position: offset, data: chunk });
+    }
+    let payloadHash = null;
+    let gpsPayload = null;
+    if (payloadChunks) {
+      const payloadBytes = new Uint8Array(payloadChunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
+      let payloadOffset = 0;
+      for (const chunk of payloadChunks) { payloadBytes.set(chunk, payloadOffset); payloadOffset += chunk.byteLength; }
+      payloadHash = await sha256Hex(payloadBytes);
+      gpsPayload = gpsBeforeWrite?.status === 'valid'
+        ? readGpsReferenceBytes(payloadBytes, { latRefByteOffset: gpsBeforeWrite.latitudeReferenceByteOffset, lonRefByteOffset: gpsBeforeWrite.longitudeReferenceByteOffset })
+        : gpsBeforeWrite;
     }
     await writable.close();
     writable = null;
@@ -3816,7 +3869,11 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     // aprova nem reprova a gravação isoladamente.
     const firstRead = await readUpdatedFileFromTarget({ handle, file: result.file });
     const firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
-    if (PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
+    let originalReadHash = null;
+    let gpsOriginalRead = null;
+    if (traceWrite) {
+      originalReadHash = await sha256Hex(firstRead);
+      gpsOriginalRead = await getGpsReferenceSnapshot(firstRead);
       const firstProbe = await probeSavedFileReadback(result.file, firstRead);
       recordGpsReadbackProbe(item, name, firstProbe, 'file-system-access-original-handle');
     }
@@ -3829,6 +3886,18 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     await recordZipSaveGpsCheckpoint(item, 'saved-file-readback', saved);
     let integrity = await compareFileBytesDetailed(result.file, saved);
     let readbackProbe = null;
+    let reopenedReadHash = null;
+    let gpsReopenedRead = null;
+    if (traceWrite) {
+      reopenedReadHash = await sha256Hex(saved);
+      gpsReopenedRead = await getGpsReferenceSnapshot(saved);
+      const classification = classifySaveWriteTrace({ expectedHash, payloadHash, originalReadHash, reopenedReadHash });
+      await recordZipWriteTrace(item, name, {
+        expectedSize: result.file.size, payloadSize: payloadChunks?.reduce((sum, chunk) => sum + chunk.byteLength, 0) ?? null,
+        expectedHash, payloadHash, originalReadHash, reopenedReadHash, classification,
+        gpsBeforeWrite, gpsPayload, gpsOriginalRead, gpsReopenedRead
+      });
+    }
     if (PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
       readbackProbe = await probeSavedFileReadback(result.file, saved);
       recordGpsReadbackProbe(item, name, readbackProbe, 'file-system-access-reopened-handle');

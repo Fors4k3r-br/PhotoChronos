@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.87';
-export const APP_BUILD = 87;
+export const APP_VERSION = '0.6.88';
+export const APP_BUILD = 88;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.88',
+    build: 88,
+    date: '2026-12-23',
+    changes: [
+      'Adiciona rastreamento SHA-256 da gravação no Android PWA para JPEGs importados de ZIP, sem alterar o fluxo nativo APK/SAF.',
+      'Calcula o hash do JPEG processado e dos blocos exatos enviados ao WritableFileStream; registra os bytes das referências GPS imediatamente antes da escrita, sem coordenadas.',
+      'Após close(), calcula hashes e bytes GPS da leitura do handle original e do handle reaberto, classificando divergência no payload de escrita ou na leitura posterior.',
+      'Mantém a validação byte a byte existente e preserva cópias inconclusivas para investigação; adiciona testes automatizados da classificação e do registro dos bytes GPS.'
+    ]
+  },
   {
     version: '0.6.87',
     build: 87,
