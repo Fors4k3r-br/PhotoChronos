@@ -1,24 +1,34 @@
-# PhotoChronos — PWA para GitHub Pages
+# PhotoKairos v0.6.85
 
-Aplicação estática para organizar fotografias e ajustar datas EXIF/XMP localmente no navegador.
+Aplicativo local para ajustar datas e horários de fotos, com edições Free e Pro.
 
-## Formatos aceitos
-JPG, JPEG, PNG, HEIC, HEIF, TIF, TIFF e WEBP. JPG e JPEG usam o mesmo tratamento de imagem.
+## Identidade visual
 
-## Motor de metadados
-O projeto integra `@colorhythm/exiftool-wasm` para leitura e gravação local. A API de escrita devolve os bytes modificados; o código relê o resultado e confere a data antes de exportar. O suporte de cada formato depende da estrutura interna do arquivo e deve ser validado com arquivos reais. A biblioteca informa execução no navegador sem upload para servidor: https://github.com/colorhythm/exiftool-wasm
+- `branding/pwa/free/`: ícones PWA da edição Free.
+- `branding/pwa/pro/`: ícones PWA da edição Pro.
+- `branding/android/free/` e `branding/android/pro/`: camadas foreground/background para ícones adaptativos Android e XML.
+- `branding/logo/`: logotipo principal e favicon usados na tela Início e no navegador.
+- `public/icons/`: conjunto Free de fallback. O build Vite seleciona a edição pelo valor `VITE_APP_EDITION` e substitui os ícones/manifesto no `dist`.
+- A tela Início usa o logotipo principal `photokairos-logo-512.png`; o nome da edição aparece junto à versão.
 
-## Executar localmente
-Requer Node.js 22 e npm.
+## Builds
 
-```bash
-npm install
-npm run check
-npm run dev
-```
+- PWA Free: `VITE_APP_EDITION=free npm run build`
+- PWA Pro: `VITE_APP_EDITION=pro npm run build`
+- APK Free/Pro: workflows `android_free.yml` e `android.yml`; cada workflow seleciona os assets nativos correspondentes.
 
-## Build de produção
+## Integridade GPS no Android PWA
 
-```bash
-npm run build
-npm run preview
+Ao salvar cópias importadas de ZIP pelo File System Access API, a validação continua byte a byte. A exceção é deliberadamente restrita à anomalia documentada do Android PWA em que **somente** os dois bytes dos valores `GPSLatitudeRef` e `GPSLongitudeRef` são lidos como `0x00` no readback, enquanto:
+
+- o JPEG de origem tem referências válidas `N/S` e `E/W`;
+- coordenadas, versão GPS e altitude permanecem idênticas;
+- os offsets das duas referências continuam os mesmos;
+- o tamanho do arquivo permanece igual;
+- todos os demais bytes são idênticos.
+
+A exceção vale apenas para Android PWA + fotos JPEG importadas de ZIP. A ocorrência é registrada como atenção no diagnóstico. Qualquer outra divergência continua bloqueando a validação e preservando a cópia não validada para investigação, conforme a política anterior. Desktop PWA e APK/SAF não usam essa exceção.
+
+## Verificações
+
+`npm run check` executa verificações de sintaxe e testes automatizados, incluindo um caso sintético para a anomalia GPS e outro que garante a rejeição de qualquer divergência adicional.

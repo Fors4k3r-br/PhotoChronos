@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const dir = mkdtempSync(join(tmpdir(), 'photochronos-zip-'));
+const dir = mkdtempSync(join(tmpdir(), 'photokairos-zip-'));
 try {
   const original = Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x08, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 1, 2, 3, 4]);
   writeFileSync(join(dir, 'Foto_original.jpg'), original);

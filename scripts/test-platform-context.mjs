@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { detectPhotoChronosPlatform, getPlatformPolicy, Platform, runForPlatform } from '../src/js/platform/platformContext.js';
+import { detectPhotoKairosPlatform, getPlatformPolicy, Platform, runForPlatform } from '../src/js/platform/platformContext.js';
 
 const nativeWindow = { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' } };
-assert.equal(detectPhotoChronosPlatform({ windowObject: nativeWindow, userAgent: 'Android' }), Platform.ANDROID_APK);
-assert.equal(detectPhotoChronosPlatform({ windowObject: {}, userAgent: 'Mozilla Android' }), Platform.ANDROID_PWA);
-assert.equal(detectPhotoChronosPlatform({ windowObject: {}, userAgent: 'Mozilla Windows' }), Platform.DESKTOP_PWA);
+assert.equal(detectPhotoKairosPlatform({ windowObject: nativeWindow, userAgent: 'Android' }), Platform.ANDROID_APK);
+assert.equal(detectPhotoKairosPlatform({ windowObject: {}, userAgent: 'Mozilla Android' }), Platform.ANDROID_PWA);
+assert.equal(detectPhotoKairosPlatform({ windowObject: {}, userAgent: 'Mozilla Windows' }), Platform.DESKTOP_PWA);
 assert.equal(getPlatformPolicy(Platform.ANDROID_APK).requiresStaging, false);
 assert.equal(getPlatformPolicy(Platform.ANDROID_APK).nativeGallery, true);
 assert.equal(getPlatformPolicy(Platform.ANDROID_PWA).requiresStaging, true);

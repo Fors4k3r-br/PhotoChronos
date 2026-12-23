@@ -7,7 +7,7 @@ export const FREE_DAILY_PHOTO_LIMIT = 10;
 export const FREE_REWARD_BONUS_PHOTOS = 10;
 
 const DEFAULT_TEST_REWARDED_UNIT_ID = 'ca-app-pub-3940256099942544/5224354917';
-const STORAGE_KEY_DAILY = 'photochronos_free_daily_usage_v1';
+const STORAGE_KEY_DAILY = 'photokairos_free_daily_usage_v1';
 
 let admobInitPromise = null;
 let consentInfoPromise = null;
@@ -46,7 +46,7 @@ export function assertFreeQuotaStorage() {
     }
     return true;
   } catch (error) {
-    const wrapped = new Error(`Não foi possível validar a cota diária do PhotoChronos Free. Nenhuma foto foi processada. ${error?.message || ''}`.trim());
+    const wrapped = new Error(`Não foi possível validar a cota diária do PhotoKairos Free. Nenhuma foto foi processada. ${error?.message || ''}`.trim());
     wrapped.code = 'free-quota-storage-unavailable';
     throw wrapped;
   }
@@ -145,7 +145,7 @@ export async function initializeFreeAdConsent() {
   try {
     return await ensureConsentAllowsAds();
   } catch (error) {
-    console.warn('[PhotoChronos][AdMob][UMP] Não foi possível atualizar o consentimento:', {
+    console.warn('[PhotoKairos][AdMob][UMP] Não foi possível atualizar o consentimento:', {
       code: error?.code ?? 'unknown', message: error?.message || String(error)
     }, error);
     return false;
@@ -170,7 +170,7 @@ async function ensureConsentAllowsAds() {
       }
       privacyOptionsRequired = info?.privacyOptionsRequirementStatus === 'REQUIRED';
       const canRequestAds = info?.canRequestAds === true;
-      console.info('[PhotoChronos][AdMob][UMP] Estado do consentimento:', {
+      console.info('[PhotoKairos][AdMob][UMP] Estado do consentimento:', {
         status: info?.status ?? 'unknown',
         isConsentFormAvailable: info?.isConsentFormAvailable === true,
         canRequestAds,
@@ -203,7 +203,7 @@ export async function showFreeRewardedAd() {
 
   let stage = 'consent';
   try {
-    console.info('[PhotoChronos][AdMob] Iniciando solicitação de anúncio recompensado.', {
+    console.info('[PhotoKairos][AdMob] Iniciando solicitação de anúncio recompensado.', {
       platform: 'android',
       edition: getAppEdition(),
       adUnitConfigured: Boolean(adId),
@@ -219,7 +219,7 @@ export async function showFreeRewardedAd() {
     }
 
     stage = 'initialize';
-    console.info('[PhotoChronos][AdMob] Inicializando SDK nativo.', { stage });
+    console.info('[PhotoKairos][AdMob] Inicializando SDK nativo.', { stage });
     if (!admobInitPromise) {
       admobInitPromise = AdMob.initialize({})
         .catch(error => {
@@ -230,7 +230,7 @@ export async function showFreeRewardedAd() {
     await admobInitPromise;
 
     stage = 'prepare';
-    console.info('[PhotoChronos][AdMob] Solicitando carregamento do anúncio.', { stage });
+    console.info('[PhotoKairos][AdMob] Solicitando carregamento do anúncio.', { stage });
     await AdMob.prepareRewardVideoAd({
       adId,
       isTesting: adId === DEFAULT_TEST_REWARDED_UNIT_ID
@@ -239,10 +239,10 @@ export async function showFreeRewardedAd() {
     // O plugin resolve esta Promise somente quando a recompensa é concedida.
     // Fechamento sem recompensa e falhas rejeitam a Promise.
     stage = 'show';
-    console.info('[PhotoChronos][AdMob] Anúncio carregado; solicitando exibição.', { stage });
+    console.info('[PhotoKairos][AdMob] Anúncio carregado; solicitando exibição.', { stage });
     const reward = await AdMob.showRewardVideoAd();
     const rewarded = isValidReward(reward);
-    console.info('[PhotoChronos][AdMob] Resultado da exibição:', {
+    console.info('[PhotoKairos][AdMob] Resultado da exibição:', {
       rewarded,
       rewardType: rewarded ? reward.type : null,
       rewardAmount: rewarded ? Number(reward.amount) : null
@@ -261,7 +261,7 @@ export async function showFreeRewardedAd() {
       message: error?.message || error?.localizedDescription || String(error),
       name: error?.name || 'Error'
     };
-    console.warn('[PhotoChronos][AdMob] Falha no anúncio premiado:', diagnostic, error);
+    console.warn('[PhotoKairos][AdMob] Falha no anúncio premiado:', diagnostic, error);
     return {
       ok: false,
       rewarded: false,

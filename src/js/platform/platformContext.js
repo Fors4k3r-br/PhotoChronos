@@ -1,11 +1,11 @@
-/** Identidade central do ambiente de execução do PhotoChronos. */
+/** Identidade central do ambiente de execução do PhotoKairos. */
 export const Platform = Object.freeze({
   ANDROID_APK: 'android-apk',
   ANDROID_PWA: 'android-pwa',
   DESKTOP_PWA: 'desktop-pwa'
 });
 
-export function detectPhotoChronosPlatform({ windowObject = globalThis.window, userAgent = globalThis.navigator?.userAgent || '' } = {}) {
+export function detectPhotoKairosPlatform({ windowObject = globalThis.window, userAgent = globalThis.navigator?.userAgent || '' } = {}) {
   try {
     const capacitor = windowObject?.Capacitor;
     if (capacitor?.isNativePlatform?.() && String(capacitor?.getPlatform?.()).toLowerCase() === 'android') {
@@ -54,7 +54,7 @@ export function getPlatformPolicy(platform) {
         zipImport: true
       });
     default:
-      throw new Error(`Plataforma PhotoChronos não reconhecida: ${String(platform)}`);
+      throw new Error(`Plataforma PhotoKairos não reconhecida: ${String(platform)}`);
   }
 }
 
@@ -64,6 +64,6 @@ export function runForPlatform(platform, handlers) {
     case Platform.ANDROID_APK: return handlers?.[Platform.ANDROID_APK]?.();
     case Platform.ANDROID_PWA: return handlers?.[Platform.ANDROID_PWA]?.();
     case Platform.DESKTOP_PWA: return handlers?.[Platform.DESKTOP_PWA]?.();
-    default: throw new Error(`Plataforma PhotoChronos não reconhecida: ${String(platform)}`);
+    default: throw new Error(`Plataforma PhotoKairos não reconhecida: ${String(platform)}`);
   }
 }

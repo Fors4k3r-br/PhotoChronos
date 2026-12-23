@@ -4,10 +4,10 @@ import { readFile } from 'node:fs/promises';
 const app = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const changelog = await readFile(new URL('../changelog.js', import.meta.url), 'utf8');
-const nativePlugin = await readFile(new URL('../android-saf-bridge/PhotoChronosSAFPlugin.java', import.meta.url), 'utf8');
+const nativePlugin = await readFile(new URL('../android-saf-bridge/PhotoKairosSAFPlugin.java', import.meta.url), 'utf8');
 
 assert.match(app, /function recordGpsDiagnostic\(/, 'O PWA deve registrar diagnósticos GPS.');
-assert.match(app, /function exportPhotoChronosDiagnostic\(/, 'O PWA deve exportar o relatório.');
+assert.match(app, /function exportPhotoKairosDiagnostic\(/, 'O PWA deve exportar o relatório.');
 assert.match(app, /originalGpsStatus/, 'O relatório deve comparar a leitura original.');
 assert.match(app, /metadataSource/, 'O relatório deve identificar a origem lida.');
 assert.match(app, /staging-failure/, 'O relatório deve registrar falhas de staging.');
@@ -15,12 +15,12 @@ assert.match(app, /hasLatitude: Array\.isArray/, 'Apenas a presença da latitude
 assert.match(app, /hasLongitude: Array\.isArray/, 'Apenas a presença da longitude deve ser registrada.');
 assert.match(app, /Relatório sem coordenadas GPS/, 'O relatório deve declarar a exclusão de coordenadas.');
 assert.doesNotMatch(app, /latitude:\s*item\.gpsInfo\.lat|longitude:\s*item\.gpsInfo\.lon/, 'Não pode exportar coordenadas GPS.');
-assert.match(html, /exportPhotoChronosDiagnosticBtn/, 'A interface deve oferecer exportação do diagnóstico.');
+assert.match(html, /exportPhotoKairosDiagnosticBtn/, 'A interface deve oferecer exportação do diagnóstico.');
 assert.match(html, /não inclui coordenadas GPS[\s\S]*autorizar a inclusão das fotos originais no ZIP[\s\S]*metadados pessoais/i, 'A interface deve informar os limites de privacidade e pedir autorização antes dos anexos.');
 assert.match(app, /window\.confirm\([\s\S]*incluir as fotos originais no arquivo ZIP/i, 'A inclusão de fotos originais deve depender de consentimento explícito.');
 assert.match(app, /buildDiagnosticAttachmentRequests\(allRecords, classifyDiagnosticSeverity\)/, 'Fotos ligadas a erros/avisos devem poder ser anexadas.');
 assert.match(app, /Não foi possível anexar as imagens[\s\S]*JSON foi salvo normalmente/, 'Falha nos anexos deve preservar a exportação JSON.');
-assert.match(app, /PhotoChronos_diagnostico\.json/, 'O ZIP deve conter o JSON do diagnóstico.');
+assert.match(app, /PhotoKairos_diagnostico\.json/, 'O ZIP deve conter o JSON do diagnóstico.');
 assert.match(html, /<details id="thumbDiagnosticDetails"/, 'O painel deve iniciar recolhido por padrão.');
 assert.match(html, /thumbDiagnosticLed/, 'O painel deve apresentar um LED de situação.');
 assert.match(app, /classifyDiagnosticSeverity\(record\)/, 'A lista deve usar a classificação comum de gravidade.');

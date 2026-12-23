@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.84';
-export const APP_BUILD = 84;
+export const APP_VERSION = '0.6.85';
+export const APP_BUILD = 85;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.85',
+    build: 85,
+    date: '2026-12-23',
+    changes: [
+      'Adota a identidade PhotoKairos, com logotipo principal e ícones distintos para as edições Free e Pro no PWA e nos APKs.',
+      'No Android PWA, reconhece exclusivamente a anomalia de leitura FSA em que os dois bytes das referências GPS N/S e E/W retornam como NUL, desde que todos os demais bytes, coordenadas, versão e altitude permaneçam idênticos.',
+      'Mantém bloqueio para qualquer outra divergência de integridade e registra a anomalia aceita como atenção no diagnóstico; fluxo nativo APK/SAF permanece preservado.'
+    ]
+  },
   {
     version: '0.6.84',
     build: 84,
@@ -397,7 +407,7 @@ export const CHANGELOG = [
     build: 43,
     date: '2026-12-15',
     changes: [
-      'Corrige a exportação do relatório CSV no APK usando o seletor nativo de destino do Android e gravação direta pelo plugin PhotoChronosSAF.',
+      'Corrige a exportação do relatório CSV no APK usando o seletor nativo de destino do Android e gravação direta pelo plugin PhotoKairosSAF.',
       'Mantém o download por navegador no PWA e Desktop, sem alterar o fluxo de GPS ou o AdMob Free.'
     ]
   },

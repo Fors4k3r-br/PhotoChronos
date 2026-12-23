@@ -1,8 +1,6 @@
 {
-  "appId": "br.com.photochronos.app",
-  "appName": "PhotoChronos",
+  "appId": "br.com.photokairos.app",
+  "appName": "PhotoKairos",
   "webDir": "dist",
-  "server": {
-    "androidScheme": "https"
-  }
+  "bundledWebRuntime": false
 }

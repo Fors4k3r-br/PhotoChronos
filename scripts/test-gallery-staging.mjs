@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { pickNativeAndroidMedia } from '../src/js/platform/fileAccess.js';
 
-const nativePlugin = await readFile(new URL('../android-saf-bridge/PhotoChronosSAFPlugin.java', import.meta.url), 'utf8');
+const nativePlugin = await readFile(new URL('../android-saf-bridge/PhotoKairosSAFPlugin.java', import.meta.url), 'utf8');
 const fileAccessSource = await readFile(new URL('../src/js/platform/fileAccess.js', import.meta.url), 'utf8');
 const appSource = await readFile(new URL('../src/app.js', import.meta.url), 'utf8');
 const pickMethod = nativePlugin.match(/public void pickMedia\(PluginCall call\) \{([\s\S]*?)\n    \}/)?.[1] || '';
@@ -59,7 +59,7 @@ const bridge = {
 
 globalThis.window = {
   Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android' },
-  PhotoChronosSAF: bridge
+  PhotoKairosSAF: bridge
 };
 
 const entries = await pickNativeAndroidMedia();

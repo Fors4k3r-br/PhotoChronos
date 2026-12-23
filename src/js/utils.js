@@ -120,7 +120,7 @@ export function friendlyError(raw) {
   if (lower.includes('entries in ifd0 were out of sequence') || lower.includes('minor warning') || lower.includes('aviso menor')) {
     return {
       text: 'O arquivo contém avisos menores na estrutura dos metadados.',
-      tip: 'O PhotoChronos tentou preservar os metadados existentes e validar novamente as três datas. Confira os detalhes técnicos se a gravação não for concluída.'
+      tip: 'O PhotoKairos tentou preservar os metadados existentes e validar novamente as três datas. Confira os detalhes técnicos se a gravação não for concluída.'
     };
   }
 

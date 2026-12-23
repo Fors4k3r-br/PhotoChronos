@@ -35,12 +35,12 @@ console.log('OK: sanitização GPS, caminhos seguros e um único anexo por foto,
 
 const { createZipBlob } = await import('../src/js/zip.js');
 const archive = await createZipBlob([
-  { path: 'PhotoChronos_diagnostico.json', file: new Blob(['{}'], { type: 'application/json' }) },
+  { path: 'PhotoKairos_diagnostico.json', file: new Blob(['{}'], { type: 'application/json' }) },
   { path: makeDiagnosticPhotoPath('teste.jpg', 'id-123'), file: new Blob(['JPEG'], { type: 'image/jpeg' }) }
 ]);
 const archiveBytes = new Uint8Array(await archive.arrayBuffer());
 assert.deepEqual([...archiveBytes.slice(0, 4)], [0x50, 0x4b, 0x03, 0x04], 'A exportação ZIP deve começar com um cabeçalho ZIP válido.');
 const archiveText = new TextDecoder().decode(archiveBytes);
-assert.match(archiveText, /PhotoChronos_diagnostico\.json/);
+assert.match(archiveText, /PhotoKairos_diagnostico\.json/);
 assert.match(archiveText, /fotos_originais\/id-123_teste\.jpg/);
 console.log('OK: geração de ZIP com JSON e arquivo original, preservando o conteúdo binário.');

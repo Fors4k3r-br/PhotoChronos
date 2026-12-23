@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { extractPhotoFilesFromZip } from '../src/js/unzip.js';
 import { readJpegGps, patchJpegDates } from '../src/js/metadata/jpegExif.js';
+import { classifyGpsReferenceReadbackAnomaly } from '../src/js/metadata/gpsReadbackAnomaly.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const dir = mkdtempSync(join(tmpdir(), 'photochronos-zip-gps-'));
+const dir = mkdtempSync(join(tmpdir(), 'photokairos-zip-gps-'));
 try {
   const base = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIQAxAAAAF//8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABBQJ//8QAFBEBAAAAAAAAAAAAAAAAAAAA/9oACAEBAwE/EH//xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oACAECAwE/EH//xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oACAEBAAE/EH//2Q==', 'base64');
   const tiff = new Uint8Array(160); const dv = new DataView(tiff.buffer); const u16=(o,v)=>dv.setUint16(o,v,true); const u32=(o,v)=>dv.setUint32(o,v,true);
@@ -32,5 +33,16 @@ try {
   const processed=await patchJpegDates(extracted[0].file,'2026:12:21 12:00:00','2026-12-21T12:00:00','image/jpeg','-03:00');
   const processedGps=await readJpegGps(processed);
   assert.equal(processedGps.status,'valid'); assert.equal(processedGps.latRef,'S'); assert.equal(processedGps.lonRef,'W');
-  console.log('OK: ZIP extrai bytes idênticos, mantém GPS válido e patch de datas preserva as referências GPS.');
+  const processedBytes = new Uint8Array(await processed.arrayBuffer());
+  const browserReadbackBytes = processedBytes.slice();
+  browserReadbackBytes[processedGps.latRefByteOffset] = 0;
+  browserReadbackBytes[processedGps.lonRefByteOffset] = 0;
+  const browserReadback = new File([browserReadbackBytes], 'gps-readback.jpg', { type: 'image/jpeg' });
+  const anomaly = await classifyGpsReferenceReadbackAnomaly(processed, browserReadback);
+  assert.equal(anomaly.accepted, true, 'somente os dois bytes de referência GPS N/S e E/W virando NUL podem ser aceitos');
+  const unrelatedBytes = browserReadbackBytes.slice();
+  unrelatedBytes[100] ^= 1;
+  const unrelated = await classifyGpsReferenceReadbackAnomaly(processed, new File([unrelatedBytes], 'unrelated.jpg', { type: 'image/jpeg' }));
+  assert.equal(unrelated.accepted, false, 'qualquer divergência fora dos dois bytes GPS deve continuar bloqueada');
+  console.log('OK: ZIP mantém GPS; classifica somente N/S e E/W lidos como NUL; rejeita divergências adicionais.');
 } finally { rmSync(dir,{recursive:true,force:true}); }

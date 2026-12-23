@@ -30,12 +30,13 @@ import {
 } from './js/platform/fileAccess.js';
 import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { readJpegGps } from './js/metadata/jpegExif.js';
+import { classifyGpsReferenceReadbackAnomaly } from './js/metadata/gpsReadbackAnomaly.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
 import { sanitizeDiagnosticData, makeDiagnosticPhotoPath, buildDiagnosticAttachmentRequests } from './js/diagnostics/diagnosticExport.js';
 import { createZipBlob } from './js/zip.js';
-import { detectPhotoChronosPlatform, getPlatformPolicy, Platform } from './js/platform/platformContext.js';
+import { detectPhotoKairosPlatform, getPlatformPolicy, Platform } from './js/platform/platformContext.js';
 import { extractPhotoFilesFromZip } from './js/unzip.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
@@ -61,7 +62,7 @@ const allowed = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'w
 const browserPreviewable = new Set(['jpg', 'jpeg', 'png', 'webp']);
 const ext = n => (n.split('.').pop() || '').toLowerCase();
 const isJpeg = item => item.format === 'jpg' || item.format === 'jpeg';
-const PLATFORM_ID = detectPhotoChronosPlatform({ windowObject: window, userAgent: navigator.userAgent });
+const PLATFORM_ID = detectPhotoKairosPlatform({ windowObject: window, userAgent: navigator.userAgent });
 const PLATFORM_POLICY = getPlatformPolicy(PLATFORM_ID);
 const isAndroid = PLATFORM_POLICY.isAndroid;
 const isNativeAndroid = PLATFORM_POLICY.isNativeAndroid;
@@ -170,9 +171,9 @@ if (themeBtn) {
 }
 
 const verEl = $('#appVersion');
-if (verEl) verEl.textContent = APP_VERSION;
-const editionSuffix = isFreeEdition() ? ' Free' : '';
-document.title = `PhotoChronos${editionSuffix} · ${APP_VERSION}`;
+if (verEl) verEl.textContent = `${APP_VERSION} · ${isFreeEdition() ? 'Free' : 'Pro'}`;
+const editionSuffix = isFreeEdition() ? ' Free' : ' Pro';
+document.title = `PhotoKairos${editionSuffix} · ${APP_VERSION}`;
 
 let toastTimer;
 function hideToast() {
@@ -205,7 +206,7 @@ if (privacyOptionsBtn && isFreeEdition() && isNativeAndroidApp()) {
       await showAdMobPrivacyOptions();
       privacyOptionsBtn.hidden = !hasRequiredPrivacyOptions();
     } catch (error) {
-      console.warn('[PhotoChronos][AdMob][UMP] Falha ao abrir opções de privacidade:', error);
+      console.warn('[PhotoKairos][AdMob][UMP] Falha ao abrir opções de privacidade:', error);
       toast('Não foi possível abrir as opções de privacidade dos anúncios.', 'warn');
     }
   });
@@ -504,13 +505,13 @@ async function startFromHomeWithPermissions() {
         if (shouldContinue) {
           if (!readState.granted && readState.required && typeof bridge?.requestMediaReadPermissions === 'function') {
             const readResult = await bridge.requestMediaReadPermissions();
-            console.info('[PhotoChronos][Android] Permissões de leitura de mídia:', readResult);
+            console.info('[PhotoKairos][Android] Permissões de leitura de mídia:', readResult);
           }
           await requestAndroidGpsPermission();
         }
       }
     } catch (permissionError) {
-      console.warn('[PhotoChronos][Android] Não foi possível verificar as permissões iniciais:', permissionError);
+      console.warn('[PhotoKairos][Android] Não foi possível verificar as permissões iniciais:', permissionError);
       toast('Não foi possível verificar todas as permissões. Você poderá concedê-las quando usar os recursos correspondentes.', 'warning', 6000);
     }
   }
@@ -656,9 +657,9 @@ function recordThumbDiagnostic(item, stage, details = {}) {
     module: 'thumbnail',
     platform: PLATFORM_ID
   });
-  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
-  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
-  console.info('[PhotoChronos][THUMB-DIAG]', record);
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(record);
+  console.info('[PhotoKairos][THUMB-DIAG]', record);
   renderThumbDiagnosticPanel();
 }
 
@@ -718,8 +719,8 @@ function renderThumbDiagnosticPanel() {
   const summary = document.getElementById('thumbDiagnosticSummary');
   const led = document.getElementById('thumbDiagnosticLed');
   if (!panel || !list) return;
-  const thumbRecords = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
-  const gpsRecords = window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || [];
+  const thumbRecords = window.__PHOTOKAIROS_THUMB_DIAGNOSTICS || [];
+  const gpsRecords = window.__PHOTOKAIROS_GPS_DIAGNOSTICS || [];
   const records = [
     ...thumbRecords.map(record => ({ ...record, diagnosticType: 'miniatura' })),
     ...gpsRecords.map(record => ({ ...record, diagnosticType: 'GPS/EXIF' }))
@@ -793,8 +794,8 @@ function recordGpsDiagnostic(item, details = {}) {
     module: 'metadata.gps',
     ...details
   });
-  window.__PHOTOCHRONOS_GPS_DIAGNOSTICS ||= [];
-  window.__PHOTOCHRONOS_GPS_DIAGNOSTICS.push(record);
+  window.__PHOTOKAIROS_GPS_DIAGNOSTICS ||= [];
+  window.__PHOTOKAIROS_GPS_DIAGNOSTICS.push(record);
   renderThumbDiagnosticPanel();
 }
 
@@ -826,15 +827,15 @@ async function downloadDiagnosticBlob(blob, filename) {
   return { saved: true, native: false };
 }
 
-function buildPhotoChronosDiagnosticPayload(records, attachments = [], attachmentsConsent = 'not-requested') {
-  const safeGps = sanitizeDiagnosticData(window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || []);
-  const allFileAccess = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
+function buildPhotoKairosDiagnosticPayload(records, attachments = [], attachmentsConsent = 'not-requested') {
+  const safeGps = sanitizeDiagnosticData(window.__PHOTOKAIROS_GPS_DIAGNOSTICS || []);
+  const allFileAccess = window.__PHOTOKAIROS_THUMB_DIAGNOSTICS || [];
   const safeFileAccess = sanitizeDiagnosticData(allFileAccess);
   // Integridade da gravação fica em uma seção própria do JSON para facilitar
   // a localização do diagnóstico, sem depender de procurar em fileAccess.
   const safeSaveIntegrity = sanitizeDiagnosticData(allFileAccess.filter(record => record?.module === 'save.integrity'));
   return {
-    app: 'PhotoChronos',
+    app: 'PhotoKairos',
     diagnosticSchemaVersion: 1,
     diagnosticSummary: summarizeDiagnostics(records),
     version: document.getElementById('appVersion')?.textContent || null,
@@ -850,10 +851,10 @@ function buildPhotoChronosDiagnosticPayload(records, attachments = [], attachmen
   };
 }
 
-async function exportPhotoChronosDiagnostic() {
+async function exportPhotoKairosDiagnostic() {
   const allRecords = [
-    ...(window.__PHOTOCHRONOS_GPS_DIAGNOSTICS || []),
-    ...(window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [])
+    ...(window.__PHOTOKAIROS_GPS_DIAGNOSTICS || []),
+    ...(window.__PHOTOKAIROS_THUMB_DIAGNOSTICS || [])
   ];
   const diagnosticSummary = summarizeDiagnostics(allRecords);
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -930,7 +931,7 @@ async function exportPhotoChronosDiagnostic() {
     }
   }
 
-  const payload = buildPhotoChronosDiagnosticPayload(
+  const payload = buildPhotoKairosDiagnosticPayload(
     allRecords, attachmentManifest, attachmentRequests.length ? (includeOriginals ? 'granted' : 'declined') : 'not-requested'
   );
   const jsonBlob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -938,10 +939,10 @@ async function exportPhotoChronosDiagnostic() {
   if (attachmentEntries.length) {
     try {
       const zip = await createZipBlob([
-        { path: 'PhotoChronos_diagnostico.json', file: jsonBlob },
+        { path: 'PhotoKairos_diagnostico.json', file: jsonBlob },
         ...attachmentEntries
       ]);
-      const saved = await downloadDiagnosticBlob(zip, `PhotoChronos_diagnostico_${timestamp}.zip`);
+      const saved = await downloadDiagnosticBlob(zip, `PhotoKairos_diagnostico_${timestamp}.zip`);
       if (saved?.cancelled) return;
       const unavailable = attachmentManifest.filter(entry => !entry.included).length;
       toast(
@@ -952,15 +953,15 @@ async function exportPhotoChronosDiagnostic() {
       );
       return;
     } catch (zipError) {
-      console.warn('[PhotoChronos] Falha ao criar ZIP do diagnóstico; exportando JSON.', zipError);
-      const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
+      console.warn('[PhotoKairos] Falha ao criar ZIP do diagnóstico; exportando JSON.', zipError);
+      const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoKairos_diagnostico_${timestamp}.json`);
       if (saved?.cancelled) return;
       toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi salvo normalmente.', 'warning', 8000);
       return;
     }
   }
 
-  const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoChronos_diagnostico_${timestamp}.json`);
+  const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoKairos_diagnostico_${timestamp}.json`);
   if (saved?.cancelled) return;
   if (includeOriginals) {
     toast('Não foi possível anexar as imagens. O diagnóstico JSON foi salvo normalmente.', 'warning', 8000);
@@ -969,7 +970,7 @@ async function exportPhotoChronosDiagnostic() {
   }
 }
 async function copyThumbDiagnostic() {
-  const records = window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS || [];
+  const records = window.__PHOTOKAIROS_THUMB_DIAGNOSTICS || [];
   if (!records.length) return;
   const payload = JSON.stringify(records, null, 2);
   const button = document.getElementById('copyThumbDiagnosticBtn');
@@ -991,14 +992,14 @@ async function copyThumbDiagnostic() {
     if (button) button.textContent = 'Diagnóstico copiado';
   } catch (error) {
     if (button) button.textContent = 'Não foi possível copiar';
-    console.warn('[PhotoChronos][THUMB-DIAG] Falha ao copiar diagnóstico', error);
+    console.warn('[PhotoKairos][THUMB-DIAG] Falha ao copiar diagnóstico', error);
   }
 }
 
-const exportDiagnosticButton = document.getElementById('exportPhotoChronosDiagnosticBtn');
+const exportDiagnosticButton = document.getElementById('exportPhotoKairosDiagnosticBtn');
 if (exportDiagnosticButton) exportDiagnosticButton.addEventListener('click', () => {
-  exportPhotoChronosDiagnostic().catch(error => {
-    console.error('[PhotoChronos][DIAGNOSTIC] Falha ao exportar relatório:', error);
+  exportPhotoKairosDiagnostic().catch(error => {
+    console.error('[PhotoKairos][DIAGNOSTIC] Falha ao exportar relatório:', error);
     toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error', 6000);
   });
 });
@@ -2151,13 +2152,13 @@ onEvent(viewerEl, 'close', () => {
 });
 
 /* ---- Importação ---- */
-const MEDIA_PERMISSION_NOTE_KEY = 'photochronos.media-location-explained.v1';
+const MEDIA_PERMISSION_NOTE_KEY = 'photokairos.media-location-explained.v1';
 
 async function showMediaPermissionInfoOnce() {
   if (safeStorage('get', MEDIA_PERMISSION_NOTE_KEY) === '1') return true;
   const dialog = $('#mediaPermissionInfoDialog');
   if (!dialog || typeof dialog.showModal !== 'function') {
-    window.alert('Para escolher fotos diretamente e preservar a localização GPS original, o PhotoChronos precisa de acesso às fotos. No Android 14 ou superior, você pode permitir acesso total ou selecionar apenas algumas fotos. Também será solicitada a permissão específica para ler a localização GPS dos metadados. Você poderá continuar mesmo se não conceder alguma delas.');
+    window.alert('Para escolher fotos diretamente e preservar a localização GPS original, o PhotoKairos precisa de acesso às fotos. No Android 14 ou superior, você pode permitir acesso total ou selecionar apenas algumas fotos. Também será solicitada a permissão específica para ler a localização GPS dos metadados. Você poderá continuar mesmo se não conceder alguma delas.');
     safeStorage('set', MEDIA_PERMISSION_NOTE_KEY, '1');
     return true;
   }
@@ -2184,13 +2185,13 @@ async function requestAndroidGpsPermission() {
     const shouldContinue = await showMediaPermissionInfoOnce();
     if (!shouldContinue) return { required: true, granted: false, cancelled: true };
     const permission = await bridge.requestMediaLocationPermission();
-    console.info('[PhotoChronos][GPS][Android] Permissão ACCESS_MEDIA_LOCATION:', {
+    console.info('[PhotoKairos][GPS][Android] Permissão ACCESS_MEDIA_LOCATION:', {
       required: permission?.required ?? null,
       granted: Boolean(permission?.granted)
     });
     return permission || { required: true, granted: false };
   } catch (permissionError) {
-    console.warn('[PhotoChronos][GPS][Android] Não foi possível solicitar ACCESS_MEDIA_LOCATION:', permissionError);
+    console.warn('[PhotoKairos][GPS][Android] Não foi possível solicitar ACCESS_MEDIA_LOCATION:', permissionError);
     return { required: true, granted: false, error: permissionError.message };
   }
 }
@@ -2529,7 +2530,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             }
             item.gpsInfo = await readJpegGps(readableFile);
             item.gpsStatus = item.gpsInfo.status;
-            console.info('[PhotoChronos][GPS] Diagnóstico da leitura:', {
+            console.info('[PhotoKairos][GPS] Diagnóstico da leitura:', {
               platform: isNativeAndroid ? 'android' : 'web',
               file: item.file.name,
               fileSize: item.file.size,
@@ -2769,7 +2770,7 @@ onEvent(document, 'click', async e => {
     }
     if (nativeEntries.length) await addFiles(nativeEntries, new Map(), { source: 'gallery', mediaLocationPermissionChecked: nativePermissionChecked });
   } catch (error) {
-    console.error('[PhotoChronos][Galeria nativa] Falha ao selecionar/importar mídia:', error);
+    console.error('[PhotoKairos][Galeria nativa] Falha ao selecionar/importar mídia:', error);
     toast(`Não foi possível importar as fotos selecionadas: ${error?.message || error}`, 'error', 7000);
   }
 }, true);
@@ -3692,9 +3693,9 @@ async function recordZipSaveGpsCheckpoint(item, stage, file) {
       module: 'save.gps-checkpoint',
       platform: PLATFORM_ID
     });
-    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
-    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
-    console.info('[PhotoChronos][ZIP-GPS-CHECKPOINT]', record);
+    window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+    window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(record);
+    console.info('[PhotoKairos][ZIP-GPS-CHECKPOINT]', record);
   } catch (error) {
     const record = createDiagnosticRecord({
       at: new Date().toISOString(), itemId: item?.id || null,
@@ -3702,9 +3703,9 @@ async function recordZipSaveGpsCheckpoint(item, stage, file) {
       status: 'read-failed', reason: error?.name || error?.message || 'read-error',
       module: 'save.gps-checkpoint', platform: PLATFORM_ID
     });
-    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
-    window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
-    console.warn('[PhotoChronos][ZIP-GPS-CHECKPOINT]', record);
+    window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+    window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(record);
+    console.warn('[PhotoKairos][ZIP-GPS-CHECKPOINT]', record);
   }
 }
 
@@ -3795,7 +3796,26 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     const reopenedHandle = await directory.getFileHandle(name, { create: false });
     const saved = await readUpdatedFileFromTarget({ handle: reopenedHandle, file: result.file });
     await recordZipSaveGpsCheckpoint(item, 'saved-file-readback', saved);
-    const integrity = await compareFileBytesDetailed(result.file, saved);
+    let integrity = await compareFileBytesDetailed(result.file, saved);
+    let gpsReadbackAnomaly = null;
+    if (!integrity.matches && PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
+      gpsReadbackAnomaly = await classifyGpsReferenceReadbackAnomaly(result.file, saved);
+      if (gpsReadbackAnomaly.accepted) {
+        integrity = { ...integrity, matches: true, reason: gpsReadbackAnomaly.reason };
+        const warning = createDiagnosticRecord({
+          at: new Date().toISOString(), itemId: item?.id || null, file: name,
+          stage: 'gps-reference-readback-anomaly', severity: 'attention',
+          status: 'accepted-narrow-browser-readback-anomaly',
+          reason: gpsReadbackAnomaly.reason, mismatchCount: gpsReadbackAnomaly.mismatchCount,
+          referenceOffsets: gpsReadbackAnomaly.referenceOffsets,
+          platform: PLATFORM_ID, module: 'save.gps-readback'
+        });
+        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(warning);
+        console.warn('[PhotoKairos][GPS-READBACK-ANOMALY]', warning);
+        renderThumbDiagnosticPanel();
+      }
+    }
     recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,
       'file-system-access-reopened-handle', 'uint8array-positioned-chunks-4mb');
     if (!integrity.matches) {
@@ -3824,9 +3844,9 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         reason: 'byte-integrity-mismatch', expectedFile: output?.name || null,
         platform: PLATFORM_ID, module: 'save.integrity'
       });
-      window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
-      window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(preservedRecord);
-      console.warn('[PhotoChronos][UNVERIFIED-COPY-PRESERVED]', preservedRecord);
+      window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+      window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(preservedRecord);
+      console.warn('[PhotoKairos][UNVERIFIED-COPY-PRESERVED]', preservedRecord);
       renderThumbDiagnosticPanel();
       throw new Error(`${err.message} O arquivo “${name}” foi PRESERVADO na pasta de destino apenas para investigação. Ele não foi validado e não deve ser usado como cópia final. Se possível, anexe esse arquivo original à conversa junto com o diagnóstico.`);
     }
@@ -3993,9 +4013,9 @@ function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target
     platform: PLATFORM_ID,
     module: 'save.integrity'
   });
-  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS ||= [];
-  window.__PHOTOCHRONOS_THUMB_DIAGNOSTICS.push(record);
-  console.info('[PhotoChronos][SAVE-INTEGRITY]', record);
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+  window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(record);
+  console.info('[PhotoKairos][SAVE-INTEGRITY]', record);
   renderThumbDiagnosticPanel();
 }
 
@@ -4086,14 +4106,14 @@ async function startExport() {
   if (state.exporting) return;
   if (!isAppEditionConfigured()) {
     toast('A edição deste aplicativo não foi identificada. A conversão foi bloqueada por segurança. Atualize o aplicativo ou reinstale a versão correta.', 'error', 6500);
-    console.error('[PhotoChronos] Edição ausente ou inválida; exportação bloqueada.');
+    console.error('[PhotoKairos] Edição ausente ou inválida; exportação bloqueada.');
     return;
   }
   if (isFreeEdition()) {
     try {
       assertFreeQuotaStorage();
     } catch (error) {
-      console.error('[PhotoChronos][Quota Free] Armazenamento indisponível:', error);
+      console.error('[PhotoKairos][Quota Free] Armazenamento indisponível:', error);
       toast(error.message, 'error', 7000);
       return;
     }
@@ -4210,7 +4230,7 @@ async function startExport() {
                   `Mensagem: ${diagnostic.message || 'O SDK não informou detalhes.'}`
                 ].join('\n')
               : `Motivo: ${adRes.reason || 'anúncio fechado sem recompensa confirmada'}`;
-            console.warn('[PhotoChronos][AdMob] Diagnóstico apresentado ao usuário:', {
+            console.warn('[PhotoKairos][AdMob] Diagnóstico apresentado ao usuário:', {
               reason: adRes.reason || null,
               diagnostic: diagnostic || null
             });
@@ -4374,8 +4394,8 @@ function renderResult() {
   diagnosticBtn.type = 'button';
   diagnosticBtn.className = 'btn secondary';
   diagnosticBtn.textContent = 'Exportar diagnóstico';
-  diagnosticBtn.onclick = () => exportPhotoChronosDiagnostic().catch(error => {
-    console.error('[PhotoChronos][DIAGNOSTIC] Falha ao exportar relatório:', error);
+  diagnosticBtn.onclick = () => exportPhotoKairosDiagnostic().catch(error => {
+    console.error('[PhotoKairos][DIAGNOSTIC] Falha ao exportar relatório:', error);
     toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error', 6000);
   });
 

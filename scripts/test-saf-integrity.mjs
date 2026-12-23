@@ -4,7 +4,7 @@ import { readSafFile, overwriteTargetFile, writeSafFile } from '../src/js/platfo
 const encode = bytes => Buffer.from(bytes).toString('base64');
 const decode = value => new Uint8Array(Buffer.from(value, 'base64'));
 let bridge;
-globalThis.window = { PhotoChronosSAF: new Proxy({}, { get: (_target, key) => bridge?.[key] }) };
+globalThis.window = { PhotoKairosSAF: new Proxy({}, { get: (_target, key) => bridge?.[key] }) };
 
 function makeReadBridge(bytes, { reportedSize = bytes.length, truncateAt = bytes.length, eofOverride = null } = {}) {
   let offset = 0;

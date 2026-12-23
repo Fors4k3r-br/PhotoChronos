@@ -115,7 +115,9 @@ jobs:
         run: |
           ./node_modules/.bin/cap add android
 
-      - name: Gerar ícones e tela de abertura nativos do PhotoChronos
+      - name: Gerar ícones e tela de abertura nativos do PhotoKairos
+        env:
+          PHOTO_KAIROS_EDITION: free
         run: |
           rm -rf resources
           mkdir -p resources
@@ -123,25 +125,16 @@ jobs:
           node - <<'NODE'
           const sharp = require('sharp');
           const fs = require('fs');
-          const bg = { r: 23, g: 32, b: 51, alpha: 1 };
-          const iconSrc = fs.existsSync('public/icons/icon-512.png')
-            ? 'public/icons/icon-512.png'
-            : 'public/icons/icon-192.png';
+          const edition = process.env.PHOTO_KAIROS_EDITION === 'pro' ? 'pro' : 'free';
+          const bg = edition === 'pro' ? { r: 20, g: 15, b: 5, alpha: 1 } : { r: 5, g: 24, b: 58, alpha: 1 };
+          const iconSrc = `branding/pwa/${edition}/icon-512.png`;
+          const foregroundSrc = `branding/android/${edition}/ic_launcher_foreground.png`;
+          const backgroundSrc = `branding/android/${edition}/ic_launcher_background.png`;
 
           (async () => {
-            await sharp(iconSrc)
-              .resize(1024, 1024)
-              .png()
-              .toFile('resources/icon-only.png');
-
-            await sharp(iconSrc)
-              .resize(768, 768)
-              .png()
-              .toFile('resources/icon-foreground.png');
-
-            await sharp({ create: { width: 1024, height: 1024, channels: 4, background: bg } })
-              .png()
-              .toFile('resources/icon-background.png');
+            await sharp(iconSrc).resize(1024, 1024).png().toFile('resources/icon-only.png');
+            await sharp(foregroundSrc).resize(1024, 1024, { fit: 'contain' }).png().toFile('resources/icon-foreground.png');
+            await sharp(backgroundSrc).resize(1024, 1024, { fit: 'cover' }).png().toFile('resources/icon-background.png');
 
             const logo = await sharp(iconSrc).resize(640, 640).png().toBuffer();
             const splash = sharp({ create: { width: 2732, height: 2732, channels: 4, background: bg } })
@@ -222,7 +215,7 @@ jobs:
           fs.writeFileSync(gradlePath, gradle, 'utf8');
           console.log(`Android build.gradle (Free) atualizado: versionName=${ver}, versionCode=${build}`);
 
-          // 2. Garante nome "PhotoChronos Free" e admob_app_id em strings.xml
+          // 2. Garante nome "PhotoKairos Free" e admob_app_id em strings.xml
           const admobAppId = (process.env.ADMOB_APP_ID_FREE || 'ca-app-pub-3940256099942544~3347511713').trim();
           const stringsPath = 'android/app/src/main/res/values/strings.xml';
           if (fs.existsSync(stringsPath)) {
@@ -278,7 +271,7 @@ jobs:
           }
           fs.writeFileSync(manifestPath, manifest, 'utf8');
 
-          // 4. Localiza MainActivity.java e copia PhotoChronosSAFPlugin.java
+          // 4. Localiza MainActivity.java e copia PhotoKairosSAFPlugin.java
           function findMainActivity(dir) {
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
               const full = path.join(dir, entry.name);
@@ -296,17 +289,17 @@ jobs:
             throw new Error('MainActivity.java não encontrado em android/app/src/main/java');
           }
 
-          const safSourcePath = 'android-saf-bridge/PhotoChronosSAFPlugin.java';
+          const safSourcePath = 'android-saf-bridge/PhotoKairosSAFPlugin.java';
           if (fs.existsSync(safSourcePath)) {
-            const safTargetDir = path.join('android/app/src/main/java/br/com/photochronos/saf');
+            const safTargetDir = path.join('android/app/src/main/java/br/com/photokairos/saf');
             fs.mkdirSync(safTargetDir, { recursive: true });
-            fs.copyFileSync(safSourcePath, path.join(safTargetDir, 'PhotoChronosSAFPlugin.java'));
-            console.log('PhotoChronosSAFPlugin.java copiado para', safTargetDir);
+            fs.copyFileSync(safSourcePath, path.join(safTargetDir, 'PhotoKairosSAFPlugin.java'));
+            console.log('PhotoKairosSAFPlugin.java copiado para', safTargetDir);
           }
 
           const origMain = fs.readFileSync(mainActivityPath, 'utf8');
           const pkgMatch = origMain.match(/^package\s+([^;]+);/m);
-          const pkgLine = pkgMatch ? pkgMatch[0] : 'package br.com.photochronos.app.free;';
+          const pkgLine = pkgMatch ? pkgMatch[0] : 'package br.com.photokairos.app.free;';
 
           const patchedMain = `${pkgLine}
 
@@ -316,13 +309,13 @@ jobs:
           import androidx.core.graphics.Insets;
           import androidx.core.view.ViewCompat;
           import androidx.core.view.WindowInsetsCompat;
-          import br.com.photochronos.saf.PhotoChronosSAFPlugin;
+          import br.com.photokairos.saf.PhotoKairosSAFPlugin;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
               @Override
               protected void onCreate(Bundle savedInstanceState) {
-                  registerPlugin(PhotoChronosSAFPlugin.class);
+                  registerPlugin(PhotoKairosSAFPlugin.class);
                   super.onCreate(savedInstanceState);
                   getWindow().getDecorView().setBackgroundColor(Color.parseColor("#172033"));
                   View contentView = findViewById(android.R.id.content);
@@ -414,7 +407,7 @@ jobs:
           SRC="$(ls android/app/build/outputs/apk/${BUILD_TYPE}/*.apk | head -n1)"
           SUFFIX="_Free"
           if [ "${BUILD_TYPE}" = "debug" ]; then SUFFIX="_Free_debug"; fi
-          BASENAME="PhotoChronos_v${APP_VERSION}${SUFFIX}"
+          BASENAME="PhotoKairos_v${APP_VERSION}${SUFFIX}"
           mkdir -p dist-apk
           cp "$SRC" "dist-apk/${BASENAME}.apk"
           echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
@@ -463,7 +456,7 @@ jobs:
           if (blockMatch) {
             notes = [...blockMatch[1].matchAll(/'((?:\\'|[^'])*)'/g)].map(m => '- ' + m[1].replace(/\\'/g, "'"));
           }
-          fs.writeFileSync('release-notes.md', notes.length ? notes.join('\n') : ('PhotoChronos v' + ver));
+          fs.writeFileSync('release-notes.md', notes.length ? notes.join('\n') : ('PhotoKairos v' + ver));
           NODE
 
           EXISTENTE="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate --jq ".[] | select(.tag_name==\"${TAG}\") | \"\(.id) \(.draft)\"" | head -n1)"
@@ -480,7 +473,7 @@ jobs:
               echo "Rascunho ${TAG} anterior encontrado: substituindo."
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/${REL_ID}"
             fi
-            ARGS=(--title "PhotoChronos v${APP_VERSION}" --notes-file release-notes.md --target "${GITHUB_SHA}")
+            ARGS=(--title "PhotoKairos v${APP_VERSION}" --notes-file release-notes.md --target "${GITHUB_SHA}")
             if [ "${RASCUNHO}" = "true" ]; then ARGS+=(--draft); fi
             gh release create "${TAG}" "${ASSET}" "${ARGS[@]}"
           fi

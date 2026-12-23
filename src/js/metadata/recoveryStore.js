@@ -1,5 +1,5 @@
 // Backups persistentes para recuperar originais após encerramento inesperado.
-const DB_NAME = 'photochronos-recovery';
+const DB_NAME = 'photokairos-recovery';
 const STORE = 'pending-originals';
 
 function openDb() {

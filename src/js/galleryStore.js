@@ -1,5 +1,5 @@
-const OPFS_DIR_NAME = 'photochronos-gallery-staging';
-const IDB_NAME = 'photochronos-gallery-staging-db';
+const OPFS_DIR_NAME = 'photokairos-gallery-staging';
+const IDB_NAME = 'photokairos-gallery-staging-db';
 const IDB_STORE = 'files';
 
 let idbPromise = null;

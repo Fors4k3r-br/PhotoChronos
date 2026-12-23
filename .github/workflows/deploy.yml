@@ -1,4 +1,4 @@
-name: Deploy PhotoChronos to GitHub Pages
+name: Deploy PhotoKairos to GitHub Pages
 
 on:
   push:

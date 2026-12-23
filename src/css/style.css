@@ -327,7 +327,7 @@ input[type='date'], input[type='time'], input[type='number'], input[type='text']
   background: var(--surface-2); color: var(--text);
 }
 
-/* Controles nativos padronizados com os componentes do PhotoChronos. */
+/* Controles nativos padronizados com os componentes do PhotoKairos. */
 select:not([multiple]) {
   appearance: none;
   -webkit-appearance: none;
@@ -1112,3 +1112,5 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 
 .photo.copy-failed { border-color: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 24%, transparent); }
 .photo.copy-failed .js-retry-copy { margin-top: 6px; width: 100%; border-color: var(--danger); color: var(--danger); }
+
+.home-brand-logo{display:block;width:min(100%,260px);height:auto;max-height:190px;object-fit:contain;margin:0 auto 1rem;border-radius:18px}
