@@ -45,12 +45,17 @@ const source = new File([bytes], '20261206_171204.jpg', { type: 'image/jpeg' });
 const date = new Date(2026, 11, 24, 10, 30, 45);
 const planned = '10304520261206_171204122420261206001.jpg';
 
-// A máscara do usuário é aplicada junto com a data, sem alterar os bytes da imagem.
+function jpegScanData(data) {
+  for (let i = 2; i + 1 < data.length; i++) if (data[i] === 0xff && data[i + 1] === 0xda) return data.slice(i);
+  throw new Error('JPEG fixture sem marcador SOS');
+}
+
+// A máscara do usuário é aplicada junto com a data, sem alterar os dados comprimidos.
 const named = await writePhotoDate(source, date, () => {}, { outputName: planned });
 assert.equal(named.file.name, planned);
 assert.equal(named.outputName, planned);
 assert.equal(named.date, '2026:12:24 10:30:45');
-assert.equal(named.file.size, source.size);
+assert.deepEqual(jpegScanData(new Uint8Array(await named.file.arrayBuffer())), jpegScanData(bytes));
 assert.equal(verifyAllThreeExifFields((await readJpegDates(named.file)).tags, '2026:12:24 10:30:45'), true);
 
 // Sem outputName (APK/desktop), o nome original é preservado.
