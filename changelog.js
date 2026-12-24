@@ -7,9 +7,9 @@ export const CHANGELOG = [
     build: 90,
     date: '2026-12-24',
     changes: [
-      'No Android PWA, mantém a cópia na pasta escolhida mesmo quando o provedor oculta o GPS e envia adicionalmente uma cópia byte a byte exata para Downloads; antes de concluir isso, tenta reescrever o arquivo em bloco único para descartar a gravação fragmentada com position.',
-      'Preserva integralmente a máscara de nomeação definida pelo usuário nas fotos importadas de ZIP, inclusive na cópia de segurança enviada para Downloads, sem inserir separadores nem alterar tokens.',
-      'Registra separadamente a redação do provedor, a tentativa em bloco único e o download de segurança no diagnóstico, sem expor coordenadas, e adiciona teste automatizado da máscara personalizada em fotos extraídas de ZIP.',
+      'No Android PWA, aplica a máscara de "Nome dos arquivos" no mesmo instante da alteração da data, para que o nome planejado na prévia seja o nome efetivamente gravado nas fotos importadas de ZIP, sem inserir separadores nem alterar tokens.',
+      'Mantém a cópia na pasta escolhida quando o provedor Android oculta o GPS na leitura via File System Access, após tentar reescrever o arquivo em bloco único; não baixa mais uma segunda cópia redundante em Downloads.',
+      'Registra separadamente a redação do provedor, a tentativa em bloco único e a confirmação dos bytes gravados no diagnóstico, sem expor coordenadas, e adiciona testes automatizados da máscara personalizada e da renomeação junto com a data.',
       'Mantém inalterados os fluxos nativos APK free/pro e desktop.'
     ]
   },

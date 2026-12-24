@@ -713,7 +713,8 @@ const THUMB_DIAG_LABELS = {
   'staged-idb-missing': 'Cópia ausente no IndexedDB',
   'staged-fallback-failure': 'Falha na recuperação da cópia temporária',
   'android-provider-gps-redaction': 'GPS ocultado pelo provedor Android',
-  'gps-preserving-download-fallback': 'Cópia exata enviada para Download'
+  'single-blob-write-retry': 'Nova gravação em bloco único',
+  'android-provider-gps-readback-hidden': 'GPS ocultado na leitura; bytes exatos gravados'
 };
 
 function renderThumbDiagnosticPanel() {
@@ -3791,6 +3792,13 @@ async function getGpsReferenceSnapshot(file) {
   }
 }
 
+// No PWA Android, a máscara definida pelo usuário é aplicada ao arquivo já na
+// gravação da data, para que o nome planejado na prévia seja o nome salvo.
+// APK/desktop mantêm o comportamento anterior (nome derivado da origem).
+function copyOutputNameForWrite(output) {
+  return PLATFORM_ID === Platform.ANDROID_PWA ? (output?.name || null) : null;
+}
+
 async function saveCopyToDirectory(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
   const preserveLastModified = getPreserveLastModified();
@@ -3799,7 +3807,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
   if (destinationHandle?.kind === 'saf-tree') {
     const okPerm = await ensureWritablePermission(destinationHandle);
     if (!okPerm) throw new Error('Permissão de gravação na pasta SAF revogada ou negada.');
-    const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
+    const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified, outputName: copyOutputNameForWrite(output) });
     await recordZipSaveGpsCheckpoint(item, 'processed-after-date-write', result.file);
     onStage('save');
     const bridge = getSafBridge();
@@ -3844,7 +3852,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
 
   const okPerm = await ensureWritablePermission(destinationHandle);
   if (!okPerm) throw new Error('Permissão de gravação na pasta revogada ou negada.');
-  const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified });
+  const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified, outputName: copyOutputNameForWrite(output) });
   await recordZipSaveGpsCheckpoint(item, 'processed-after-date-write', result.file);
   onStage('save');
   const { directory, relativeFolder } = await outputDirectoryFor(output.folder);
@@ -3995,33 +4003,24 @@ async function saveCopyToDirectory(item, date, output, onStage) {
           return { savedAs: [relativeFolder, name].filter(Boolean).join('/'), confirmed: check.date };
         }
 
-        // O provedor continua ocultando o GPS. A cópia permanece na pasta
-        // escolhida e uma cópia adicional com os bytes exatos (mesmo nome,
-        // respeitando a máscara configurada) é enviada para Downloads.
+        // O payload enviado era byte a byte idêntico ao processado e a cópia
+        // permanece na pasta escolhida: o provedor apenas oculta o GPS na
+        // leitura via File System Access. Não há download duplicado.
         keepCreatedOnError = true;
         const folderCopyName = [relativeFolder, name].filter(Boolean).join('/');
-        const fallbackName = result.outputName || output.name;
-        try {
-          const downloaded = await downloadExactFile(result.file, fallbackName);
-          const fallbackRecord = createDiagnosticRecord({
-            at: new Date().toISOString(), itemId: item?.id || null, file: downloaded.savedAs,
-            stage: 'gps-preserving-download-fallback', severity: 'info',
-            status: 'exact-bytes-downloaded', target: 'blob-download',
-            keptDirectoryCopy: folderCopyName,
-            expectedSize: result.file.size, platform: PLATFORM_ID, module: 'save.write-trace'
-          });
-          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
-          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(fallbackRecord);
-          console.info('[PhotoKairos][GPS-PRESERVING-DOWNLOAD-FALLBACK]', fallbackRecord);
-          renderThumbDiagnosticPanel();
-          toast(`Cópia mantida em “${folderCopyName}” e cópia exata com GPS enviada para Downloads (${downloaded.savedAs}); o provedor Android pode ocultar o GPS ao ler a pasta escolhida.`, 'warning');
-          return {
-            savedAs: `${folderCopyName} + cópia exata em Downloads: ${downloaded.savedAs}`,
-            confirmed: result.date
-          };
-        } catch (fallbackError) {
-          throw new Error(`O provedor Android ocultou os dados GPS na cópia da pasta escolhida (arquivo mantido em “${folderCopyName}”) e o envio de segurança para Downloads falhou: ${fallbackError.message}`);
-        }
+        const providerNote = createDiagnosticRecord({
+          at: new Date().toISOString(), itemId: item?.id || null, file: folderCopyName,
+          stage: 'android-provider-gps-readback-hidden', severity: 'attention',
+          status: 'exact-bytes-written', target: 'file-system-access',
+          attempt: 'single-blob-write', keptDirectoryCopy: folderCopyName,
+          expectedSize: result.file.size, platform: PLATFORM_ID, module: 'save.write-trace'
+        });
+        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(providerNote);
+        console.warn('[PhotoKairos][ANDROID-PROVIDER-GPS-READBACK-HIDDEN]', providerNote);
+        renderThumbDiagnosticPanel();
+        toast(`Cópia gravada em “${folderCopyName}” com os bytes exatos (data e GPS); o provedor Android pode ocultar o GPS ao reler a pasta no PWA.`, 'warning');
+        return { savedAs: folderCopyName, confirmed: result.date };
       }
       preserveUnverifiedCopy = true;
       const firstReadNote = firstReadIntegrity.matches
@@ -4076,24 +4075,9 @@ async function writeSingleBlobToHandle(handle, file) {
   }
 }
 
-async function downloadExactFile(file, fileName) {
-  const url = URL.createObjectURL(file);
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    return { savedAs: a.download };
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 8000);
-  }
-}
-
 async function downloadCopy(item, date, output, onStage) {
   const sourceFile = await resolveReadableSourceFile(item);
-  const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified: getPreserveLastModified() });
+  const result = await writePhotoDate(sourceFile, date, onStage, { preserveLastModified: getPreserveLastModified(), outputName: copyOutputNameForWrite(output) });
   onStage('save');
   const url = URL.createObjectURL(result.file);
   const a = document.createElement('a');

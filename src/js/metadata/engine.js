@@ -324,7 +324,7 @@ export function verifyAllThreeExifFields(tags, stamp) {
   return dto.startsWith(stamp) && dtd.startsWith(stamp) && dt.startsWith(stamp);
 }
 
-export async function writePhotoDate(file, date, onStage = () => {}, { preserveLastModified = false } = {}) {
+export async function writePhotoDate(file, date, onStage = () => {}, { preserveLastModified = false, outputName = null } = {}) {
   if (!isSupportedImage(file)) {
     throw new Error(`Formato não suportado: ${file.name}`);
   }
@@ -336,7 +336,10 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
   const extension = extensionOf(file.name);
   const equivalentExtension = (extension === 'jpg' || extension === 'jpeg') && detectedFormat === 'jpg' || (extension === 'tif' || extension === 'tiff') && detectedFormat === 'tiff' || (extension === 'heic' || extension === 'heif') && (detectedFormat === 'heic' || detectedFormat === 'heif');
   const formatMismatch = detectedFormat && !equivalentExtension && extension !== detectedFormat;
-  const correctedOutputName = formatMismatch ? `${file.name.replace(/\.[^.]*$/, '')}.${detectedFormat}` : file.name;
+  const plannedOutputName = String(outputName || file.name);
+  const correctedOutputName = formatMismatch
+    ? `${plannedOutputName.replace(/\.[^.]*$/, '')}.${detectedFormat}`
+    : plannedOutputName;
   const stamp = toExifDate(date);
   const xmpStamp = `${stamp.slice(0, 10).replaceAll(':', '-')}T${stamp.slice(11)}`;
   const targetLastModified =
@@ -356,7 +359,7 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
         onStage('verify');
         const check = await readJpegDates(patched);
         if (verifyAllThreeExifFields(check.tags, stamp)) {
-          const modified = new File([patched], file.name, { type: mimeForFormat(actualFormat), lastModified: targetLastModified });
+          const modified = new File([patched], correctedOutputName, { type: mimeForFormat(actualFormat), lastModified: targetLastModified });
           return { file: modified, date: stamp, outputName: correctedOutputName, warnings: formatMismatch ? `O conteúdo foi identificado como ${actualFormat.toUpperCase()}; a cópia deve usar a extensão .${detectedFormat}.` : '' };
         }
         fastError = 'a verificação dos 3 campos EXIF (DateTimeOriginal, DateTimeDigitized, DateTime) falhou';
@@ -388,7 +391,7 @@ export async function writePhotoDate(file, date, onStage = () => {}, { preserveL
       throw new Error(result?.error || `Não foi possível gravar metadados em ${file.name}`);
     }
     const bytes = result.data instanceof Uint8Array ? result.data : new Uint8Array(result.data);
-    const modified = new File([bytes], file.name, {
+    const modified = new File([bytes], correctedOutputName, {
       type: mimeForFormat(actualFormat) || file.type || mimeFor(file.name),
       lastModified: targetLastModified
     });
