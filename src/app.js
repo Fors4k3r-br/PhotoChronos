@@ -3852,6 +3852,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
   let created = false;
   let writable = null;
   let preserveUnverifiedCopy = false;
+  let keepCreatedOnError = false;
   try {
     const handle = await directory.getFileHandle(name, { create: true });
     created = true;
@@ -3938,6 +3939,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
           stage: 'android-provider-gps-redaction', severity: 'attention',
           status: 'provider-gps-redaction', target: 'file-system-access',
           reason: redaction.reason, classification: 'android-provider-gps-redaction',
+          attempt: 'chunked-position-write',
           differingByteCount: redaction.differingByteCount,
           firstDifferingOffset: redaction.firstDifferingOffset,
           lastDifferingOffset: redaction.lastDifferingOffset,
@@ -3948,25 +3950,77 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(redactionRecord);
         console.warn('[PhotoKairos][ANDROID-PROVIDER-GPS-REDACTION]', redactionRecord);
         renderThumbDiagnosticPanel();
+
+        // Tenta reescrever o arquivo em bloco único antes de atribuir a
+        // divergência ao provedor: isso descarta a gravação fragmentada com
+        // `position` no Chrome Android.
+        let singleBlobVerified = false;
+        let singleBlobSaved = null;
         try {
-          await directory.removeEntry(name);
-          created = false;
-          warnAndroidMediaFolderDestination(relativeFolder);
-          const fallbackName = result.outputName || output.name;
+          await writeSingleBlobToHandle(handle, result.file);
+          singleBlobSaved = await readUpdatedFileFromTarget({ handle, file: result.file });
+          const retryIntegrity = await compareFileBytesDetailed(result.file, singleBlobSaved);
+          const retryProbe = await probeSavedFileReadback(result.file, singleBlobSaved);
+          singleBlobVerified = Boolean(retryIntegrity.matches && retryProbe.verified);
+          const retryRecord = createDiagnosticRecord({
+            at: new Date().toISOString(), itemId: item?.id || null, file: name,
+            stage: 'single-blob-write-retry', severity: 'info',
+            status: singleBlobVerified ? 'exact-readback' : 'provider-readback-redacted',
+            target: 'file-system-access', attempt: 'single-blob-write',
+            expectedSize: result.file.size, platform: PLATFORM_ID, module: 'save.write-trace'
+          });
+          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(retryRecord);
+          console.info('[PhotoKairos][SINGLE-BLOB-WRITE-RETRY]', retryRecord);
+          renderThumbDiagnosticPanel();
+        } catch (retryError) {
+          const retryRecord = createDiagnosticRecord({
+            at: new Date().toISOString(), itemId: item?.id || null, file: name,
+            stage: 'single-blob-write-retry', severity: 'attention',
+            status: 'retry-failed', target: 'file-system-access', attempt: 'single-blob-write',
+            reason: retryError?.message || 'retry-failed',
+            platform: PLATFORM_ID, module: 'save.write-trace'
+          });
+          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(retryRecord);
+          console.warn('[PhotoKairos][SINGLE-BLOB-WRITE-RETRY]', retryRecord);
+          renderThumbDiagnosticPanel();
+        }
+        if (singleBlobVerified) {
+          onStage('check');
+          const check = await readPhotoMetadata(singleBlobSaved);
+          if (!confirmsDate(check.date, date)) {
+            throw new Error('A cópia gravada em bloco único não passou na verificação da data.');
+          }
+          return { savedAs: [relativeFolder, name].filter(Boolean).join('/'), confirmed: check.date };
+        }
+
+        // O provedor continua ocultando o GPS. A cópia permanece na pasta
+        // escolhida e uma cópia adicional com os bytes exatos (mesmo nome,
+        // respeitando a máscara configurada) é enviada para Downloads.
+        keepCreatedOnError = true;
+        const folderCopyName = [relativeFolder, name].filter(Boolean).join('/');
+        const fallbackName = result.outputName || output.name;
+        try {
           const downloaded = await downloadExactFile(result.file, fallbackName);
           const fallbackRecord = createDiagnosticRecord({
             at: new Date().toISOString(), itemId: item?.id || null, file: downloaded.savedAs,
             stage: 'gps-preserving-download-fallback', severity: 'info',
             status: 'exact-bytes-downloaded', target: 'blob-download',
+            keptDirectoryCopy: folderCopyName,
             expectedSize: result.file.size, platform: PLATFORM_ID, module: 'save.write-trace'
           });
           window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
           window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(fallbackRecord);
           console.info('[PhotoKairos][GPS-PRESERVING-DOWNLOAD-FALLBACK]', fallbackRecord);
           renderThumbDiagnosticPanel();
-          return { savedAs: downloaded.savedAs, confirmed: result.date };
+          toast(`Cópia mantida em “${folderCopyName}” e cópia exata com GPS enviada para Downloads (${downloaded.savedAs}); o provedor Android pode ocultar o GPS ao ler a pasta escolhida.`, 'warning');
+          return {
+            savedAs: `${folderCopyName} + cópia exata em Downloads: ${downloaded.savedAs}`,
+            confirmed: result.date
+          };
         } catch (fallbackError) {
-          throw new Error(`O provedor Android removeu os dados GPS da cópia na pasta escolhida e o envio de segurança para Downloads falhou: ${fallbackError.message}`);
+          throw new Error(`O provedor Android ocultou os dados GPS na cópia da pasta escolhida (arquivo mantido em “${folderCopyName}”) e o envio de segurança para Downloads falhou: ${fallbackError.message}`);
         }
       }
       preserveUnverifiedCopy = true;
@@ -4000,13 +4054,24 @@ async function saveCopyToDirectory(item, date, output, onStage) {
       renderThumbDiagnosticPanel();
       throw new Error(`${err.message} O arquivo “${name}” foi PRESERVADO na pasta de destino apenas para investigação. Ele não foi validado e não deve ser usado como cópia final. Se possível, anexe esse arquivo original à conversa junto com o diagnóstico.`);
     }
-    if (created) {
+    if (created && !keepCreatedOnError) {
       try {
         await directory.removeEntry(name);
       } catch (cleanupErr) {
         throw new Error(`${err.message} Além disso, não foi possível remover a cópia incompleta (${name}): ${cleanupErr.message}`);
       }
     }
+    throw err;
+  }
+}
+
+async function writeSingleBlobToHandle(handle, file) {
+  const writable = await handle.createWritable({ keepExistingData: false });
+  try {
+    await writable.write({ type: 'write', position: 0, data: file });
+    await writable.close();
+  } catch (err) {
+    try { await writable.abort(); } catch {}
     throw err;
   }
 }
@@ -4050,6 +4115,9 @@ function getOrderedExportPairs({ silent = false } = {}) {
 }
 
 function getNamedExportPairs() {
+  // A máscara fornecida pelo usuário é aplicada a todas as origens, inclusive
+  // fotos extraídas de ZIP: o nome da entrada alimenta {original} e o caminho
+  // interno alimenta as subpastas quando folders = 'keep'.
   const pairs = getOrderedExportPairs();
   const settings = normalizeSettings(state.namingSettings);
   if (!destinationHandle) settings.folders = 'flat'; // Downloads do navegador não permitem criar subpastas.

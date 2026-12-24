@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.89';
-export const APP_BUILD = 89;
+export const APP_VERSION = '0.6.90';
+export const APP_BUILD = 90;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.90',
+    build: 90,
+    date: '2026-12-24',
+    changes: [
+      'No Android PWA, mantém a cópia na pasta escolhida mesmo quando o provedor oculta o GPS e envia adicionalmente uma cópia byte a byte exata para Downloads; antes de concluir isso, tenta reescrever o arquivo em bloco único para descartar a gravação fragmentada com position.',
+      'Preserva integralmente a máscara de nomeação definida pelo usuário nas fotos importadas de ZIP, inclusive na cópia de segurança enviada para Downloads, sem inserir separadores nem alterar tokens.',
+      'Registra separadamente a redação do provedor, a tentativa em bloco único e o download de segurança no diagnóstico, sem expor coordenadas, e adiciona teste automatizado da máscara personalizada em fotos extraídas de ZIP.',
+      'Mantém inalterados os fluxos nativos APK free/pro e desktop.'
+    ]
+  },
   {
     version: '0.6.89',
     build: 89,
