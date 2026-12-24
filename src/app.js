@@ -4019,7 +4019,6 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(providerNote);
         console.warn('[PhotoKairos][ANDROID-PROVIDER-GPS-READBACK-HIDDEN]', providerNote);
         renderThumbDiagnosticPanel();
-        toast(`Cópia gravada em “${folderCopyName}” com os bytes exatos (data e GPS); o provedor Android pode ocultar o GPS ao reler a pasta no PWA.`, 'warning');
         return { savedAs: folderCopyName, confirmed: result.date };
       }
       preserveUnverifiedCopy = true;
