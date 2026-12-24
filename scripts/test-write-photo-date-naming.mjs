@@ -7,9 +7,9 @@ const JPEG_BASE64 = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP/////////////////////////
 const baseJpeg = Buffer.from(JPEG_BASE64, 'base64');
 const enc = new TextEncoder();
 const tiff = new Uint8Array(256);
-const u16 = (o, v) => new DataView(tiff.buffer).setUint16(o, v, true);
-const u32 = (o, v) => new DataView(tiff.buffer).setUint32(o, v, true);
-tiff.set(enc.encode('II'), 0); u16(2, 42); u32(4, 8);
+const u16 = (b, o, v) => new DataView(b.buffer, b.byteOffset, b.byteLength).setUint16(o, v, true);
+const u32 = (b, o, v) => new DataView(b.buffer, b.byteOffset, b.byteLength).setUint32(o, v, true);
+tiff.set(enc.encode('II'), 0); u16(tiff, 2, 42); u32(tiff, 4, 8);
 const stamp = '2026:12:06 17:12:04';
 const dates = [];
 let cursor = 8;
