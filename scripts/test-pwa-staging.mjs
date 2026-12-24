@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { stageGalleryFile, readStagedGalleryFile, removeStagedGalleryFile } from '../src/js/galleryStore.js';
+import { stageGalleryFile, readStagedGalleryFile, removeStagedGalleryFile, invalidateStagedGalleryOperations } from '../src/js/galleryStore.js';
 
 const files = new Map();
 const operationOrder = [];
@@ -135,3 +135,37 @@ assert.ok(nextSelectionRef.previewBlob instanceof Blob);
 await removeStagedGalleryFile(nextSelectionRef);
 
 console.log('OK: staging OPFS/IDB, captura imediata por seleção, fila serial para demais origens, validação byte a byte, fallback e limpeza.');
+
+
+// Uma captura antiga pendente não deve bloquear a importação de ZIP, e a
+// invalidação de sessão deve impedir que a captura antiga grave no cache.
+let releaseOldRead;
+const oldBytes = Uint8Array.from([0xff, 0xd8, 0x31, 0x32, 0xff, 0xd9]);
+const oldFile = new File([oldBytes], 'sessao-anterior.jpg', { type: 'image/jpeg' });
+oldFile.arrayBuffer = () => new Promise(resolve => { releaseOldRead = () => resolve(oldBytes.buffer.slice(0)); });
+const oldStage = stageGalleryFile('old-session-pending', oldFile, undefined, {
+  captureBeforeStorage: true, sessionGuard: true
+});
+await Promise.resolve();
+assert.equal(typeof releaseOldRead, 'function', 'a leitura antiga deve estar pendente na fila global');
+const zipBytes = Uint8Array.from([0xff, 0xd8, 0x41, 0x42, 0xff, 0xd9]);
+const zipFile = new File([zipBytes], 'zip-session.jpg', { type: 'image/jpeg' });
+const zipStage = await stageGalleryFile('zip-bypasses-old-queue', zipFile, undefined, {
+  captureBeforeStorage: true, bypassCaptureQueue: true, sessionGuard: true
+});
+assert.equal(zipStage.backend, 'opfs', 'a importação ZIP deve completar sem aguardar a captura antiga');
+invalidateStagedGalleryOperations();
+releaseOldRead();
+await assert.rejects(oldStage, error => error?.name === 'AbortError', 'a captura da sessão anterior deve ser invalidada');
+assert.equal(files.has('old-session-pending'), false, 'a captura antiga não pode deixar arquivo no OPFS após Nova sessão');
+await removeStagedGalleryFile(zipStage);
+
+// Depois da invalidação, a fila global deve aceitar imediatamente uma nova captura.
+const nextBytes = Uint8Array.from([0xff, 0xd8, 0x51, 0x52, 0xff, 0xd9]);
+const nextFile = new File([nextBytes], 'sessao-nova.jpg', { type: 'image/jpeg' });
+const nextStage = await stageGalleryFile('new-session-file', nextFile, undefined, {
+  captureBeforeStorage: true, sessionGuard: true
+});
+assert.equal(nextStage.backend, 'opfs');
+await removeStagedGalleryFile(nextStage);
+console.log('OK: ZIP não aguarda fila antiga; Nova sessão invalida staging pendente e permite nova captura sem contaminação.');

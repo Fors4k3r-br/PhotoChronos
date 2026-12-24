@@ -44,7 +44,8 @@ import {
   stageGalleryFile,
   readStagedGalleryFile,
   removeStagedGalleryFile,
-  clearAllStagedGalleryFiles
+  clearAllStagedGalleryFiles,
+  invalidateStagedGalleryOperations
 } from './js/galleryStore.js';
 import {
   pad, plural, formatDate, formatExifDate, formatDuration, friendlyError, toCsv, timestampForFile,
@@ -67,6 +68,7 @@ const PLATFORM_ID = detectPhotoKairosPlatform({ windowObject: window, userAgent:
 const PLATFORM_POLICY = getPlatformPolicy(PLATFORM_ID);
 const isAndroid = PLATFORM_POLICY.isAndroid;
 const isNativeAndroid = PLATFORM_POLICY.isNativeAndroid;
+let importSessionGeneration = 0;
 if (isNativeAndroid) document.documentElement.classList.add('capacitor-android');
 
 function isSupportedImageFile(file) {
@@ -2284,6 +2286,8 @@ async function retrySingleGalleryCopy(itemId) {
 }
 
 async function addFiles(entries, handlesByKey = new Map(), { source = 'files', mediaLocationPermissionChecked = false, browserReturnWaitMs = null } = {}) {
+  const sessionGeneration = importSessionGeneration;
+  const isStaleSession = () => sessionGeneration !== importSessionGeneration;
   if (state.loading) {
     toast('Aguarde o carregamento atual terminar.', 'warning');
     return;
@@ -2362,7 +2366,8 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           captureBeforeStorage: PLATFORM_POLICY.captureBeforeStorage,
           // A galeria PWA usa captureChain local: não deve aguardar a fila
           // global, que pode pertencer a uma seleção anterior já concluída.
-          bypassCaptureQueue: isPwaGalleryImport,
+          bypassCaptureQueue: isPwaGalleryImport || (PLATFORM_ID === Platform.ANDROID_PWA && source === 'zip'),
+          sessionGuard: PLATFORM_ID === Platform.ANDROID_PWA,
           onPreviewBlob: blob => {
             item.previewBlob = blob;
             resolvePreviewBlob(blob);
@@ -2394,6 +2399,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       });
     }
     await requestAndroidGpsPermission();
+    if (isStaleSession()) return;
     if (source === 'gallery' && candidateItems[0]) {
       recordThumbDiagnostic(candidateItems[0], 'gps-permission-wait-complete', {
         durationMs: Math.round((performance.now() - permissionWaitStarted) * 10) / 10,
@@ -2405,6 +2411,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
   loadCancelRequested = false;
   state.loading = true;
   await setKeepScreenOn(true);
+  if (isStaleSession()) { await setKeepScreenOn(false); return; }
   if (cancelLoadBtn) {
     cancelLoadBtn.hidden = false;
     cancelLoadBtn.disabled = false;
@@ -2437,11 +2444,19 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             i < 3 ? (stage, details) => recordThumbDiagnostic(item, stage, details) : undefined
           );
           item.stagedRef = await stagingPromise;
+          if (isStaleSession()) {
+            if (item.stagedRef) await removeStagedGalleryFile(item.stagedRef).catch(() => {});
+            return;
+          }
           if (item.stagedRef?.previewBlob) item.previewBlob = item.stagedRef.previewBlob;
           if (item.requiresStaging) {
             item.stagedFile = await readStagedGalleryFile(item.stagedRef, {
               name: item.file.name, type: item.file.type, lastModified: item.file.lastModified, size: item.file.size
             });
+            if (isStaleSession()) {
+              if (item.stagedRef) await removeStagedGalleryFile(item.stagedRef).catch(() => {});
+              return;
+            }
             if (!item.stagedFile || item.stagedFile.size !== item.file.size) throw new Error('A cópia temporária não passou na validação de leitura.');
           }
           item.copyFailed = false;
@@ -2479,6 +2494,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
             }
           }
         }
+        if (isStaleSession()) return;
         if (loadCancelRequested) {
           if (item.stagedRef) {
             await removeStagedGalleryFile(item.stagedRef).catch(() => {});
@@ -2509,6 +2525,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
     const spanFraction = 1 - baseFraction;
 
     for (let n = 0; n < addedItems.length; n++) {
+      if (isStaleSession()) return;
       if (loadCancelRequested) {
         wasCancelled = true;
         break;
@@ -2606,6 +2623,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
           }
         }
         const meta = await readPhotoMetadata(readableFile);
+        if (isStaleSession()) return;
         if (meta.date) {
           item.metadataDate = meta.date;
           item.dateFromName = false;
@@ -2671,6 +2689,7 @@ async function addFiles(entries, handlesByKey = new Map(), { source = 'files', m
       }
     }
   } finally {
+    if (isStaleSession()) return;
     state.loading = false;
     loadCancelRequested = false;
     if (cancelLoadBtn) {
@@ -4762,6 +4781,10 @@ async function downloadReport() {
 }
 
 async function resetSession() {
+  if (PLATFORM_ID === Platform.ANDROID_PWA) importSessionGeneration += 1;
+  // Invalida operações de staging antigas antes de limpar OPFS/IndexedDB.
+  // O escopo é somente Android PWA; APK e desktop mantêm o fluxo anterior.
+  if (PLATFORM_ID === Platform.ANDROID_PWA) invalidateStagedGalleryOperations();
   loadCancelRequested = false;
   exportCancelRequested = false;
   if (cancelLoadBtn) {

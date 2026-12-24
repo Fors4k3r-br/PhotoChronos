@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.91';
-export const APP_BUILD = 91;
+export const APP_VERSION = '0.6.92';
+export const APP_BUILD = 92;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.92',
+    build: 92,
+    date: '2026-12-24',
+    changes: [
+      'No Android PWA, a importação de fotos extraídas de ZIP não aguarda mais a fila global de captura usada por outras origens.',
+      'Nova sessão invalida filas e operações temporárias antigas; gravações atrasadas não podem reaparecer no OPFS/IndexedDB nem continuar alterando o estado da sessão seguinte.',
+      'Adiciona proteção de geração de sessão ao staging do Android PWA, mantendo inalterados os fluxos APK Free/Pro e desktop.'
+    ]
+  },
   {
     version: '0.6.91',
     build: 91,

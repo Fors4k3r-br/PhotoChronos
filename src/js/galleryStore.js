@@ -4,6 +4,21 @@ const IDB_STORE = 'files';
 
 let idbPromise = null;
 let pwaCaptureQueue = null;
+let stagingGeneration = 0;
+
+function assertStagingGeneration(generation, enabled) {
+  if (enabled && generation !== stagingGeneration) {
+    const error = new Error('Operação de cópia temporária cancelada porque uma nova sessão foi iniciada.');
+    error.name = 'AbortError';
+    throw error;
+  }
+}
+
+// Invalida leituras enfileiradas e gravações temporárias de sessões anteriores.
+export function invalidateStagedGalleryOperations() {
+  stagingGeneration += 1;
+  pwaCaptureQueue = null;
+}
 
 // A primeira leitura começa no próprio tick do change; as seguintes entram
 // em fila e só começam depois que os bytes anteriores estiverem em memória.
@@ -145,6 +160,9 @@ async function readFileBytes(file, onDiagnostic) {
 
 export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
   const totalStarted = performance.now();
+  const guardedGeneration = stagingGeneration;
+  const sessionGuard = options.sessionGuard === true;
+  const assertCurrent = () => assertStagingGeneration(guardedGeneration, sessionGuard);
   // No PWA, captura os bytes antes de qualquer espera por OPFS/permissões.
   // O APK mantém o comportamento anterior, pois não ativa captureBeforeStorage.
   let bytes = null;
@@ -165,6 +183,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
     bytes = await (options.bypassCaptureQueue === true
       ? readFileBytes(file, reportCapture)
       : captureFileBytesQueued(file, reportCapture));
+    assertCurrent();
     if (bytes.byteLength !== file.size) {
       const error = new Error(`Leitura inicial incompleta (${bytes.byteLength} de ${file.size} bytes).`);
       error.name = 'NotReadableError';
@@ -189,6 +208,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
   });
   const dirStarted = performance.now();
   const dir = await getOpfsDir();
+  assertCurrent();
   emitDiagnostic(onDiagnostic, 'opfs-directory', {
     available: Boolean(dir), durationMs: elapsed(dirStarted)
   });
@@ -204,12 +224,14 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
         await writable.write(bytes || file);
         emitDiagnostic(onDiagnostic, bytes ? 'opfs-captured-bytes-write-complete' : 'opfs-file-write-complete', { durationMs: elapsed(directStarted) });
         await writable.close();
+        assertCurrent();
       } catch (error) {
         await writable.abort().catch(() => {});
         throw error;
       }
       const verifyStarted = performance.now();
       const stored = await handle.getFile();
+      assertCurrent();
       emitDiagnostic(onDiagnostic, 'opfs-file-verify', {
         durationMs: elapsed(verifyStarted), storedSize: stored.size,
         expectedSize: file.size, sizeMatches: stored.size === file.size
@@ -220,6 +242,10 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'opfs', writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', byteForByteMatch: Boolean(bytes), totalDurationMs: elapsed(totalStarted) });
       return { backend: 'opfs', key: id, writeMode: bytes ? 'immediate-captured-bytes' : 'file-stream', previewBlob, stagedBackend };
     } catch (error) {
+      if (sessionGuard && guardedGeneration !== stagingGeneration) {
+        try { await dir.removeEntry(id); } catch {}
+        throw error;
+      }
       opfsError = error;
       emitDiagnostic(onDiagnostic, 'opfs-file-write-failure', {
         durationMs: elapsed(directStarted), errorName: error?.name || null,
@@ -233,6 +259,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
     // uma segunda leitura do content:// apenas porque a gravação OPFS falhou.
     try {
       if (!bytes) bytes = await readFileBytes(file, onDiagnostic);
+      assertCurrent();
       const byteWriteStarted = performance.now();
       emitDiagnostic(onDiagnostic, 'opfs-bytes-write-start', { bytesToWrite: bytes.byteLength });
       const handle = await dir.getFileHandle(id, { create: true });
@@ -240,6 +267,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       try {
         await writable.write(bytes);
         await writable.close();
+        assertCurrent();
       } catch (error) {
         await writable.abort().catch(() => {});
         throw error;
@@ -247,6 +275,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       emitDiagnostic(onDiagnostic, 'opfs-bytes-write-complete', { durationMs: elapsed(byteWriteStarted) });
       const verifyStarted = performance.now();
       const stored = await handle.getFile();
+      assertCurrent();
       emitDiagnostic(onDiagnostic, 'opfs-bytes-verify', {
         durationMs: elapsed(verifyStarted), storedSize: stored.size,
         expectedSize: file.size, sizeMatches: stored.size === file.size
@@ -260,6 +289,10 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
         fallbackReason: opfsError?.name || 'OPFS file-stream failed', previewBlob, stagedBackend
       };
     } catch (bufferWriteError) {
+      if (sessionGuard && guardedGeneration !== stagingGeneration) {
+        try { await dir.removeEntry(id); } catch {}
+        throw bufferWriteError;
+      }
       emitDiagnostic(onDiagnostic, 'opfs-bytes-write-failure', {
         errorName: bufferWriteError?.name || null,
         errorMessage: bufferWriteError?.message || String(bufferWriteError),
@@ -273,6 +306,7 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
   // IndexedDB é usado somente se a leitura dos bytes tiver sido possível.
   try {
     if (!bytes) bytes = await readFileBytes(file, onDiagnostic);
+    assertCurrent();
     const blob = new Blob([bytes], { type: file.type || 'application/octet-stream' });
     emitDiagnostic(onDiagnostic, 'idb-write-start', { blobSize: blob.size });
     const dbStarted = performance.now();
@@ -284,8 +318,10 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error('Gravação temporária cancelada.'));
     });
+    assertCurrent();
     emitDiagnostic(onDiagnostic, 'idb-write-complete', { durationMs: elapsed(dbStarted), blobSize: blob.size });
     if (blob.size !== file.size) throw new Error(`Cópia temporária incompleta (${blob.size} de ${file.size} bytes).`);
+    assertCurrent();
     const confirmedRecord = await new Promise((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const req = tx.objectStore(IDB_STORE).get(id);
@@ -300,6 +336,18 @@ export async function stageGalleryFile(id, file, onDiagnostic, options = {}) {
     emitDiagnostic(onDiagnostic, 'staging-complete', { backend: 'idb', writeMode: 'array-buffer-fallback', byteForByteMatch: true, totalDurationMs: elapsed(totalStarted) });
     return { backend: 'idb', key: id, writeMode: 'array-buffer-fallback', fallbackReason: opfsError?.name || null, previewBlob, stagedBackend };
   } catch (error) {
+    if (sessionGuard && guardedGeneration !== stagingGeneration) {
+      try {
+        const db = await openFallbackDb();
+        await new Promise(resolve => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).delete(id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        });
+      } catch {}
+      if (dir) { try { await dir.removeEntry(id); } catch {} }
+    }
     emitDiagnostic(onDiagnostic, 'staging-terminal-failure', {
       totalDurationMs: elapsed(totalStarted), errorName: error?.name || null,
       errorMessage: error?.message || String(error), bytesAvailable: bytes?.byteLength ?? null,
