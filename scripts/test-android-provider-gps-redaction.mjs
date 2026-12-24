@@ -46,8 +46,13 @@ const traces = { expectedHash, payloadHash: expectedHash, originalReadHash: awai
 const detected = await detectProviderGpsRedaction(expected, redacted, traces);
 assert.equal(detected.detected, true, JSON.stringify(detected));
 assert.equal(detected.reason, 'android-provider-gps-redaction');
+const differingOffsets = [];
+for (let i = 0; i < sourceBytes.length; i++) {
+  if (sourceBytes[i] !== redactedBytes[i]) differingOffsets.push(i);
+}
+assert.equal(detected.firstDifferingOffset, differingOffsets[0]);
 assert.equal(detected.firstDifferingOffset, expectedGps.latRefByteOffset);
-assert.equal(detected.lastDifferingOffset, tiffBase + 110 + 23);
+assert.equal(detected.lastDifferingOffset, differingOffsets[differingOffsets.length - 1]);
 
 // Divergência fora do GPS não é classificada como redação de localização.
 const corruptedBytes = Buffer.from(redactedBytes);
