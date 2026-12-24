@@ -4781,10 +4781,30 @@ async function downloadReport() {
 }
 
 async function resetSession() {
-  if (PLATFORM_ID === Platform.ANDROID_PWA) importSessionGeneration += 1;
-  // Invalida operações de staging antigas antes de limpar OPFS/IndexedDB.
-  // O escopo é somente Android PWA; APK e desktop mantêm o fluxo anterior.
-  if (PLATFORM_ID === Platform.ANDROID_PWA) invalidateStagedGalleryOperations();
+  if (PLATFORM_ID === Platform.ANDROID_PWA) {
+    // O refresh real recria o contexto JS (módulos, filas e estado em memória),
+    // reproduzindo o comportamento de atualizar a página sem afetar APK/desktop.
+    importSessionGeneration += 1;
+    invalidateStagedGalleryOperations();
+    loadCancelRequested = true;
+    exportCancelRequested = true;
+    if (cancelLoadBtn) {
+      cancelLoadBtn.hidden = true;
+      cancelLoadBtn.disabled = false;
+    }
+    if (cancelSaveBtn) {
+      cancelSaveBtn.hidden = true;
+      cancelSaveBtn.disabled = false;
+    }
+    try { await setKeepScreenOn(false); } catch (err) {
+      console.warn('Não foi possível liberar a tela antes de reiniciar a sessão:', err);
+    }
+    try { await clearAllStagedGalleryFiles(); } catch (err) {
+      console.warn('Não foi possível limpar todo o staging antes do refresh:', err);
+    }
+    window.location.reload();
+    return;
+  }
   loadCancelRequested = false;
   exportCancelRequested = false;
   if (cancelLoadBtn) {

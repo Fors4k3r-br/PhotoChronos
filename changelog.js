@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.92';
-export const APP_BUILD = 92;
+export const APP_VERSION = '0.6.93';
+export const APP_BUILD = 93;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.93',
+    build: 93,
+    date: '2026-12-24',
+    changes: [
+      'No Android PWA, o botão Nova sessão invalida operações antigas, limpa o staging temporário e recarrega a página para reinicializar o contexto JavaScript.',
+      'APK Free/Pro e Desktop PWA mantêm o fluxo anterior de Nova sessão, sem recarga.'
+    ]
+  },
   {
     version: '0.6.92',
     build: 92,
