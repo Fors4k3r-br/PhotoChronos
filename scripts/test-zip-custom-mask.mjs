@@ -32,8 +32,8 @@ const entries = extracted.map(({ file, relativePath }) => ({
 }));
 const planned = planNames(entries, settings);
 assert.deepEqual(planned.map(item => item.folder), ['Viagem', 'Viagem']);
-assert.equal(planned[0].name, '10304520261206_171204122420260206001.jpg');
-assert.equal(planned[1].name, '10304520261206_171210122420260206002.jpg');
+assert.equal(planned[0].name, '10304520261206_171204122420261206001.jpg');
+assert.equal(planned[1].name, '10304520261206_171210122420261206002.jpg');
 
 // Sem data anterior conhecida, {antes} vira "semdata"; a máscara segue intacta.
 assert.equal(planNames([{ ...entries[0], previous: null }], settings)[0].name, '10304520261206_1712041224semdata001.jpg');
@@ -41,14 +41,14 @@ assert.equal(planNames([{ ...entries[0], previous: null }], settings)[0].name, '
 // Pastas e extensões obedecem às configurações sem tocar na máscara.
 const flat = planNames(entries, { ...settings, folders: 'flat', extCase: 'upper' });
 assert.equal(flat[0].folder, '');
-assert.equal(flat[0].name, '10304520261206_171204122420260206001.JPG');
+assert.equal(flat[0].name, '10304520261206_171204122420261206001.JPG');
 const byDate = planNames(entries, { ...settings, folders: 'bydate' });
 assert.equal(byDate[0].folder, '2026/12');
 
 // Conflito de nomes recebe sufixo numérico, preservando o padrão do usuário.
 const conflict = planNames([entries[0], entries[0]], settings);
-assert.equal(conflict[0].name, '10304520261206_171204122420260206001.jpg');
-assert.equal(conflict[1].name, '10304520261206_171204122420260206001_2.jpg');
+assert.equal(conflict[0].name, '10304520261206_171204122420261206001.jpg');
+assert.equal(conflict[1].name, '10304520261206_171204122420261206001_2.jpg');
 
 // Máscara com separadores também é respeitada literalmente.
 const separated = normalizeSettings({ pattern: '{hora}_{original}_{data}_{antes}_{n}', seqStart: 1 });
