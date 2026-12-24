@@ -1,6 +1,12 @@
 /** Instrumentação de integridade da gravação FSA, sem registrar coordenadas GPS. */
 import { readJpegGps } from './jpegExif.js';
 
+
+/** Só o Android PWA pode tratar a redação GPS de leitura como limitação, nunca APK ou desktop. */
+export function shouldAcceptAndroidPwaReadbackLimitation(platform, redactionDetected) {
+  return platform === 'android-pwa' && redactionDetected === true;
+}
+
 export async function sha256Hex(value) {
   if (!globalThis.crypto?.subtle) return null;
   const bytes = value instanceof Blob
@@ -66,7 +72,8 @@ export async function detectProviderGpsRedaction(expectedFile, actualFile, {
   if (!expectedHash || !payloadHash || expectedHash !== payloadHash) {
     return { ...base, reason: 'payload-divergence' };
   }
-  if (!originalReadHash || !reopenedReadHash || originalReadHash !== reopenedReadHash || originalReadHash === expectedHash) {
+  if (!reopenedReadHash || reopenedReadHash === expectedHash ||
+      (originalReadHash && originalReadHash !== reopenedReadHash)) {
     return { ...base, reason: 'readback-not-consistent' };
   }
   const expected = new Uint8Array(await expectedFile.arrayBuffer());

@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.90';
-export const APP_BUILD = 90;
+export const APP_VERSION = '0.6.91';
+export const APP_BUILD = 91;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.91',
+    build: 91,
+    date: '2026-12-24',
+    changes: [
+      'No Android PWA, valida o hash do JPEG processado e dos bytes enviados antes de fechar a gravação; a leitura posterior do destino passa a ser diagnóstica quando o provedor retorna a assinatura conhecida de GPS ocultado.',
+      'A divergência de leitura compatível com redação GPS é registrada como atenção, sem reprovar a cópia nem repetir a gravação; falhas genéricas de integridade continuam bloqueando a aprovação.',
+      'Se a leitura do destino não estiver disponível no Android PWA, registra a limitação separadamente após a gravação concluída; APK Free/Pro e desktop mantêm a validação anterior.',
+      'Amplia a instrumentação SHA-256 para JPEGs gravados pelo Android PWA e adiciona testes que garantem que a exceção não se aplica ao APK nem ao desktop.'
+    ]
+  },
   {
     version: '0.6.90',
     build: 90,

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { detectProviderGpsRedaction, sha256Hex } from '../src/js/metadata/saveWriteTrace.js';
+import { detectProviderGpsRedaction, sha256Hex, shouldAcceptAndroidPwaReadbackLimitation } from '../src/js/metadata/saveWriteTrace.js';
 import { readJpegGps } from '../src/js/metadata/jpegExif.js';
 
 // Fixture autocontida com GPS válido (S/W) e duas tags de referência inline.
@@ -63,4 +63,11 @@ assert.equal((await detectProviderGpsRedaction(expected, redacted, { ...traces, 
 // Leituras divergentes entre si não são redação consistente do provedor.
 assert.equal((await detectProviderGpsRedaction(expected, redacted, { ...traces, reopenedReadHash: expectedHash })).detected, false);
 
-console.log('OK: detecta redação de GPS pelo provedor Android e rejeita corrupção genérica ou divergência de payload.');
+assert.equal(shouldAcceptAndroidPwaReadbackLimitation('android-pwa', true), true);
+assert.equal(shouldAcceptAndroidPwaReadbackLimitation('android-apk', true), false);
+assert.equal(shouldAcceptAndroidPwaReadbackLimitation('desktop-pwa', true), false);
+assert.equal(shouldAcceptAndroidPwaReadbackLimitation('android-pwa', false), false);
+assert.equal((await detectProviderGpsRedaction(expected, redacted, { ...traces, originalReadHash: null })).detected, true);
+console.log('OK: detecta redação de GPS, aceita leitura limitada apenas no Android PWA e rejeita corrupção genérica/payload divergente.');
+
+

@@ -31,7 +31,7 @@ import {
 import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { readJpegGps } from './js/metadata/jpegExif.js';
 import { probeSavedFileReadback } from './js/metadata/gpsReadbackProbe.js';
-import { sha256Hex, classifySaveWriteTrace, readGpsReferenceBytes, detectProviderGpsRedaction } from './js/metadata/saveWriteTrace.js';
+import { sha256Hex, classifySaveWriteTrace, readGpsReferenceBytes, detectProviderGpsRedaction, shouldAcceptAndroidPwaReadbackLimitation } from './js/metadata/saveWriteTrace.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
@@ -714,7 +714,11 @@ const THUMB_DIAG_LABELS = {
   'staged-fallback-failure': 'Falha na recuperação da cópia temporária',
   'android-provider-gps-redaction': 'GPS ocultado pelo provedor Android',
   'single-blob-write-retry': 'Nova gravação em bloco único',
-  'android-provider-gps-readback-hidden': 'GPS ocultado na leitura; bytes exatos gravados'
+  'android-provider-gps-readback-hidden': 'GPS ocultado na leitura; bytes exatos gravados',
+  'android-provider-gps-readback-limited': 'Leitura limitada pelo provedor Android; gravação concluída',
+  'android-pwa-readback-unavailable': 'Leitura do destino indisponível no Android PWA',
+  'save-integrity-readback-limited': 'Integridade do envio validada; leitura do destino limitada',
+  'save-integrity-readback-unavailable': 'Integridade do envio validada; leitura do destino indisponível'
 };
 
 function renderThumbDiagnosticPanel() {
@@ -3864,12 +3868,12 @@ async function saveCopyToDirectory(item, date, output, onStage) {
   try {
     const handle = await directory.getFileHandle(name, { create: true });
     created = true;
-    const traceWrite = PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item);
+    const traceWrite = PLATFORM_ID === Platform.ANDROID_PWA && isJpeg(item);
     const expectedHash = traceWrite ? await sha256Hex(result.file) : null;
     const gpsBeforeWrite = traceWrite ? await getGpsReferenceSnapshot(result.file) : null;
     const payloadChunks = traceWrite ? [] : null;
     writable = await handle.createWritable({ keepExistingData: false });
-    // Grava cada bloco em uma posição explícita. No Android PWA + ZIP/JPEG,
+    // Grava cada bloco em uma posição explícita. No Android PWA/JPEG,
     // conserva exatamente os arrays enviados ao writer para calcular seu hash.
     const writeChunkSize = 4 * 1024 * 1024;
     for (let offset = 0; offset < result.file.size; offset += writeChunkSize) {
@@ -3888,30 +3892,82 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         ? readGpsReferenceBytes(payloadBytes, { latRefByteOffset: gpsBeforeWrite.latitudeReferenceByteOffset, lonRefByteOffset: gpsBeforeWrite.longitudeReferenceByteOffset })
         : gpsBeforeWrite;
     }
+    // No Android PWA, a aprovação da gravação exige que o payload completo
+    // entregue ao WritableFileStream seja idêntico ao arquivo processado.
+    // A checagem ocorre antes de close(); divergência aborta a gravação.
+    if (traceWrite && (!expectedHash || !payloadHash || expectedHash !== payloadHash)) {
+      throw new Error('Os bytes preparados para gravação não correspondem ao JPEG processado (SHA-256 indisponível ou divergente).');
+    }
     await writable.close();
     writable = null;
     onStage('check');
 
     // Etapa 1: leitura pelo handle original. É apenas uma observação; não
     // aprova nem reprova a gravação isoladamente.
-    const firstRead = await readUpdatedFileFromTarget({ handle, file: result.file });
-    const firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
+    let firstRead = null;
+    let firstReadIntegrity = { matches: false, reason: 'readback-unavailable' };
     let originalReadHash = null;
     let gpsOriginalRead = null;
-    if (traceWrite) {
-      originalReadHash = await sha256Hex(firstRead);
-      gpsOriginalRead = await getGpsReferenceSnapshot(firstRead);
-      const firstProbe = await probeSavedFileReadback(result.file, firstRead);
-      recordGpsReadbackProbe(item, name, firstProbe, 'file-system-access-original-handle');
+    try {
+      firstRead = await readUpdatedFileFromTarget({ handle, file: result.file });
+      firstReadIntegrity = await compareFileBytesDetailed(result.file, firstRead);
+      if (traceWrite) {
+        originalReadHash = await sha256Hex(firstRead);
+        gpsOriginalRead = await getGpsReferenceSnapshot(firstRead);
+        const firstProbe = await probeSavedFileReadback(result.file, firstRead);
+        recordGpsReadbackProbe(item, name, firstProbe, 'file-system-access-original-handle');
+      }
+    } catch (readError) {
+      if (!traceWrite) throw readError;
+      const readRecord = createDiagnosticRecord({
+        at: new Date().toISOString(), itemId: item?.id || null, file: name,
+        stage: 'android-pwa-readback-unavailable', severity: 'attention',
+        status: 'write-completed-readback-unavailable', target: 'file-system-access-original-handle',
+        reason: readError?.name || 'readback-failed', writeCompleted: true,
+        expectedSize: result.file.size, expectedSha256: expectedHash,
+        writePayloadSha256: payloadHash, platform: PLATFORM_ID, module: 'save.write-trace'
+      });
+      window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+      window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(readRecord);
+      renderThumbDiagnosticPanel();
     }
 
     // Etapa 2: obter um novo handle e testar três APIs independentes de leitura
     // do Blob (arrayBuffer, stream e slices). Só uma leitura integral e exata
     // pode confirmar a cópia; referências GPS zeradas nunca são aceitas como êxito.
-    const reopenedHandle = await directory.getFileHandle(name, { create: false });
-    const saved = await readUpdatedFileFromTarget({ handle: reopenedHandle, file: result.file });
-    await recordZipSaveGpsCheckpoint(item, 'saved-file-readback', saved);
-    let integrity = await compareFileBytesDetailed(result.file, saved);
+    let reopenedHandle = null;
+    let saved = null;
+    let integrity = null;
+    try {
+      reopenedHandle = await directory.getFileHandle(name, { create: false });
+      saved = await readUpdatedFileFromTarget({ handle: reopenedHandle, file: result.file });
+      await recordZipSaveGpsCheckpoint(item, 'saved-file-readback', saved);
+      integrity = await compareFileBytesDetailed(result.file, saved);
+    } catch (readError) {
+      if (!traceWrite) throw readError;
+      const unavailableIntegrity = {
+        matches: false, expectedSize: result.file.size, actualSize: null,
+        firstMismatchOffset: null, reason: 'readback-unavailable'
+      };
+      recordSaveIntegrityDiagnostic(item, result.file, null, unavailableIntegrity,
+        'file-system-access-reopened-handle', 'readback-diagnostic-only', {
+          stage: 'save-integrity-readback-unavailable', severity: 'attention',
+          status: 'write-payload-verified-readback-unavailable'
+        });
+      const readRecord = createDiagnosticRecord({
+        at: new Date().toISOString(), itemId: item?.id || null, file: name,
+        stage: 'android-pwa-readback-unavailable', severity: 'attention',
+        status: 'write-completed-readback-unavailable', target: 'file-system-access-reopened-handle',
+        reason: readError?.name || 'readback-failed', writeCompleted: true,
+        expectedSize: result.file.size, expectedSha256: expectedHash,
+        writePayloadSha256: payloadHash, platform: PLATFORM_ID, module: 'save.write-trace'
+      });
+      window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+      window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(readRecord);
+      renderThumbDiagnosticPanel();
+      keepCreatedOnError = true;
+      return { savedAs: [relativeFolder, name].filter(Boolean).join('/'), confirmed: result.date };
+    }
     let readbackProbe = null;
     let reopenedReadHash = null;
     let gpsReopenedRead = null;
@@ -3925,7 +3981,7 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         gpsBeforeWrite, gpsPayload, gpsOriginalRead, gpsReopenedRead
       });
     }
-    if (PLATFORM_ID === Platform.ANDROID_PWA && item?.source === 'zip' && isJpeg(item)) {
+    if (traceWrite) {
       readbackProbe = await probeSavedFileReadback(result.file, saved);
       recordGpsReadbackProbe(item, name, readbackProbe, 'file-system-access-reopened-handle');
       if (readbackProbe.verified) {
@@ -3935,13 +3991,25 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         integrity = { ...integrity, matches: false, reason: 'independent-readback-inconclusive' };
       }
     }
-    recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,
-      'file-system-access-reopened-handle', 'independent-arraybuffer-stream-sliced-readback');
+    let redaction = null;
+    if (!integrity.matches && traceWrite) {
+      redaction = await detectProviderGpsRedaction(result.file, saved, {
+        expectedHash, payloadHash, originalReadHash, reopenedReadHash
+      });
+    }
+    if (shouldAcceptAndroidPwaReadbackLimitation(PLATFORM_ID, redaction?.detected)) {
+      recordSaveIntegrityDiagnostic(item, result.file, saved, {
+        ...integrity, reason: 'android-provider-gps-readback-limited'
+      }, 'file-system-access-reopened-handle', 'readback-diagnostic-only', {
+        stage: 'save-integrity-readback-limited', severity: 'attention',
+        status: 'write-payload-verified-readback-limited'
+      });
+    } else {
+      recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,
+        'file-system-access-reopened-handle', 'independent-arraybuffer-stream-sliced-readback');
+    }
     if (!integrity.matches) {
-      const redaction = traceWrite
-        ? await detectProviderGpsRedaction(result.file, saved, { expectedHash, payloadHash, originalReadHash, reopenedReadHash })
-        : null;
-      if (redaction?.detected) {
+      if (shouldAcceptAndroidPwaReadbackLimitation(PLATFORM_ID, redaction?.detected)) {
         const redactionRecord = createDiagnosticRecord({
           at: new Date().toISOString(), itemId: item?.id || null, file: name,
           stage: 'android-provider-gps-redaction', severity: 'attention',
@@ -3959,65 +4027,28 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         console.warn('[PhotoKairos][ANDROID-PROVIDER-GPS-REDACTION]', redactionRecord);
         renderThumbDiagnosticPanel();
 
-        // Tenta reescrever o arquivo em bloco único antes de atribuir a
-        // divergência ao provedor: isso descarta a gravação fragmentada com
-        // `position` no Chrome Android.
-        let singleBlobVerified = false;
-        let singleBlobSaved = null;
-        try {
-          await writeSingleBlobToHandle(handle, result.file);
-          singleBlobSaved = await readUpdatedFileFromTarget({ handle, file: result.file });
-          const retryIntegrity = await compareFileBytesDetailed(result.file, singleBlobSaved);
-          const retryProbe = await probeSavedFileReadback(result.file, singleBlobSaved);
-          singleBlobVerified = Boolean(retryIntegrity.matches && retryProbe.verified);
-          const retryRecord = createDiagnosticRecord({
-            at: new Date().toISOString(), itemId: item?.id || null, file: name,
-            stage: 'single-blob-write-retry', severity: 'info',
-            status: singleBlobVerified ? 'exact-readback' : 'provider-readback-redacted',
-            target: 'file-system-access', attempt: 'single-blob-write',
-            expectedSize: result.file.size, platform: PLATFORM_ID, module: 'save.write-trace'
-          });
-          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
-          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(retryRecord);
-          console.info('[PhotoKairos][SINGLE-BLOB-WRITE-RETRY]', retryRecord);
-          renderThumbDiagnosticPanel();
-        } catch (retryError) {
-          const retryRecord = createDiagnosticRecord({
-            at: new Date().toISOString(), itemId: item?.id || null, file: name,
-            stage: 'single-blob-write-retry', severity: 'attention',
-            status: 'retry-failed', target: 'file-system-access', attempt: 'single-blob-write',
-            reason: retryError?.message || 'retry-failed',
-            platform: PLATFORM_ID, module: 'save.write-trace'
-          });
-          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
-          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(retryRecord);
-          console.warn('[PhotoKairos][SINGLE-BLOB-WRITE-RETRY]', retryRecord);
-          renderThumbDiagnosticPanel();
-        }
-        if (singleBlobVerified) {
-          onStage('check');
-          const check = await readPhotoMetadata(singleBlobSaved);
-          if (!confirmsDate(check.date, date)) {
-            throw new Error('A cópia gravada em bloco único não passou na verificação da data.');
-          }
-          return { savedAs: [relativeFolder, name].filter(Boolean).join('/'), confirmed: check.date };
-        }
-
-        // O payload enviado era byte a byte idêntico ao processado e a cópia
-        // permanece na pasta escolhida: o provedor apenas oculta o GPS na
-        // leitura via File System Access. Não há download duplicado.
+        // A assinatura foi confirmada: o hash do arquivo processado é igual
+        // ao hash dos bytes enviados e o write/close terminou sem erro. A
+        // leitura FSA é mantida apenas como diagnóstico, pois pode ocultar GPS.
+        // Não repetimos a gravação nem exigimos uma leitura que o provedor pode
+        // alterar; divergências fora dessa assinatura continuam sendo erro.
         keepCreatedOnError = true;
         const folderCopyName = [relativeFolder, name].filter(Boolean).join('/');
         const providerNote = createDiagnosticRecord({
           at: new Date().toISOString(), itemId: item?.id || null, file: folderCopyName,
-          stage: 'android-provider-gps-readback-hidden', severity: 'attention',
-          status: 'exact-bytes-written', target: 'file-system-access',
-          attempt: 'single-blob-write', keptDirectoryCopy: folderCopyName,
-          expectedSize: result.file.size, platform: PLATFORM_ID, module: 'save.write-trace'
+          stage: 'android-provider-gps-readback-limited', severity: 'attention',
+          status: 'write-completed-readback-limited', target: 'file-system-access',
+          attempt: 'single-pass-write', keptDirectoryCopy: folderCopyName,
+          expectedSize: result.file.size, expectedSha256: expectedHash,
+          writePayloadSha256: payloadHash,
+          readbackSha256: reopenedReadHash,
+          readbackVerified: false, writeCompleted: true,
+          reason: 'provider-returned-gps-redacted-content',
+          platform: PLATFORM_ID, module: 'save.write-trace'
         });
         window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
         window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(providerNote);
-        console.warn('[PhotoKairos][ANDROID-PROVIDER-GPS-READBACK-HIDDEN]', providerNote);
+        console.warn('[PhotoKairos][ANDROID-PWA-READBACK-LIMITED]', providerNote);
         renderThumbDiagnosticPanel();
         return { savedAs: folderCopyName, confirmed: result.date };
       }
@@ -4059,17 +4090,6 @@ async function saveCopyToDirectory(item, date, output, onStage) {
         throw new Error(`${err.message} Além disso, não foi possível remover a cópia incompleta (${name}): ${cleanupErr.message}`);
       }
     }
-    throw err;
-  }
-}
-
-async function writeSingleBlobToHandle(handle, file) {
-  const writable = await handle.createWritable({ keepExistingData: false });
-  try {
-    await writable.write({ type: 'write', position: 0, data: file });
-    await writable.close();
-  } catch (err) {
-    try { await writable.abort(); } catch {}
     throw err;
   }
 }
@@ -4204,15 +4224,15 @@ async function matchesFileBytes(expected, actual) {
   return (await compareFileBytesDetailed(expected, actual)).matches;
 }
 
-function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target, writeMode = null) {
+function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target, writeMode = null, overrides = {}) {
   const record = createDiagnosticRecord({
     at: new Date().toISOString(), itemId: item?.id || null,
     file: item?.file?.name || expected?.name || null,
     fileSize: item?.file?.size ?? null, source: item?.source || null,
     stagedBackend: item?.stagedRef?.backend || null,
-    stage: integrity.matches ? 'save-integrity-verified' : 'save-integrity-failure',
-    severity: integrity.matches ? 'info' : 'error',
-    status: integrity.matches ? 'verified' : 'mismatch', target,
+    stage: overrides.stage || (integrity.matches ? 'save-integrity-verified' : 'save-integrity-failure'),
+    severity: overrides.severity || (integrity.matches ? 'info' : 'error'),
+    status: overrides.status || (integrity.matches ? 'verified' : 'mismatch'), target,
     expectedSize: integrity.expectedSize, actualSize: integrity.actualSize,
     firstMismatchOffset: integrity.firstMismatchOffset,
     expectedByteHex: Number.isInteger(integrity.expectedByte) ? integrity.expectedByte.toString(16).padStart(2, '0') : null,
