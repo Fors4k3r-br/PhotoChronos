@@ -45,10 +45,15 @@ assert.equal(flat[0].name, '10304520261206_171204122420261206001.JPG');
 const byDate = planNames(entries, { ...settings, folders: 'bydate' });
 assert.equal(byDate[0].folder, '2026/12');
 
-// Conflito de nomes recebe sufixo numérico, preservando o padrão do usuário.
-const conflict = planNames([entries[0], entries[0]], settings);
-assert.equal(conflict[0].name, '10304520261206_171204122420261206001.jpg');
-assert.equal(conflict[1].name, '10304520261206_171204122420261206001_2.jpg');
+// Com {n} na máscara, a própria sequência distingue entradas repetidas.
+const withSequence = planNames([entries[0], entries[0]], settings);
+assert.equal(withSequence[0].name, '10304520261206_171204122420261206001.jpg');
+assert.equal(withSequence[1].name, '10304520261206_171204122420261206002.jpg');
+// Sem {n}, conflitos reais recebem sufixo numérico sem alterar a máscara.
+const noSequence = normalizeSettings({ pattern: '{hora}{original}{mes}{dia}{antes}' });
+const conflict = planNames([entries[0], entries[0]], noSequence);
+assert.equal(conflict[0].name, '10304520261206_171204122420261206.jpg');
+assert.equal(conflict[1].name, '10304520261206_171204122420261206_2.jpg');
 
 // Máscara com separadores também é respeitada literalmente.
 const separated = normalizeSettings({ pattern: '{hora}_{original}_{data}_{antes}_{n}', seqStart: 1 });
