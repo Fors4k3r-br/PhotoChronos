@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.88';
-export const APP_BUILD = 88;
+export const APP_VERSION = '0.6.89';
+export const APP_BUILD = 89;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.89',
+    build: 89,
+    date: '2026-12-24',
+    changes: [
+      'Corrige a perda de coordenadas GPS ao salvar JPEGs importados de ZIP no Android PWA: detecta a redação de localização imposta pelo provedor Android/MediaStore e envia a cópia exata para Downloads, preserve os bytes e o GPS.',
+      'Avisa ao escolher pastas de mídia (DCIM/Pictures) no Android PWA, onde o provedor pode ocultar os dados de localização por privacidade, recomendando Download/Documents ou a opção Baixar cópia.',
+      'Registra a assinatura da redação do provedor no diagnóstico, sem expor coordenadas, e adiciona teste automatizado que distingue redação de GPS de corrupção genérica de gravação.',
+      'Mantém inalterados os fluxos nativos APK free/pro e desktop.'
+    ]
+  },
   {
     version: '0.6.88',
     build: 88,

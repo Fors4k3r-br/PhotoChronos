@@ -31,7 +31,7 @@ import {
 import { readPhotoMetadata, readJpegGpsWithExifTool, writePhotoDate, setEngineListener } from './js/metadata/engine.js';
 import { readJpegGps } from './js/metadata/jpegExif.js';
 import { probeSavedFileReadback } from './js/metadata/gpsReadbackProbe.js';
-import { sha256Hex, classifySaveWriteTrace, readGpsReferenceBytes } from './js/metadata/saveWriteTrace.js';
+import { sha256Hex, classifySaveWriteTrace, readGpsReferenceBytes, detectProviderGpsRedaction } from './js/metadata/saveWriteTrace.js';
 import { savePendingBackup, getBackup, markBackupCommitted, deleteBackup, listBackups } from './js/metadata/recoveryStore.js';
 import { enableReorder, getGroupDropPosition } from './js/reorder.js';
 import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostics } from './js/diagnostics/diagnosticCore.js';
@@ -711,7 +711,9 @@ const THUMB_DIAG_LABELS = {
   'staged-opfs-read': 'Leitura da cópia OPFS',
   'staged-idb-read': 'Leitura da cópia IndexedDB',
   'staged-idb-missing': 'Cópia ausente no IndexedDB',
-  'staged-fallback-failure': 'Falha na recuperação da cópia temporária'
+  'staged-fallback-failure': 'Falha na recuperação da cópia temporária',
+  'android-provider-gps-redaction': 'GPS ocultado pelo provedor Android',
+  'gps-preserving-download-fallback': 'Cópia exata enviada para Download'
 };
 
 function renderThumbDiagnosticPanel() {
@@ -3592,6 +3594,21 @@ for (const control of ['#namingPattern', '#namingSeqStart', '#namingSeqDigits', 
   if (el && el.tagName === 'SELECT') el.addEventListener('change', refreshNamingPreview);
 }
 
+const ANDROID_MEDIA_FOLDER = /^(?:DCIM|Pictures|Photos|Photo|Camera|Gallery|Movies)$/i;
+
+function isAndroidMediaFolderDestination(folderPath = '') {
+  if (PLATFORM_ID !== Platform.ANDROID_PWA) return false;
+  const first = String(folderPath || '').split('/').filter(Boolean)[0]
+    || String(destinationHandle?.name || '').trim();
+  return ANDROID_MEDIA_FOLDER.test(first);
+}
+
+function warnAndroidMediaFolderDestination(folderPath = '') {
+  if (!isAndroidMediaFolderDestination(folderPath)) return false;
+  toast('No PWA Android, pastas de mídia (DCIM/Pictures) podem ocultar o GPS por privacidade. Prefira Download/Documents ou a opção Baixar cópia.', 'warning');
+  return true;
+}
+
 const chooseDestinationBtn = $('#chooseDestinationBtn');
 if (chooseDestinationBtn) {
   chooseDestinationBtn.onclick = async () => {
@@ -3624,6 +3641,7 @@ if (chooseDestinationBtn) {
       if (!okPerm) throw new Error('Permissão de gravação não concedida para a pasta escolhida.');
       destinationHandle = selected;
       refreshNamingPreview();
+      warnAndroidMediaFolderDestination(selected.name);
       const destLabel = $('#destinationLabel');
       if (destLabel) {
         destLabel.textContent = `Pasta escolhida: ${selected.name}. As cópias são gravadas nela, sem sobrescrever arquivos existentes.`;
@@ -3911,6 +3929,46 @@ async function saveCopyToDirectory(item, date, output, onStage) {
     recordSaveIntegrityDiagnostic(item, result.file, saved, integrity,
       'file-system-access-reopened-handle', 'independent-arraybuffer-stream-sliced-readback');
     if (!integrity.matches) {
+      const redaction = traceWrite
+        ? await detectProviderGpsRedaction(result.file, saved, { expectedHash, payloadHash, originalReadHash, reopenedReadHash })
+        : null;
+      if (redaction?.detected) {
+        const redactionRecord = createDiagnosticRecord({
+          at: new Date().toISOString(), itemId: item?.id || null, file: name,
+          stage: 'android-provider-gps-redaction', severity: 'attention',
+          status: 'provider-gps-redaction', target: 'file-system-access',
+          reason: redaction.reason, classification: 'android-provider-gps-redaction',
+          differingByteCount: redaction.differingByteCount,
+          firstDifferingOffset: redaction.firstDifferingOffset,
+          lastDifferingOffset: redaction.lastDifferingOffset,
+          expectedFile: output?.name || null,
+          platform: PLATFORM_ID, module: 'save.write-trace'
+        });
+        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+        window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(redactionRecord);
+        console.warn('[PhotoKairos][ANDROID-PROVIDER-GPS-REDACTION]', redactionRecord);
+        renderThumbDiagnosticPanel();
+        try {
+          await directory.removeEntry(name);
+          created = false;
+          warnAndroidMediaFolderDestination(relativeFolder);
+          const fallbackName = result.outputName || output.name;
+          const downloaded = await downloadExactFile(result.file, fallbackName);
+          const fallbackRecord = createDiagnosticRecord({
+            at: new Date().toISOString(), itemId: item?.id || null, file: downloaded.savedAs,
+            stage: 'gps-preserving-download-fallback', severity: 'info',
+            status: 'exact-bytes-downloaded', target: 'blob-download',
+            expectedSize: result.file.size, platform: PLATFORM_ID, module: 'save.write-trace'
+          });
+          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS ||= [];
+          window.__PHOTOKAIROS_THUMB_DIAGNOSTICS.push(fallbackRecord);
+          console.info('[PhotoKairos][GPS-PRESERVING-DOWNLOAD-FALLBACK]', fallbackRecord);
+          renderThumbDiagnosticPanel();
+          return { savedAs: downloaded.savedAs, confirmed: result.date };
+        } catch (fallbackError) {
+          throw new Error(`O provedor Android removeu os dados GPS da cópia na pasta escolhida e o envio de segurança para Downloads falhou: ${fallbackError.message}`);
+        }
+      }
       preserveUnverifiedCopy = true;
       const firstReadNote = firstReadIntegrity.matches
         ? ' O handle original leu os bytes corretamente, mas as leituras independentes do handle reaberto não confirmaram o conteúdo.'
@@ -3950,6 +4008,21 @@ async function saveCopyToDirectory(item, date, output, onStage) {
       }
     }
     throw err;
+  }
+}
+
+async function downloadExactFile(file, fileName) {
+  const url = URL.createObjectURL(file);
+  try {
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return { savedAs: a.download };
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 8000);
   }
 }
 
