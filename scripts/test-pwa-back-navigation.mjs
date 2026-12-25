@@ -83,6 +83,7 @@ function setup({ isPhotosTab = true, onAction = () => 'handled' } = {}) {
 
   history.userGesture();
   controller.markActivation();
+  await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(controller.depth, 1);
 
   assert.equal(history.hardwareBack(), 'popstate');
@@ -124,6 +125,7 @@ function setup({ isPhotosTab = true, onAction = () => 'handled' } = {}) {
 
   history.userGesture();
   controller.markActivation();
+  await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(controller.depth, PWA_BACK_POOL_DEPTH);
   const poolLength = history.length;
 
@@ -159,6 +161,7 @@ function setup({ isPhotosTab = true, onAction = () => 'handled' } = {}) {
   });
   history.userGesture();
   controller.markActivation();
+  await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(controller.depth, PWA_BACK_POOL_DEPTH);
 
   controller.prepareReload();
