@@ -7,10 +7,10 @@ export const CHANGELOG = [
     build: 97,
     date: '2026-12-25',
     changes: [
-      'Android PWA: rearma o sentinela do histórico após interações genuínas do usuário, ignorando eventos sintéticos e mantendo no máximo uma entrada de proteção.',
-      'Android PWA: após popstate, executa a ação contextual e rearma uma única entrada; não rearma quando o segundo toque confirma a saída.',
-      'Unifica a janela de duplo toque em 1500 ms e sincroniza a duração do aviso do primeiro toque; demais ações não exibem toast.',
-      'Preserva integralmente os fluxos APK, Desktop PWA, reload real dos PWAs e retorno à aba Fotos.'
+      'Corrige no Android PWA o botão físico Voltar que só funcionava na primeira vez: o sentinela de histórico passa a ser criado apenas com ativação real do usuário, em um pool de entradas não ignoráveis pelo Chrome.',
+      'Apara o histórico para um único sentinela ao entrar em Início/Fotos, preservando o duplo toque com aviso para fechar o PWA e evitando que o Voltar volte uma página do navegador.',
+      'Mantém ações contextuais por aba e estado de processamento, o reload real de Nova sessão com retorno à aba Fotos e a implementação do APK Free/Pro integralmente inalterada.',
+      'Sincroniza a duração do aviso com a janela curta do duplo toque e adiciona testes automatizados da gestão do histórico no PWA.'
     ]
   },
   {

@@ -38,6 +38,7 @@ import { createDiagnosticRecord, classifyDiagnosticSeverity, summarizeDiagnostic
 import { sanitizeDiagnosticData, makeDiagnosticPhotoPath, buildDiagnosticAttachmentRequests } from './js/diagnostics/diagnosticExport.js';
 import { createZipBlob } from './js/zip.js';
 import { detectPhotoKairosPlatform, getPlatformPolicy, Platform } from './js/platform/platformContext.js';
+import { createPwaBackNavigation, PWA_BACK_EXIT_DEPTH, PWA_BACK_POOL_DEPTH } from './js/platform/pwaBackNavigation.js';
 import { extractPhotoFilesFromZip } from './js/unzip.js';
 import { DEFAULT_SETTINGS as DEFAULT_NAMING_SETTINGS, normalizeSettings, planNames, stampToCompact, validatePattern } from './js/naming.js';
 import {
@@ -118,6 +119,7 @@ const state = {
   gpsReplaceExcludedIds: new Set()
 };
 let homeView = true;
+let pwaBackNavigation = null;
 const NEW_SESSION_RELOAD_KEY = 'photokairos:activate-photos-after-reload';
 
 let destinationHandle = null;
@@ -197,7 +199,7 @@ function toast(message, kind = 'info', durationMs = 1800) {
   el.className = `toast show ${normalizedKind}`;
   el.dataset.type = normalizedKind;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, Math.max(0, Number(durationMs) || 1800));
+  toastTimer = setTimeout(hideToast, Math.max(200, Number(durationMs) || 1800));
 }
 
 onEvent($('#toastClose'), 'click', hideToast);
@@ -414,6 +416,7 @@ function goTo(step, { scroll = true } = {}) {
   if (step === 3) refreshSaveStep();
   if (step === 4) renderReview();
   updateChrome();
+  pwaBackNavigation?.sync();
   if (scroll) window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
@@ -490,6 +493,7 @@ function showHome() {
   const actionBar = $('.action-bar');
   if (actionBar) actionBar.hidden = true;
   updateChrome();
+  pwaBackNavigation?.sync();
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 if (homeNavButton) homeNavButton.onclick = showHome;
@@ -610,8 +614,9 @@ function handleBackNavigation({ nativeExit = false } = {}) {
         } catch (err) { console.warn('Não foi possível encerrar o APK:', err); }
         return 'exit';
       }
-      // No PWA, não recriar o estado de histórico: o segundo Voltar pode sair
-      // do aplicativo instalado conforme o comportamento do navegador/Android.
+      // No PWA, o controlador já deixou apenas um sentinela ao entrar em
+      // Início/Fotos e não recria entradas após a confirmação: o próximo Voltar
+      // encerra o aplicativo instalado sem voltar no histórico do navegador.
       return 'exit';
     }
     lastExitBackAt = now;
@@ -656,40 +661,25 @@ function installBackNavigation() {
   }
   if (PLATFORM_ID !== Platform.ANDROID_PWA) return;
 
-  // Android PWA: mantém exatamente um sentinela e o rearma após interação
-  // genuína do usuário. Eventos sintéticos não ativam nem recriam o sentinela.
-  let backTrapArmed = false;
-  let hasTrustedInteraction = false;
-  const armBackTrap = () => {
-    if (backTrapArmed) return;
-    try {
-      history.pushState({ photoKairosBackTrap: true }, '', location.href);
-      backTrapArmed = true;
-    } catch (err) {
-      console.warn('[PhotoKairos][Android PWA] Não foi possível armar o histórico Voltar:', err);
-    }
-  };
-
-  armBackTrap(); // sentinela inicial
-  const noteTrustedInteraction = event => {
-    if (!event?.isTrusted) return;
-    hasTrustedInteraction = true;
-    // Depois de uma interação real, o Chrome passa a reconhecer o ciclo
-    // de histórico. Se o sentinela foi consumido, restaura apenas um.
-    if (hasTrustedInteraction && !backTrapArmed) armBackTrap();
-  };
-  ['pointerup', 'touchend', 'click', 'keydown'].forEach(type => {
-    onEvent(window, type, noteTrustedInteraction, { capture: true, passive: true });
+  // O Chromium marca entradas de histórico criadas sem ativação real como
+  // "skippable" e deixa de honrar ativações antigas após um back/forward. Por
+  // isso o sentinela é ampliado somente em gestos confiáveis do usuário e nunca
+  // dentro do popstate; o pool cobre toques consecutivos sem toque na tela.
+  pwaBackNavigation = createPwaBackNavigation({
+    history: window.history,
+    location: window.location,
+    getTargetDepth: () => (homeView || state.step === 1 ? PWA_BACK_EXIT_DEPTH : PWA_BACK_POOL_DEPTH),
+    onAction: () => handleBackNavigation()
   });
-
-  onEvent(window, 'popstate', () => {
-    backTrapArmed = false; // o navegador acabou de consumir a única entrada
-    const result = handleBackNavigation();
-    if (result !== 'exit') {
-      // Não empilha entradas: somente uma reposição por popstate.
-      armBackTrap();
-    }
-  });
+  window.__photoKairosPwaBackNavigation = pwaBackNavigation;
+  onEvent(window, 'popstate', () => pwaBackNavigation?.onPopstate());
+  for (const eventName of ['pointerup', 'touchend', 'click', 'keydown']) {
+    onEvent(document, eventName, event => {
+      if (event?.isTrusted === false) return;
+      pwaBackNavigation?.markActivation();
+    }, { capture: true, passive: true });
+  }
+  onEvent(window, 'pageshow', () => pwaBackNavigation?.sync());
 }
 
 /* ============================================================
@@ -4889,6 +4879,9 @@ async function resetSession() {
   if (!isNativeAndroid) {
     // Nos dois PWAs, o refresh real recria o contexto JS e retorna à aba Fotos.
     // O APK mantém o reset em memória e preserva seus fluxos nativos.
+    // Arma o sentinela ainda na ativação do clique de "Nova sessão", para que a
+    // entrada sobreviva ao reload com o duplo toque de saída já funcional.
+    pwaBackNavigation?.prepareReload();
     importSessionGeneration += 1;
     invalidateStagedGalleryOperations();
     loadCancelRequested = true;
