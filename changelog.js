@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.98';
-export const APP_BUILD = 98;
+export const APP_VERSION = '0.6.99';
+export const APP_BUILD = 99;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.99',
+    build: 99,
+    date: '2026-12-25',
+    changes: [
+      'Padroniza os toasts por categoria: sucesso 1.200 ms, informação 2.000 ms, aviso 2.500 ms e erro 3.000 ms.',
+      'Remove notificações redundantes durante a extração do ZIP e antes da abertura do anúncio premiado; mantém as mensagens de conclusão e falha.',
+      'Preserva o layout, as cores, as animações e os controles visuais do toast.'
+    ]
+  },
   {
     version: '0.6.98',
     build: 98,

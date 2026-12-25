@@ -15,7 +15,7 @@ assert.match(app, /if \(isFreeEdition\(\) && isNativeAndroidApp\(\)\)\s*\{\s*try
 assert.match(app, /if \(isFreeEdition\(\) && isNativeAndroidApp\(\)\) \{\s*const usedToday/, 'cota de exportação deve ficar restrita ao APK Android');
 assert.equal((app.match(/recordFreePhotosProcessed\(1\)/g) || []).length, 2);
 assert.equal((app.match(/isFreeEdition\(\) && isNativeAndroidApp\(\)\) recordFreePhotosProcessed\(1\)/g) || []).length, 2, 'registro de uso deve ficar restrito ao APK Android');
-assert.match(changelog, /APP_VERSION = '0\.6\.98'/);
-assert.match(sw, /photokairos-shell-v98/);
-assert.match(sw, /photokairos-assets-v98/);
+assert.match(changelog, /APP_VERSION = '0\.6\.99'/);
+assert.match(sw, /photokairos-shell-v99/);
+assert.match(sw, /photokairos-assets-v99/);
 console.log('OK: Importar ZIP é a opção principal e a cota Free permanece apenas no APK Android.');

@@ -188,7 +188,7 @@ function hideToast() {
   clearTimeout(toastTimer);
 }
 
-function toast(message, kind = 'info', durationMs = 1800) {
+function toast(message, kind = 'info', durationMs = null) {
   const el = $('#toast');
   const messageEl = $('#toastMessage');
   if (!el || !messageEl) return;
@@ -198,8 +198,13 @@ function toast(message, kind = 'info', durationMs = 1800) {
   messageEl.textContent = message;
   el.className = `toast show ${normalizedKind}`;
   el.dataset.type = normalizedKind;
+  const standardDurations = { success: 1200, info: 2000, warning: 2500, error: 3000 };
+  const requestedDuration = Number(durationMs);
+  const effectiveDuration = Number.isFinite(requestedDuration) && requestedDuration > 0
+    ? requestedDuration
+    : standardDurations[normalizedKind];
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, Math.max(200, Number(durationMs) || 1800));
+  toastTimer = setTimeout(hideToast, effectiveDuration);
 }
 
 onEvent($('#toastClose'), 'click', hideToast);
@@ -238,7 +243,7 @@ onEvent(document, 'click', e => {
   e.preventDefault();
   e.stopPropagation();
   const msg = INFO_MESSAGES[infoBtn.dataset.infoKey];
-  if (msg) toast(msg, 'info', 6500);
+  if (msg) toast(msg, 'info');
 }, true);
 
 let activeConfirmResolver = null;
@@ -352,7 +357,7 @@ async function requestCancelLoad() {
   if (!ok || !state.loading || loadCancelRequested) return;
   loadCancelRequested = true;
   if (cancelLoadBtn) cancelLoadBtn.disabled = true;
-  toast('Cancelando carregamento…', 'info', 2500);
+  toast('Cancelando carregamento…', 'info');
 }
 
 if (cancelLoadBtn) {
@@ -374,7 +379,7 @@ async function requestCancelExport() {
   if (!ok || !state.exporting || exportCancelRequested) return;
   exportCancelRequested = true;
   if (cancelSaveBtn) cancelSaveBtn.disabled = true;
-  toast('Cancelando processamento…', 'info', 2500);
+  toast('Cancelando processamento…', 'info');
 }
 
 if (cancelSaveBtn) {
@@ -520,7 +525,7 @@ async function startFromHomeWithPermissions() {
       }
     } catch (permissionError) {
       console.warn('[PhotoKairos][Android] Não foi possível verificar as permissões iniciais:', permissionError);
-      toast('Não foi possível verificar todas as permissões. Você poderá concedê-las quando usar os recursos correspondentes.', 'warning', 6000);
+      toast('Não foi possível verificar todas as permissões. Você poderá concedê-las quando usar os recursos correspondentes.', 'warning');
     }
   }
   goTo(1);
@@ -1054,14 +1059,14 @@ async function exportPhotoKairosDiagnostic() {
         unavailable
           ? `Diagnóstico ZIP salvo. ${attachmentEntries.length} foto(s) anexada(s); ${unavailable} indisponível(is).`
           : `Diagnóstico ZIP salvo com ${attachmentEntries.length} foto(s).`,
-        unavailable ? 'info' : 'ok', 7000
+        unavailable ? 'warning' : 'ok'
       );
       return;
     } catch (zipError) {
       console.warn('[PhotoKairos] Falha ao criar ZIP do diagnóstico; exportando JSON.', zipError);
       const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoKairos_diagnostico_${timestamp}.json`);
       if (saved?.cancelled) return;
-      toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi salvo normalmente.', 'warning', 8000);
+      toast('Não foi possível anexar as imagens ao ZIP. O diagnóstico JSON foi salvo normalmente.', 'warning');
       return;
     }
   }
@@ -1069,9 +1074,9 @@ async function exportPhotoKairosDiagnostic() {
   const saved = await downloadDiagnosticBlob(jsonBlob, `PhotoKairos_diagnostico_${timestamp}.json`);
   if (saved?.cancelled) return;
   if (includeOriginals) {
-    toast('Não foi possível anexar as imagens. O diagnóstico JSON foi salvo normalmente.', 'warning', 8000);
+    toast('Não foi possível anexar as imagens. O diagnóstico JSON foi salvo normalmente.', 'warning');
   } else {
-    toast('Diagnóstico JSON salvo sem anexos de fotos.', 'ok', 5000);
+    toast('Diagnóstico JSON salvo sem anexos de fotos.', 'ok');
   }
 }
 async function copyThumbDiagnostic() {
@@ -1105,7 +1110,7 @@ const exportDiagnosticButton = document.getElementById('exportPhotoKairosDiagnos
 if (exportDiagnosticButton) exportDiagnosticButton.addEventListener('click', () => {
   exportPhotoKairosDiagnostic().catch(error => {
     console.error('[PhotoKairos][DIAGNOSTIC] Falha ao exportar relatório:', error);
-    toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error', 6000);
+    toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error');
   });
 });
 
@@ -2376,7 +2381,7 @@ async function retrySingleGalleryCopy(itemId) {
       ? `O navegador revogou o acesso temporário ao arquivo "${item.file.name}". Remova este cartão e selecione a foto novamente pela galeria.`
       : `Falha ao copiar "${item.file.name}" para o cache temporário: ${retryErr?.message || retryErr}`;
     renderGallery();
-    toast(item.metadataError, 'error', 7000);
+    toast(item.metadataError, 'error');
   }
 }
 
@@ -2857,12 +2862,7 @@ onEvent($('#zipFiles'), 'change', async e => {
   e.target.value = '';
   if (!zip) return;
   try {
-    toast('Lendo e verificando o arquivo ZIP…', 'info');
-    const entries = await extractPhotoFilesFromZip(zip, {
-      onProgress: (done, total) => {
-        if (done === total || done % 10 === 0) toast(`Extraindo fotos do ZIP · ${done} de ${total}`, 'info');
-      }
-    });
+    const entries = await extractPhotoFilesFromZip(zip);
     await addFiles(entries, new Map(), { source: 'zip' });
   } catch (error) {
     toast(`Não foi possível importar o ZIP: ${error?.message || error}`, 'error');
@@ -2893,7 +2893,7 @@ onEvent(document, 'click', async e => {
     if (nativeEntries.length) await addFiles(nativeEntries, new Map(), { source: 'gallery', mediaLocationPermissionChecked: nativePermissionChecked });
   } catch (error) {
     console.error('[PhotoKairos][Galeria nativa] Falha ao selecionar/importar mídia:', error);
-    toast(`Não foi possível importar as fotos selecionadas: ${error?.message || error}`, 'error', 7000);
+    toast(`Não foi possível importar as fotos selecionadas: ${error?.message || error}`, 'error');
   }
 }, true);
 
@@ -4455,7 +4455,7 @@ async function exportReplace(results, maxCount = null) {
 async function startExport() {
   if (state.exporting) return;
   if (!isAppEditionConfigured()) {
-    toast('A edição deste aplicativo não foi identificada. A conversão foi bloqueada por segurança. Atualize o aplicativo ou reinstale a versão correta.', 'error', 6500);
+    toast('A edição deste aplicativo não foi identificada. A conversão foi bloqueada por segurança. Atualize o aplicativo ou reinstale a versão correta.', 'error');
     console.error('[PhotoKairos] Edição ausente ou inválida; exportação bloqueada.');
     return;
   }
@@ -4464,7 +4464,7 @@ async function startExport() {
       assertFreeQuotaStorage();
     } catch (error) {
       console.error('[PhotoKairos][Quota Free] Armazenamento indisponível:', error);
-      toast(error.message, 'error', 7000);
+      toast(error.message, 'error');
       return;
     }
   }
@@ -4564,12 +4564,11 @@ async function startExport() {
             break;
           }
 
-          toast('Carregando anúncio…', 'info', 2500);
           const adRes = await showFreeRewardedAd();
           if (adRes.rewarded === true) {
             sessionBonus += FREE_REWARD_BONUS_PHOTOS;
             currentCapacity = baseRemaining + sessionBonus;
-            toast(`Recompensa confirmada! Capacidade atual deste lote: ${Math.min(pendingCount, currentCapacity)} fotos.`, 'info', 4000);
+            toast(`Recompensa confirmada! Capacidade atual deste lote: ${Math.min(pendingCount, currentCapacity)} fotos.`, 'info');
           } else {
             const diagnostic = adRes.diagnostic;
             const diagnosticText = diagnostic
@@ -4584,7 +4583,7 @@ async function startExport() {
               reason: adRes.reason || null,
               diagnostic: diagnostic || null
             });
-            toast('Anúncio não concluído ou indisponível. Consulte os detalhes para identificar a causa.', 'warn', 6500);
+            toast('Anúncio não concluído ou indisponível. Consulte os detalhes para identificar a causa.', 'warn');
             await confirmDialog({
               title: 'Diagnóstico do anúncio',
               text: `${diagnosticText}\n\nNenhuma foto extra foi liberada. A cota gratuita permanece protegida.`,
@@ -4646,7 +4645,7 @@ async function startExport() {
     if (state.mode === 'replace') await exportReplace(results, allowedBatchCount);
     else await exportCopies(results, allowedBatchCount);
   } catch (err) {
-    toast(`Erro inesperado: ${err.message}`, 'error', 7000);
+    toast(`Erro inesperado: ${err.message}`, 'error');
   } finally {
     const cancelled = wasCancelled();
     state.exporting = false;
@@ -4746,7 +4745,7 @@ function renderResult() {
   diagnosticBtn.textContent = 'Exportar diagnóstico';
   diagnosticBtn.onclick = () => exportPhotoKairosDiagnostic().catch(error => {
     console.error('[PhotoKairos][DIAGNOSTIC] Falha ao exportar relatório:', error);
-    toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error', 6000);
+    toast(`Não foi possível exportar o diagnóstico: ${error?.message || error}`, 'error');
   });
 
   card.append(icon, title, where, stats, csvBtn, diagnosticBtn);
@@ -4974,7 +4973,7 @@ async function offerPendingOriginalRecovery() {
     text: `Foi encontrado ${pending.length} backup(s) de segurança de uma substituição interrompida. Deseja restaurar os arquivos originais agora?`,
     okLabel: 'Restaurar originais'
   });
-  if (!accepted) { toast('Os backups de segurança foram mantidos para recuperação posterior.', 'warn', 6000); return; }
+  if (!accepted) { toast('Os backups de segurança foram mantidos para recuperação posterior.', 'warn'); return; }
   let restored = 0;
   for (const record of pending) {
     try {
@@ -5007,7 +5006,7 @@ async function offerPendingOriginalRecovery() {
       restored++;
     } catch (err) { console.error(`Falha na recuperação de ${record.name}:`, err); }
   }
-  toast(`${restored} de ${pending.length} original(is) restaurado(s).`, restored === pending.length ? 'ok' : 'warn', 7000);
+  toast(`${restored} de ${pending.length} original(is) restaurado(s).`, restored === pending.length ? 'ok' : 'warn');
 }
 
 /* ============================================================

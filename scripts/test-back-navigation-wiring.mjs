@@ -22,7 +22,7 @@ assert.match(app, /onEvent\(document, eventName,[\s\S]*?markActivation\(\)/);
 assert.match(app, /pwaBackNavigation\?\.prepareReload\(\)/);
 assert.match(app, /const EXIT_DOUBLE_TAP_MS = 1500;/);
 assert.match(app, /toast\('Toque novamente em Voltar para fechar o aplicativo\.', 'info', EXIT_DOUBLE_TAP_MS\)/);
-assert.match(app, /setTimeout\(hideToast, Math\.max\(200, Number\(durationMs\) \|\| 1800\)\)/);
+assert.match(app, /standardDurations = \{ success: 1200, info: 2000, warning: 2500, error: 3000 \}/);
 assert.match(html, /dataset\.theme = theme/);
 assert.ok(html.indexOf('dataset.theme = theme') < html.indexOf('rel="stylesheet"'));
 assert.match(freeWorkflow, /npm pkg set[^\n]*dependencies\.@capacitor\/app=7\.0\.1/);
