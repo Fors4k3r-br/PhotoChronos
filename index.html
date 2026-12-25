@@ -4,6 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#172033">
+<script>
+  // Aplica o tema antes do CSS para evitar flash do tema oposto na abertura.
+  (function () {
+    var theme = 'light';
+    try { theme = localStorage.getItem('theme') || ''; } catch (_) {}
+    if (theme !== 'light' && theme !== 'dark') {
+      theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = theme === 'dark' ? '#0d1420' : '#172033';
+  })();
+</script>
 <meta name="description" content="Defina datas e horários de várias fotos de uma vez. Tudo é processado no seu aparelho.">
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./logo/favicon.ico" type="image/x-icon">

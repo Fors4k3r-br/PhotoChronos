@@ -118,6 +118,7 @@ const state = {
   gpsReplaceExcludedIds: new Set()
 };
 let homeView = true;
+const NEW_SESSION_RELOAD_KEY = 'photokairos:activate-photos-after-reload';
 
 let destinationHandle = null;
 
@@ -534,6 +535,7 @@ const backBtn = $('#backBtn');
 if (backBtn) {
   backBtn.onclick = () => {
     if (state.exporting) return;
+    lastExitBackAt = 0;
     if (state.step === 4 && state.results) {
       const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
       if (allSucceeded) return;
@@ -585,6 +587,76 @@ if (nextBtn) {
         break;
     }
   };
+}
+
+/* ============================================================
+   Botão físico Voltar (APK) e navegação Voltar (PWA)
+   ============================================================ */
+let lastExitBackAt = 0;
+const EXIT_DOUBLE_TAP_MS = 1800;
+
+function handleBackNavigation({ nativeExit = false } = {}) {
+  if (state.exporting || state.loading) return 'handled';
+
+  if (homeView || state.step === 1) {
+    const now = Date.now();
+    if (now - lastExitBackAt <= EXIT_DOUBLE_TAP_MS) {
+      lastExitBackAt = 0;
+      if (nativeExit) {
+        const appPlugin = window.Capacitor?.Plugins?.App;
+        try { appPlugin?.exitApp?.(); } catch (err) { console.warn('Não foi possível encerrar o APK:', err); }
+        return 'exit';
+      }
+      // No PWA, não recriar o estado de histórico: o segundo Voltar pode sair
+      // do aplicativo instalado conforme o comportamento do navegador/Android.
+      return 'exit';
+    }
+    lastExitBackAt = now;
+    toast('Toque novamente em Voltar para fechar o aplicativo.', 'info', EXIT_DOUBLE_TAP_MS);
+    return 'handled';
+  }
+
+  lastExitBackAt = 0;
+  if (state.step === 4 && state.results) {
+    const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
+    if (allSucceeded) nextBtn?.click(); // mesma confirmação e ação de Nova sessão
+    else backBtn?.click(); // mesma lógica de Alterar configurações
+    return 'handled';
+  }
+
+  if (state.step === 4) {
+    if (state.exporting) return 'handled';
+    goTo(3); // ainda não houve processamento: retorna à etapa anterior
+    return 'handled';
+  }
+
+  goTo(state.step - 1);
+  return 'handled';
+}
+
+function installBackNavigation() {
+  if (isNativeAndroid) {
+    const appPlugin = window.Capacitor?.Plugins?.App;
+    if (appPlugin?.addListener) {
+      appPlugin.addListener('backButton', () => handleBackNavigation({ nativeExit: true }))
+        .catch(err => console.warn('Não foi possível registrar o botão Voltar nativo:', err));
+    } else {
+      console.warn('Plugin Capacitor App indisponível; botão físico Voltar nativo não foi registrado.');
+    }
+    return;
+  }
+  if (PLATFORM_ID !== Platform.ANDROID_PWA) return;
+
+  // O Android PWA usa um estado sentinela para receber Voltar sem navegar para fora
+  // durante a navegação interna. No segundo toque em Início/Fotos, deixa o
+  // navegador executar sua saída normal do PWA.
+  try { history.pushState({ photoKairosBackTrap: true }, '', location.href); } catch {}
+  onEvent(window, 'popstate', () => {
+    const result = handleBackNavigation();
+    if (result !== 'exit') {
+      try { history.pushState({ photoKairosBackTrap: true }, '', location.href); } catch {}
+    }
+  });
 }
 
 /* ============================================================
@@ -4781,9 +4853,9 @@ async function downloadReport() {
 }
 
 async function resetSession() {
-  if (PLATFORM_ID === Platform.ANDROID_PWA) {
-    // O refresh real recria o contexto JS (módulos, filas e estado em memória),
-    // reproduzindo o comportamento de atualizar a página sem afetar APK/desktop.
+  if (!isNativeAndroid) {
+    // Nos dois PWAs, o refresh real recria o contexto JS e retorna à aba Fotos.
+    // O APK mantém o reset em memória e preserva seus fluxos nativos.
     importSessionGeneration += 1;
     invalidateStagedGalleryOperations();
     loadCancelRequested = true;
@@ -4802,6 +4874,7 @@ async function resetSession() {
     try { await clearAllStagedGalleryFiles(); } catch (err) {
       console.warn('Não foi possível limpar todo o staging antes do refresh:', err);
     }
+    try { sessionStorage.setItem(NEW_SESSION_RELOAD_KEY, '1'); } catch {}
     window.location.reload();
     return;
   }
@@ -4927,6 +5000,13 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 renderGallery();
-showHome();
+let activatePhotosAfterReload = false;
+try {
+  activatePhotosAfterReload = sessionStorage.getItem(NEW_SESSION_RELOAD_KEY) === '1';
+  if (activatePhotosAfterReload) sessionStorage.removeItem(NEW_SESSION_RELOAD_KEY);
+} catch {}
+if (activatePhotosAfterReload) goTo(1);
+else showHome();
+installBackNavigation();
 window.__appReady = true;
 setTimeout(() => offerPendingOriginalRecovery(), 0);

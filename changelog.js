@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.93';
-export const APP_BUILD = 93;
+export const APP_VERSION = '0.6.94';
+export const APP_BUILD = 94;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.94',
+    build: 94,
+    date: '2026-12-24',
+    changes: [
+      'Implementa o botão Voltar por contexto: duplo toque para sair em Início/Fotos; navegação entre etapas; ações de Nova sessão ou Alterar configurações conforme o resultado.',
+      'No Android PWA e Desktop PWA, Nova sessão recarrega a página e reabre na aba Fotos; APK mantém reset em memória.',
+      'Aplica o tema antes do carregamento do CSS para evitar flash visual e registra o plugin Capacitor App nos builds Android.'
+    ]
+  },
   {
     version: '0.6.93',
     build: 93,
