@@ -1,7 +1,19 @@
-export const APP_VERSION = '0.6.94';
-export const APP_BUILD = 94;
+export const APP_VERSION = '0.6.95';
+export const APP_BUILD = 95;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.95',
+    build: 95,
+    date: '2026-12-25',
+    changes: [
+      'Corrige a autodescoberta do plugin Capacitor App nos APKs Free e Pro, declarando a dependência antes do cap sync para registrar o evento físico backButton.',
+      'Melhora o diagnóstico do registro do botão físico Voltar e confirma o listener instalado no runtime Android.',
+      'Remove o safe-area-inset-top duplicado do cabeçalho APK; MainActivity já aplica os WindowInsets nativos.',
+      'Preserva o reload real somente nos PWAs, com retorno à aba Fotos, e o reset em memória no APK.',
+      'Mantém o tema aplicado antes do CSS para evitar flash visual.'
+    ]
+  },
   {
     version: '0.6.94',
     build: 94,
@@ -9,7 +21,7 @@ export const CHANGELOG = [
     changes: [
       'Implementa o botão Voltar por contexto: duplo toque para sair em Início/Fotos; navegação entre etapas; ações de Nova sessão ou Alterar configurações conforme o resultado.',
       'No Android PWA e Desktop PWA, Nova sessão recarrega a página e reabre na aba Fotos; APK mantém reset em memória.',
-      'Aplica o tema antes do carregamento do CSS para evitar flash visual e registra o plugin Capacitor App nos builds Android.'
+      'Aplica o tema antes do carregamento do CSS para evitar flash visual e prepara o registro do plugin Capacitor App nos builds Android.'
     ]
   },
   {

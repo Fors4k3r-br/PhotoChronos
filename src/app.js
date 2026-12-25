@@ -604,7 +604,10 @@ function handleBackNavigation({ nativeExit = false } = {}) {
       lastExitBackAt = 0;
       if (nativeExit) {
         const appPlugin = window.Capacitor?.Plugins?.App;
-        try { appPlugin?.exitApp?.(); } catch (err) { console.warn('Não foi possível encerrar o APK:', err); }
+        try {
+          if (typeof appPlugin?.exitApp === 'function') appPlugin.exitApp();
+          else console.warn('Plugin Capacitor App indisponível para encerrar o APK.');
+        } catch (err) { console.warn('Não foi possível encerrar o APK:', err); }
         return 'exit';
       }
       // No PWA, não recriar o estado de histórico: o segundo Voltar pode sair
@@ -636,12 +639,18 @@ function handleBackNavigation({ nativeExit = false } = {}) {
 
 function installBackNavigation() {
   if (isNativeAndroid) {
+    // O plugin precisa estar no capacitor.plugins.json gerado pelo cap sync.
+    // Acesso via bridge global evita importar o pacote nativo no bundle PWA.
     const appPlugin = window.Capacitor?.Plugins?.App;
-    if (appPlugin?.addListener) {
-      appPlugin.addListener('backButton', () => handleBackNavigation({ nativeExit: true }))
-        .catch(err => console.warn('Não foi possível registrar o botão Voltar nativo:', err));
+    if (typeof appPlugin?.addListener === 'function') {
+      Promise.resolve(appPlugin.addListener('backButton', () => {
+        handleBackNavigation({ nativeExit: true });
+      })).then(listener => {
+        window.__photoKairosBackButtonListener = listener;
+        console.info('[PhotoKairos][Android] Botão físico Voltar registrado.');
+      }).catch(err => console.error('[PhotoKairos][Android] Falha ao registrar botão Voltar:', err));
     } else {
-      console.warn('Plugin Capacitor App indisponível; botão físico Voltar nativo não foi registrado.');
+      console.error('[PhotoKairos][Android] Plugin Capacitor App ausente. Confira capacitor.plugins.json no APK.');
     }
     return;
   }

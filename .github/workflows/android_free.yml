@@ -60,8 +60,8 @@ jobs:
           # O Capacitor descobre plugins nativos pelas dependências declaradas
           # no package.json. --no-save instala em node_modules, mas não registra
           # o plugin no manifesto; assim ele não era incluído no APK Free.
-          npm pkg set 'dependencies.@capacitor-community/admob=7.2.0'
-          node -e "const p=require('./package.json'); if(p.dependencies?.['@capacitor-community/admob']!=='7.2.0') process.exit(1); console.log('Plugin AdMob declarado para autodescoberta nativa:', p.dependencies['@capacitor-community/admob']);"
+          npm pkg set 'dependencies.@capacitor-community/admob=7.2.0' 'dependencies.@capacitor/app=7.0.1'
+          node -e "const p=require('./package.json'); if(p.dependencies?.['@capacitor-community/admob']!=='7.2.0' || p.dependencies?.['@capacitor/app']!=='7.0.1') process.exit(1); console.log('Plugins nativos declarados para autodescoberta:', p.dependencies['@capacitor-community/admob'], p.dependencies['@capacitor/app']);"
 
       - name: Validar sintaxe e compilar aplicação web (dist) - Edição Free
         env:
@@ -366,8 +366,13 @@ jobs:
             cat "$PLUGINS_JSON"
             exit 1
           fi
-          echo "Registro nativo do AdMob confirmado:"
-          grep -in 'admob' "$PLUGINS_JSON"
+          if ! grep -qi 'AppPlugin' "$PLUGINS_JSON"; then
+            echo "ERRO: o plugin Capacitor App não foi registrado; botão físico Voltar não funcionará."
+            cat "$PLUGINS_JSON"
+            exit 1
+          fi
+          echo "Registro nativo do AdMob e Capacitor App confirmado:"
+          grep -Ei 'admob|AppPlugin' "$PLUGINS_JSON"
 
       - name: Compilar APK Free
         env:

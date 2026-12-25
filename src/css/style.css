@@ -168,6 +168,9 @@ button, input, select { font: inherit; color: inherit; }
   padding: calc(14px + env(safe-area-inset-top, 0px)) 18px 14px;
   background: #172033; color: #fff;
 }
+/* No APK, MainActivity já aplica os WindowInsets do Android ao conteúdo.
+   Não somar novamente o safe-area-inset-top no cabeçalho nativo. */
+html.capacitor-android .app-header { padding-top: 14px; }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand-mark {
   width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center;

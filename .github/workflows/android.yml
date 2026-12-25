@@ -49,6 +49,8 @@ jobs:
         run: |
           npm ci
           npm install --no-save --package-lock=false @capacitor/core@7.6.11 @capacitor/cli@7.6.11 @capacitor/android@7.6.11 @capacitor/app@7.0.1 @capacitor/assets@3.0.5 sharp@0.35.6
+          npm pkg set 'dependencies.@capacitor/app=7.0.1'
+          node -e "const p=require('./package.json'); if(p.dependencies?.['@capacitor/app']!=='7.0.1') process.exit(1); console.log('Plugin Capacitor App declarado para autodescoberta nativa:', p.dependencies['@capacitor/app']);"
           test -x node_modules/.bin/cap || {
             echo "ERRO: executável local do Capacitor CLI não foi instalado (node_modules/.bin/cap)."
             exit 1
@@ -311,6 +313,17 @@ jobs:
       - name: Sincronizar assets e plugins Capacitor no Android
         run: |
           ./node_modules/.bin/cap sync android
+
+      - name: Verificar registro nativo do plugin Capacitor App
+        run: |
+          PLUGINS_JSON="android/app/src/main/assets/capacitor.plugins.json"
+          if [ ! -f "$PLUGINS_JSON" ] || ! grep -qi 'AppPlugin' "$PLUGINS_JSON"; then
+            echo "ERRO: o plugin Capacitor App não foi registrado; botão físico Voltar não funcionará."
+            [ -f "$PLUGINS_JSON" ] && cat "$PLUGINS_JSON" || true
+            exit 1
+          fi
+          echo "Registro nativo do Capacitor App confirmado:"
+          grep -i 'AppPlugin' "$PLUGINS_JSON"
 
       - name: Compilar APK Pro
         env:
