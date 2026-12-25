@@ -106,6 +106,11 @@ export function createPwaBackNavigation({
   }
 
   function onPopstate() {
+    // Após um back/forward o Chromium deixa de honrar ativações antigas para
+    // criar entradas; nunca rearmar sentinela dentro do popstate.
+    hasActivation = false;
+    clearTimeout(activationResetTimer);
+    activationResetTimer = null;
     if (suppressedPopstates > 0) {
       suppressedPopstates -= 1;
       if (suppressedPopstates === 0) clearFailsafe();
