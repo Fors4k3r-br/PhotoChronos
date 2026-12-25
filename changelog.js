@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.6.97';
-export const APP_BUILD = 97;
+export const APP_VERSION = '0.6.98';
+export const APP_BUILD = 98;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.98',
+    build: 98,
+    date: '2026-12-25',
+    changes: [
+      'No Android PWA e no Desktop PWA, Importar ZIP passa a ser a primeira opção e o botão principal da tela inicial de importação.',
+      'Remove a cota diária de 10 fotos somente nos PWAs para permitir testes sem limitação; a cota e as recompensas do APK Free permanecem inalteradas.',
+      'Mantém os fluxos nativos do APK Free/Pro sem alterações.'
+    ]
+  },
   {
     version: '0.6.97',
     build: 97,

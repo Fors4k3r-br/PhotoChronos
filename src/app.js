@@ -4274,7 +4274,7 @@ async function exportCopies(results, maxCount = null) {
     try {
       const out = destinationHandle ? await saveCopyToDirectory(item, date, pairs[i].output, onStage) : await downloadCopy(item, date, pairs[i].output, onStage);
       upsertExportResult(results, { ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
-      if (isFreeEdition()) recordFreePhotosProcessed(1);
+      if (isFreeEdition() && isNativeAndroidApp()) recordFreePhotosProcessed(1);
     } catch (err) {
       upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
     }
@@ -4421,7 +4421,7 @@ async function exportReplace(results, maxCount = null) {
       try { await deleteBackup(recoveryId); }
       catch (cleanupErr) { console.warn('Substituição validada; backup confirmado será limpo na próxima abertura:', cleanupErr); }
       upsertExportResult(results, { ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
-      if (isFreeEdition()) recordFreePhotosProcessed(1);
+      if (isFreeEdition() && isNativeAndroidApp()) recordFreePhotosProcessed(1);
     } catch (err) {
       let message = `${err.message} (original restaurado)`;
       try {
@@ -4459,7 +4459,7 @@ async function startExport() {
     console.error('[PhotoKairos] Edição ausente ou inválida; exportação bloqueada.');
     return;
   }
-  if (isFreeEdition()) {
+  if (isFreeEdition() && isNativeAndroidApp()) {
     try {
       assertFreeQuotaStorage();
     } catch (error) {
@@ -4499,7 +4499,7 @@ async function startExport() {
   let allowedBatchCount = pendingCount;
   state.freeQuotaBonus = 0;
 
-  if (isFreeEdition()) {
+  if (isFreeEdition() && isNativeAndroidApp()) {
     const usedToday = getFreeDailyUsedCount();
     const baseRemaining = getFreeDailyRemainingCount(FREE_DAILY_PHOTO_LIMIT);
     const isOnline = typeof navigator === 'undefined' ? true : Boolean(navigator.onLine);

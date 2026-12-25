@@ -133,8 +133,12 @@
       <h3>Adicione as fotos para começar</h3>
       <p class="muted">Escolha arquivos ou uma pasta inteira. Nada sai do seu aparelho.</p>
       <div class="btn-row">
+        <div class="btn-with-info has-info pwa-only">
+          <label class="btn primary" for="zipFiles">Importar ZIP</label>
+          <button type="button" class="info-btn in-button" data-info-key="pickZip" aria-label="Informações sobre Importar ZIP">i</button>
+        </div>
         <div class="btn-with-info has-info">
-          <label class="btn primary js-pick-files" for="files">Escolher fotos</label>
+          <label class="btn secondary js-pick-files" for="files">Escolher fotos</label>
           <button type="button" class="info-btn in-button" data-info-key="pickFiles" aria-label="Informações sobre Escolher fotos">i</button>
         </div>
         <div class="btn-with-info has-info js-gallery-wrap" hidden>
@@ -144,10 +148,6 @@
         <div class="btn-with-info has-info">
           <button type="button" class="btn secondary js-pick-folder">Escolher pasta</button>
           <button type="button" class="info-btn in-button" data-info-key="pickFolder" aria-label="Informações sobre Escolher pasta">i</button>
-        </div>
-        <div class="btn-with-info has-info pwa-only">
-          <label class="btn secondary" for="zipFiles">Importar ZIP</label>
-          <button type="button" class="info-btn in-button" data-info-key="pickZip" aria-label="Informações sobre Importar ZIP">i</button>
         </div>
       </div>
     </div>
