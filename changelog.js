@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.96';
-export const APP_BUILD = 96;
+export const APP_VERSION = '0.6.97';
+export const APP_BUILD = 97;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.97',
+    build: 97,
+    date: '2026-12-25',
+    changes: [
+      'Android PWA: rearma o sentinela do histórico após interações genuínas do usuário, ignorando eventos sintéticos e mantendo no máximo uma entrada de proteção.',
+      'Android PWA: após popstate, executa a ação contextual e rearma uma única entrada; não rearma quando o segundo toque confirma a saída.',
+      'Unifica a janela de duplo toque em 1500 ms e sincroniza a duração do aviso do primeiro toque; demais ações não exibem toast.',
+      'Preserva integralmente os fluxos APK, Desktop PWA, reload real dos PWAs e retorno à aba Fotos.'
+    ]
+  },
   {
     version: '0.6.96',
     build: 96,

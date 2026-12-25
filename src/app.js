@@ -186,7 +186,7 @@ function hideToast() {
   clearTimeout(toastTimer);
 }
 
-function toast(message, kind = 'info') {
+function toast(message, kind = 'info', durationMs = 1800) {
   const el = $('#toast');
   const messageEl = $('#toastMessage');
   if (!el || !messageEl) return;
@@ -197,7 +197,7 @@ function toast(message, kind = 'info') {
   el.className = `toast show ${normalizedKind}`;
   el.dataset.type = normalizedKind;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, 1800);
+  toastTimer = setTimeout(hideToast, Math.max(0, Number(durationMs) || 1800));
 }
 
 onEvent($('#toastClose'), 'click', hideToast);
@@ -593,7 +593,7 @@ if (nextBtn) {
    Botão físico Voltar (APK) e navegação Voltar (PWA)
    ============================================================ */
 let lastExitBackAt = 0;
-const EXIT_DOUBLE_TAP_MS = 1800;
+const EXIT_DOUBLE_TAP_MS = 1500;
 
 function handleBackNavigation({ nativeExit = false } = {}) {
   if (state.exporting || state.loading) return 'handled';
@@ -656,14 +656,38 @@ function installBackNavigation() {
   }
   if (PLATFORM_ID !== Platform.ANDROID_PWA) return;
 
-  // O Android PWA usa um estado sentinela para receber Voltar sem navegar para fora
-  // durante a navegação interna. No segundo toque em Início/Fotos, deixa o
-  // navegador executar sua saída normal do PWA.
-  try { history.pushState({ photoKairosBackTrap: true }, '', location.href); } catch {}
+  // Android PWA: mantém exatamente um sentinela e o rearma após interação
+  // genuína do usuário. Eventos sintéticos não ativam nem recriam o sentinela.
+  let backTrapArmed = false;
+  let hasTrustedInteraction = false;
+  const armBackTrap = () => {
+    if (backTrapArmed) return;
+    try {
+      history.pushState({ photoKairosBackTrap: true }, '', location.href);
+      backTrapArmed = true;
+    } catch (err) {
+      console.warn('[PhotoKairos][Android PWA] Não foi possível armar o histórico Voltar:', err);
+    }
+  };
+
+  armBackTrap(); // sentinela inicial
+  const noteTrustedInteraction = event => {
+    if (!event?.isTrusted) return;
+    hasTrustedInteraction = true;
+    // Depois de uma interação real, o Chrome passa a reconhecer o ciclo
+    // de histórico. Se o sentinela foi consumido, restaura apenas um.
+    if (hasTrustedInteraction && !backTrapArmed) armBackTrap();
+  };
+  ['pointerup', 'touchend', 'click', 'keydown'].forEach(type => {
+    onEvent(window, type, noteTrustedInteraction, { capture: true, passive: true });
+  });
+
   onEvent(window, 'popstate', () => {
+    backTrapArmed = false; // o navegador acabou de consumir a única entrada
     const result = handleBackNavigation();
     if (result !== 'exit') {
-      try { history.pushState({ photoKairosBackTrap: true }, '', location.href); } catch {}
+      // Não empilha entradas: somente uma reposição por popstate.
+      armBackTrap();
     }
   });
 }
