@@ -1,7 +1,16 @@
-export const APP_VERSION = '0.6.95';
-export const APP_BUILD = 95;
+export const APP_VERSION = '0.6.96';
+export const APP_BUILD = 96;
 
 export const CHANGELOG = [
+  {
+    version: '0.6.96',
+    build: 96,
+    date: '2026-12-25',
+    changes: [
+      'Restaura os arquivos de identidade visual nativa branding/android/free e branding/android/pro necessários à geração dos ícones dos APKs.',
+      'Preserva as correções de integração do botão físico Voltar e do espaçamento superior do APK da versão 0.6.95.'
+    ]
+  },
   {
     version: '0.6.95',
     build: 95,
