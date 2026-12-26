@@ -1117,3 +1117,13 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 .photo.copy-failed .js-retry-copy { margin-top: 6px; width: 100%; border-color: var(--danger); color: var(--danger); }
 
 .home-brand-logo{display:block;width:min(100%,260px);height:auto;max-height:190px;object-fit:contain;margin:0 auto 1rem;border-radius:18px}
+
+.account-panel { margin-top: 16px; padding: 18px; overflow-wrap: anywhere; }
+.account-panel h3, .account-panel p { margin: 0 0 8px; }
+.account-panel p:empty { display: none; }
+.account-panel .account-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.account-panel #accountBalance { font-weight: 600; }
+.account-panel #accountMode { font-size: .875rem; }
+.account-panel #googleButton { max-width: 100%; }
+
+.account-panel .account-retry { order: 2; font-size: .8rem; background: transparent; border: 0; color: var(--muted); text-decoration: underline; }

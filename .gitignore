@@ -4,3 +4,10 @@ dist/
 *.log
 .DS_Store
 Thumbs.db
+
+worker/wrangler.toml
+**/.wrangler/
+**/.dev.vars*
+**/.env*
+*.keystore
+*.jks

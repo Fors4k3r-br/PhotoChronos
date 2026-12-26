@@ -1,7 +1,17 @@
-export const APP_VERSION = '0.7.1';
-export const APP_BUILD = 101;
+export const APP_VERSION = '0.7.2';
+export const APP_BUILD = 102;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.2',
+    build: 102,
+    date: '2026-12-26',
+    changes: [
+      'Login opcional com Google na tela inicial da Web, PWA e APKs Android Free e Pro.',
+      'Minha conta mostra a licença e o saldo informado pelo servidor, com atualização e saída neste dispositivo.',
+      'Sessão local cifrada, com aviso de expiração e recuperação após falhas de conexão. Mantidas as regras locais de exportação.'
+    ]
+  },
   {
     version: '0.7.1',
     build: 101,

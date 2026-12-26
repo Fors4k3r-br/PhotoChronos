@@ -114,6 +114,7 @@ jobs:
       - name: Gerar projeto Android (Capacitor)
         run: |
           ./node_modules/.bin/cap add android
+          node scripts/install-google-android.mjs
 
       - name: Gerar ícones e tela de abertura nativos do PhotoKairos
         env:
@@ -310,12 +311,14 @@ jobs:
           import androidx.core.view.ViewCompat;
           import androidx.core.view.WindowInsetsCompat;
           import br.com.photokairos.saf.PhotoKairosSAFPlugin;
+          import br.com.photokairos.account.PhotoKairosGooglePlugin;
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   registerPlugin(PhotoKairosSAFPlugin.class);
+                  registerPlugin(PhotoKairosGooglePlugin.class);
                   super.onCreate(savedInstanceState);
                   getWindow().getDecorView().setBackgroundColor(Color.parseColor("#172033"));
                   View contentView = findViewById(android.R.id.content);

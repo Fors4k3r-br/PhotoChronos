@@ -1,3 +1,4 @@
+import { mountAccount } from './js/account/panel.js';
 import { APP_VERSION } from '../changelog.js';
 import {
   FREE_DAILY_PHOTO_LIMIT,
@@ -5035,3 +5036,8 @@ else showHome();
 installBackNavigation();
 window.__appReady = true;
 setTimeout(() => offerPendingOriginalRecovery(), 0);
+mountAccount({
+  android: isNativeAndroidApp(),
+  free: isFreeEdition(),
+  localRemaining: () => getFreeDailyRemainingCount(FREE_DAILY_PHOTO_LIMIT)
+});

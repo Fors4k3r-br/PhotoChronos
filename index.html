@@ -113,6 +113,19 @@
       <p class="muted">Ajuste datas e horários de várias imagens de uma só vez, com controle sobre os arquivos e o destino.</p>
       <button type="button" id="startFromHome" class="btn primary">Começar</button>
     </div>
+    <section class="card account-panel" aria-labelledby="accountTitle">
+      <h3 id="accountTitle">Minha conta</h3>
+      <p id="accountProfile"></p>
+      <p id="accountBalance" aria-live="polite"></p>
+      <p id="accountMode" class="muted"></p>
+      <p id="accountMessage" role="status"></p>
+      <div class="account-actions">
+        <button type="button" class="btn secondary" id="accountLogin" disabled>Entrar com Google</button>
+        <div id="googleButton" hidden></div>
+        <button type="button" class="btn secondary" id="accountRefresh" hidden>Atualizar</button>
+        <button type="button" class="btn secondary" id="accountLogout" hidden>Sair</button>
+      </div>
+    </section>
     <h3>O que você pode fazer</h3>
     <div class="home-feature-grid">
       <article class="card home-feature"><strong>Datas e horários</strong><p class="muted">Ajuste a data de captura e distribua horários entre as fotos.</p></article>
