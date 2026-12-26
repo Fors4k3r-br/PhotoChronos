@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.7.3';
-export const APP_BUILD = 103;
+export const APP_VERSION = '0.7.4';
+export const APP_BUILD = 104;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.4',
+    build: 104,
+    date: '2026-12-26',
+    changes: [
+      'A conclusão, o CSV e o diagnóstico distinguem falta de créditos, cancelamento, proteção de GPS e erros reais.',
+      'Processar fotos pendentes retoma somente as fotos que aguardam créditos, mantendo a ordem e as configurações do lote.',
+      'A Revisão do APK Free mostra a disponibilidade da conta e quantas fotos poderão ficar pendentes.',
+      'Minha conta detalha cota, bônus, consumo, saldo e renovação. O aviso de saldo esgotado tem apenas a opção Entendi.'
+    ]
+  },
   {
     version: '0.7.3',
     build: 103,

@@ -116,7 +116,7 @@
     <section class="card account-panel" aria-labelledby="accountTitle">
       <h3 id="accountTitle">Minha conta</h3>
       <p id="accountProfile"></p>
-      <p id="accountBalance" aria-live="polite"></p>
+      <div id="accountBalance" aria-live="polite"></div>
       <p id="accountMode" class="muted"></p>
       <p id="accountMessage" role="status"></p>
       <div class="account-actions">
@@ -388,10 +388,13 @@
   <!-- ETAPA 4 · REVISÃO FINAL E EXECUÇÃO -->
   <section id="step4" class="step" aria-labelledby="t4" hidden>
     <h2 id="t4" class="step-title">Revise antes de salvar</h2>
-    <p id="reviewSummary" class="muted lead"></p>
-    <div id="reviewSaveSummary" class="card summary" aria-live="polite"></div>
-    <div id="reviewNotice" class="notice" hidden></div>
-    <ul id="reviewList" class="review-list"></ul>
+    <div id="reviewContent">
+      <p id="reviewSummary" class="muted lead"></p>
+      <aside id="reviewQuota" class="card review-quota" hidden aria-live="polite"></aside>
+      <div id="reviewSaveSummary" class="card summary" aria-live="polite"></div>
+      <div id="reviewNotice" class="notice" hidden></div>
+      <ul id="reviewList" class="review-list"></ul>
+    </div>
 
     <div id="resultCard" class="card result" hidden aria-live="polite"></div>
   </section>

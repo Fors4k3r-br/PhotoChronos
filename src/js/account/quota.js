@@ -58,7 +58,7 @@ export function exportQuota(session, status, stillConnected) {
         }
         return response.unlimited ? null : id;
       } catch (error) {
-        if (error.status === 409) throw new Error('Saldo insuficiente. Atualize a conta antes de continuar.');
+        if (error.status === 409) throw Object.assign(new Error('Saldo insuficiente. Atualize a conta antes de continuar.'), { code: 'QUOTA_LIMIT' });
         if (error.status === 401) throw new Error('Sessão expirada. Entre novamente.');
         throw new Error('Não foi possível reservar saldo. Confira a conexão e o armazenamento.');
       }

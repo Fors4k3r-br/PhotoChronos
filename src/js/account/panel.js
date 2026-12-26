@@ -3,6 +3,29 @@ import { exchange, getStatus } from './api.js';
 import { saveSession, readSession, clearSession } from './storage.js';
 import { showGoogleButton, signInAndroid, signOutAndroid } from './google.js';
 
+function showBalance(node, result) {
+  const heading = document.createElement('strong');
+  heading.textContent = result.unlimited ? 'Conta Pro · Fotos ilimitadas' : 'Conta Free';
+  node.replaceChildren(heading);
+  if (result.unlimited) return;
+  const details = document.createElement('dl');
+  const add = (label, value) => {
+    const term = document.createElement('dt');
+    const data = document.createElement('dd');
+    term.textContent = label;
+    data.textContent = value;
+    details.append(term, data);
+  };
+  const photos = n => n === 1 ? '1 foto' : n + ' fotos';
+  add('Cota diária', photos(result.baseDailyLimit ?? result.dailyLimit - result.bonusPhotos));
+  add('Créditos adicionais', photos(result.bonusPhotos));
+  add('Fotos utilizadas', photos(result.usedPhotos ?? result.dailyLimit - result.remainingPhotos - (result.reservedPhotos || 0)));
+  if (result.reservedPhotos) add('Em processamento', photos(result.reservedPhotos));
+  add('Saldo disponível', result.remainingPhotos + ' de ' + result.dailyLimit + ' fotos');
+  add('Renovação', 'À meia-noite (Brasília)');
+  node.append(details);
+}
+
 export function mountAccount({ android, free }) {
   const el = id => document.getElementById(id);
   const login = el('accountLogin'), logout = el('accountLogout'), refresh = el('accountRefresh');
@@ -71,10 +94,7 @@ export function mountAccount({ android, free }) {
       const result = await (android && free ? syncQuota(session) : getStatus(session));
       if (run !== generation) return;
       lastSync = Date.now();
-      balance.textContent = result.unlimited ? 'Conta Pro · Fotos ilimitadas'
-        : 'Conta Free · ' + result.remainingPhotos + ' de ' + result.dailyLimit + ' fotos disponíveis · Bônus: ' +
-          result.bonusPhotos + ' · ' + result.quotaDate.split('-').reverse().join('/') + ' (Brasília)' +
-          (result.reservedPhotos ? ' · Em processamento: ' + result.reservedPhotos : '');
+      showBalance(balance, result);
       busy = false;
       render();
     } catch (error) {
@@ -166,6 +186,13 @@ export function mountAccount({ android, free }) {
   const ready = restore();
   return {
     sync,
+    async preview() {
+      await ready;
+      const current = session;
+      if (!current) return null;
+      const result = await getStatus(current);
+      return current === session ? result : null;
+    },
     async authorize() {
       await ready;
       if (!session) throw new Error('Entre com Google em Início → Minha conta para exportar.');

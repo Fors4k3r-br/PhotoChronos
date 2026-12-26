@@ -1,3 +1,4 @@
+import { outcome, classifyResults, outcomeLabel, resultDiagnostic, retryLabel, quotaText } from './js/exportResults.js';
 import { mountAccount } from './js/account/panel.js';
 import { APP_VERSION } from '../changelog.js';
 import { isFreeEdition, isAppEditionConfigured, isNativeAndroidApp } from './js/platform/admobFree.js';
@@ -218,10 +219,15 @@ onEvent(document, 'click', e => {
 
 let activeConfirmResolver = null;
 
-function confirmDialog({ title, text, okLabel }) {
+function confirmDialog({ title, text, okLabel, informational = false }) {
   return new Promise(resolve => {
     const dialog = $('#confirmDialog');
     if (!dialog || typeof dialog.showModal !== 'function') {
+      if (informational) {
+        window.alert(title + '\n\n' + text);
+        resolve(true);
+        return;
+      }
       resolve(window.confirm(`${title}\n\n${text}`));
       return;
     }
@@ -234,7 +240,12 @@ function confirmDialog({ title, text, okLabel }) {
     const okEl = $('#confirmOk');
     if (titleEl) titleEl.textContent = title;
     if (textEl) textEl.textContent = text;
-    if (okEl) okEl.textContent = okLabel;
+    dialog.querySelector('[value="cancel"]').hidden = informational;
+    if (okEl) {
+      okEl.textContent = okLabel;
+      okEl.classList.toggle('danger', !informational);
+      okEl.classList.toggle('primary', informational);
+    }
     dialog.returnValue = 'cancel';
     activeConfirmResolver = accepted => {
       activeConfirmResolver = null;
@@ -389,7 +400,7 @@ function goTo(step, { scroll = true } = {}) {
   });
   if (step === 2) refreshTimeline();
   if (step === 3) refreshSaveStep();
-  if (step === 4) renderReview();
+  if (step === 4 && !state.results) renderReview();
   updateChrome();
   pwaBackNavigation?.sync();
   if (scroll) window.scrollTo({ top: 0, behavior: 'auto' });
@@ -422,6 +433,7 @@ function updateChrome() {
   next.disabled = false;
   back.textContent = 'Voltar';
 
+  $('#reviewContent').hidden = Boolean(state.results);
   const t4 = $('#t4');
   if (t4) {
     t4.textContent = state.results ? 'Resultado' : state.exporting ? 'Salvando as fotos' : 'Como deseja salvar?';
@@ -443,14 +455,14 @@ function updateChrome() {
         const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
         back.textContent = 'Alterar configurações';
         back.disabled = allSucceeded;
-        back.title = allSucceeded ? 'O salvamento foi concluído com sucesso. Inicie uma nova sessão para alterar as configurações.' : 'Permite corrigir as configurações após uma falha.';
+        back.title = allSucceeded ? 'O salvamento foi concluído com sucesso. Inicie uma nova sessão para alterar as configurações.' : 'Permite ajustar as fotos que ainda não foram salvas.';
         next.textContent = 'Nova sessão';
       } else if (state.exporting) {
         back.disabled = true;
         next.disabled = true;
         next.textContent = 'Salvando…';
       } else {
-        next.textContent =
+        next.textContent = state.retryIds ? retryLabel(state.mode, state.retryIds.size) :
           state.mode === 'copy'
             ? `Salvar ${plural(count, 'cópia', 'cópias')}`
             : `Substituir ${plural(count, 'original', 'originais')}`;
@@ -533,6 +545,7 @@ if (backBtn) {
 const nextBtn = $('#nextBtn');
 if (nextBtn) {
   nextBtn.onclick = async () => {
+    if (preparingExport || state.exporting) return;
     switch (state.step) {
       case 1:
         if (state.loading) return toast('Aguarde o carregamento das fotos terminar.', 'warning');
@@ -918,6 +931,7 @@ function buildPhotoKairosDiagnosticPayload(records, attachments = [], attachment
   return {
     app: 'PhotoKairos',
     diagnosticSchemaVersion: 1,
+    exportResults: resultDiagnostic(state.results?.list || state.retryBaseResults || []),
     diagnosticSummary: summarizeDiagnostics(records),
     version: document.getElementById('appVersion')?.textContent || null,
     exportedAt: new Date().toISOString(),
@@ -3294,14 +3308,40 @@ function findDuplicateTimestamps(previewList) {
   return repeatedDates;
 }
 
+let reviewSequence = 0;
+async function refreshReviewQuota(count) {
+  const box = $('#reviewQuota');
+  const seq = ++reviewSequence;
+  box.hidden = true;
+  if (!isNativeAndroidApp() || !isFreeEdition() || state.step !== 4 || state.exporting || state.results) return;
+  box.hidden = false;
+  box.classList.remove('short');
+  box.textContent = 'Consultando créditos…';
+  try {
+    const status = await account.preview();
+    if (seq !== reviewSequence) return;
+    if (!status) {
+      box.textContent = 'Entre com Google em Minha conta para exportar.';
+      return;
+    }
+    box.classList.toggle('short', !status.unlimited && status.remainingPhotos < count);
+    box.textContent = quotaText(status, count);
+  } catch {
+    if (seq === reviewSequence) box.textContent = 'Saldo indisponível. Confira a conexão e atualize Minha conta.';
+  }
+}
+
 function renderReview() {
   if (state.preview.length !== state.items.length) computePreview();
+  const entries = state.retryIds ? state.preview.filter(p => state.retryIds.has(p.id)) : state.preview;
+  const items = state.retryIds ? state.items.filter(item => state.retryIds.has(item.id)) : state.items;
+  void refreshReviewQuota(entries.length);
   const itemById = new Map(state.items.map(item => [item.id, item]));
   const list = $('#reviewList');
   if (!list) return;
   list.replaceChildren();
 
-  const validDates = state.preview.map(p => p.date).filter(d => d instanceof Date && !Number.isNaN(d.getTime()));
+  const validDates = entries.map(p => p.date).filter(d => d instanceof Date && !Number.isNaN(d.getTime()));
   let minDate = null;
   let maxDate = null;
   for (const d of validDates) {
@@ -3315,7 +3355,7 @@ function renderReview() {
       minDate && maxDate
         ? ` · de ${formatDate(minDate, state.showSeconds)} a ${formatDate(maxDate, state.showSeconds)}`
         : '';
-    sumEl.textContent = `${plural(state.preview.length, 'foto', 'fotos')}${rangeText}`;
+    sumEl.textContent = `${plural(entries.length, state.retryIds ? 'foto pendente' : 'foto', state.retryIds ? 'fotos pendentes' : 'fotos')}${rangeText}`;
   }
 
   const saveSummary = $('#reviewSaveSummary');
@@ -3350,29 +3390,29 @@ function renderReview() {
   }
 
   const notices = [];
-  const duplicates = findDuplicateTimestamps(state.preview);
+  const duplicates = findDuplicateTimestamps(entries);
   if (duplicates.length > 0) {
     const sample = duplicates.slice(0, 3).map(d => formatDate(d, state.showSeconds)).join(', ');
     const more = duplicates.length > 3 ? ` (+${duplicates.length - 3})` : '';
     notices.push(`Horários repetidos detectados (${duplicates.length} ${duplicates.length === 1 ? 'horário coincide' : 'horários coincidem'}): ${sample}${more}.`);
   }
 
-  const missingOriginCount = state.preview.filter(p => p.missingSourceDate).length;
+  const missingOriginCount = entries.filter(p => p.missingSourceDate).length;
   if (missingOriginCount > 0) {
     notices.push(`${plural(missingOriginCount, 'foto não possui', 'fotos não possuem')} data na origem (EXIF ou nome do arquivo).`);
   }
 
-  const slow = state.items.filter(x => !isJpeg(x)).length;
+  const slow = items.filter(x => !isJpeg(x)).length;
   if (slow > 0) {
     notices.push(`${plural(slow, 'arquivo não é', 'arquivos não são')} JPEG e usa${slow === 1 ? '' : 'm'} um motor mais lento (a primeira gravação pode levar alguns minutos).`);
   }
 
-  const gpsRedactedItems = state.items.filter(item => item.gpsStatus === 'redacted');
+  const gpsRedactedItems = items.filter(item => item.gpsStatus === 'redacted');
   if (gpsRedactedItems.length > 0) {
     const gpsMessage = isAndroid && !isNativeAndroid
       ? 'No PWA Android, o seletor/provedor de arquivos do sistema pode entregar a foto sem os dados de localização por privacidade. Para preservar o GPS original no Android, utilize o aplicativo APK com permissão de localização de mídia.'
       : 'Os dados GPS chegaram zerados ou incompletos; não é possível determinar apenas pela leitura onde ocorreu a alteração.';
-    notices.push(`${gpsRedactedItems.length} de ${state.items.length} fotos chegaram sem coordenadas GPS. ${gpsMessage}`);
+    notices.push(`${gpsRedactedItems.length} de ${items.length} fotos chegaram sem coordenadas GPS. ${gpsMessage}`);
   }
 
   const notice = $('#reviewNotice');
@@ -3400,6 +3440,7 @@ function renderReview() {
   }
 
   state.preview.forEach((entry, i) => {
+    if (state.retryIds && !state.retryIds.has(entry.id)) return;
     const item = itemById.get(entry.id);
     if (!item) return;
 
@@ -4232,6 +4273,7 @@ async function exportCopies(results, maxCount = null, quota = null) {
   const total = pairs.length;
   let processed = 0;
   let stopReason = '';
+  let quotaStopped = false;
   const stages = destinationHandle
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
     : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'enviando para download'] };
@@ -4241,7 +4283,7 @@ async function exportCopies(results, maxCount = null, quota = null) {
     let reservation = null;
     if (quota) {
       try { reservation = await quota.reserve(); }
-      catch (error) { stopReason = error.message; toast(stopReason, 'warn'); break; }
+      catch (error) { quotaStopped = error.code === 'QUOTA_LIMIT'; stopReason = error.message; toast(stopReason, 'warn'); break; }
       if (exportCancelRequested) {
         await quota.finish(reservation, false).catch(() => toast('Liberação de saldo pendente.', 'warn'));
         break;
@@ -4260,7 +4302,7 @@ async function exportCopies(results, maxCount = null, quota = null) {
       upsertExportResult(results, { ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
       saved = true;
     } catch (err) {
-      upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
+      upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', outcome: exportCancelRequested && /^Cópia SAF cancelada pelo usuário\.$/.test(err.message) ? 'cancelled' : 'error', error: err.message });
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
     processed = i + 1;
@@ -4275,7 +4317,8 @@ async function exportCopies(results, maxCount = null, quota = null) {
     }
   }
   for (const { item, date } of allPairs.slice(processed)) {
-    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : stopReason || 'Foto não processada nesta execução por limite de cota.' });
+    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', outcome: exportCancelRequested ? 'cancelled' : stopReason && !quotaStopped ? 'interrupted' : 'pending',
+      error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : stopReason || 'Foto não processada nesta execução por limite de cota.' });
   }
 }
 
@@ -4368,13 +4411,14 @@ async function exportReplace(results, maxCount = null, quota = null) {
   const total = pairs.length;
   let processed = 0;
   let stopReason = '';
+  let quotaStopped = false;
   const preserveLastModified = getPreserveLastModified();
   for (let i = 0; i < total; i++) {
     if (exportCancelRequested) break;
     let reservation = null;
     if (quota) {
       try { reservation = await quota.reserve(); }
-      catch (error) { stopReason = error.message; toast(stopReason, 'warn'); break; }
+      catch (error) { quotaStopped = error.code === 'QUOTA_LIMIT'; stopReason = error.message; toast(stopReason, 'warn'); break; }
       if (exportCancelRequested) {
         await quota.finish(reservation, false).catch(() => toast('Liberação de saldo pendente.', 'warn'));
         break;
@@ -4446,7 +4490,7 @@ async function exportReplace(results, maxCount = null, quota = null) {
         message = `FALHA CRÍTICA: ${err.message}; a restauração também falhou: ${rollbackErr.message}. O backup persistente foi mantido para recuperação na próxima abertura.`;
       }
       if (backup && !message.startsWith('FALHA CRÍTICA:')) { try { await deleteBackup(recoveryId); } catch {} }
-      upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', error: message });
+      upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', outcome: exportCancelRequested && !message.startsWith('FALHA CRÍTICA') && /^Gravação SAF cancelada pelo usuário\.$/.test(err.message) ? 'cancelled' : 'error', error: message });
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
     processed = i + 1;
@@ -4461,7 +4505,8 @@ async function exportReplace(results, maxCount = null, quota = null) {
     }
   }
   for (const { item, date } of allPairs.slice(processed)) {
-    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : stopReason || 'Foto não processada nesta execução por limite de cota.' });
+    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', outcome: exportCancelRequested ? 'cancelled' : stopReason && !quotaStopped ? 'interrupted' : 'pending',
+      error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : stopReason || 'Foto não processada nesta execução por limite de cota.' });
   }
 }
 
@@ -4480,7 +4525,7 @@ async function runExport() {
     return;
   }
   if (state.mode === 'copy') {
-    collectNamingSettings();
+    if (!state.results) collectNamingSettings();
     const namingValidation = validatePattern(state.namingSettings.pattern);
     if (!namingValidation.ok) {
       if (namingPatternErrorEl) { namingPatternErrorEl.textContent = namingValidation.error; namingPatternErrorEl.hidden = false; }
@@ -4522,7 +4567,8 @@ async function runExport() {
     }
     if (quota.remaining === 0) {
       await confirmDialog({ title: 'Saldo diário esgotado',
-        text: 'Sem fotos disponíveis. Confira o saldo em Minha conta. A cota diária é renovada à meia-noite de Brasília.',
+        informational: true,
+        text: 'Não há créditos disponíveis agora. A cota diária é renovada à meia-noite, no horário de Brasília.',
         okLabel: 'Entendi' });
       return;
     }
@@ -4554,7 +4600,10 @@ async function runExport() {
     }
   }
 
+  state.results = null;
   state.exporting = true;
+  ++reviewSequence;
+  $('#reviewQuota').hidden = true;
   await setKeepScreenOn(true);
   if (cancelSaveBtn) {
     cancelSaveBtn.hidden = false;
@@ -4571,7 +4620,7 @@ async function runExport() {
   const results = state.retryBaseResults ? [...state.retryBaseResults] : [];
   for (const item of pendingItems.filter(item => state.gpsReplaceExcludedIds.has(item.id))) {
     const preview = state.preview.find(entry => entry.id === item.id);
-    results.push({
+    upsertExportResult(results, {
       id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '',
       newDate: preview ? formatDate(preview.date, true) : '', confirmed: '', savedAs: '', ok: false,
       protectedGps: true, gpsStatus: 'redacted', error: 'Dados GPS zerados/incompletos na leitura; original protegido e não substituído.'
@@ -4596,6 +4645,7 @@ async function runExport() {
       toast(`Processamento cancelado · ${plural(results.filter(r => r.ok).length, 'foto concluída', 'fotos concluídas')}.`, 'info');
     }
   }
+  for (const row of results) row.mode ??= state.mode;
   state.results = { list: results, mode: state.mode, destination: destinationHandle?.name || null };
   state.retryBaseResults = null;
   state.retryIds = null;
@@ -4611,48 +4661,90 @@ async function runExport() {
   }
 }
 
+// Mantém a lista acumulada visível se a autorização ou a permissão falhar.
+// A máscara continua planejada sobre o lote original, antes do filtro de IDs.
+async function resumePending() {
+  if (state.exporting || preparingExport || !state.results) return;
+  const previous = state.results;
+  const ids = previous.list.filter(row => outcome(row) === 'pending').map(row => row.id);
+  if (!ids.length) return;
+  state.retryBaseResults = [...previous.list];
+  state.retryIds = new Set(ids);
+  try { await startExport(); }
+  finally {
+    if (state.results === previous) {
+      state.retryIds = null;
+      state.retryBaseResults = null;
+    }
+  }
+}
+
+function appendIncomplete(card, rows, title, message, allowRetry = false) {
+  if (!rows.length) return;
+  const section = document.createElement('section');
+  section.className = 'incomplete-group';
+  const heading = document.createElement('h4');
+  heading.textContent = title;
+  const note = document.createElement('p');
+  note.textContent = message;
+  section.append(heading, note);
+  if (allowRetry) {
+    const retry = document.createElement('button');
+    retry.id = 'resumePending';
+    retry.type = 'button';
+    retry.className = 'btn primary';
+    retry.textContent = 'Processar fotos pendentes';
+    retry.onclick = resumePending;
+    section.append(retry);
+  }
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = plural(rows.length, 'foto', 'fotos');
+  const ul = document.createElement('ul');
+  ul.className = 'result-list';
+  for (const row of rows) {
+    const li = document.createElement('li');
+    li.textContent = row.name;
+    ul.append(li);
+  }
+  details.append(summary, ul);
+  section.append(details);
+  card.append(section);
+}
+
 /* ---- Resultado ---- */
 function renderResult() {
   const { list, mode, destination } = state.results;
-  const okList = list.filter(r => r.ok);
-  const protectedList = list.filter(r => r.protectedGps);
-  const failList = list.filter(r => !r.ok && !r.protectedGps);
+  const { saved: okList, protected: protectedList, error: failList, pending, cancelled, interrupted } = classifyResults(list);
   const card = $('#resultCard');
   if (!card) return;
   card.replaceChildren();
   card.hidden = false;
-
-  const kind = failList.length === 0 && protectedList.length === 0 ? 'ok' : okList.length || protectedList.length ? 'warn' : 'bad';
+  const partial = pending.length || cancelled.length || interrupted.length;
+  const kind = list.length && okList.length === list.length ? 'ok'
+    : failList.length === list.length && list.length ? 'bad' : 'warn';
   const icon = document.createElement('div');
   icon.className = `result-icon ${kind}`;
   icon.textContent = kind === 'ok' ? '✓' : kind === 'warn' ? '!' : '✕';
 
   const title = document.createElement('h3');
-  title.textContent =
-    kind === 'ok'
-      ? mode === 'copy' ? 'Tudo certo!' : 'Originais atualizados!'
-      : kind === 'warn'
-        ? 'Concluído com avisos'
-        : 'Nenhuma foto foi salva';
+  title.textContent = kind === 'ok' ? (mode === 'copy' ? 'Tudo certo!' : 'Originais atualizados!')
+    : kind === 'bad' ? 'Nenhuma foto foi salva'
+    : cancelled.length === list.length ? 'Processamento cancelado'
+    : partial ? 'Processamento parcial' : 'Concluído com avisos';
 
   const where = document.createElement('p');
   where.className = 'where muted';
-  if (failList.length > 0) {
-    const firstFriendly = friendlyError(failList[0].error);
-    const reason = firstFriendly?.text ? ` Causa principal: ${firstFriendly.text}` : '';
-    where.textContent =
-      `${okList.length} de ${okList.length + failList.length} ${okList.length + failList.length === 1 ? 'foto processada' : 'fotos processadas'} sem erro.${reason} Use "Alterar configurações" para ajustar e tentar novamente apenas as fotos que falharam.`;
-  } else if (mode === 'replace') {
-    where.textContent = protectedList.length
-      ? okList.length ? `As demais ${plural(okList.length, 'foto foi', 'fotos foram')} atualizadas; as fotos protegidas não foram tocadas.` : 'Nenhum original foi substituído; todas as fotos foram protegidas.'
-      : 'As datas foram gravadas diretamente nos arquivos originais.';
-  } else if (destination) {
-    where.textContent = `As cópias estão na pasta “${destination}”.`;
-  } else {
-    where.textContent = 'As cópias foram enviadas aos downloads do navegador.';
+  const notes = [];
+  if (okList.length) {
+    if (mode === 'replace') notes.push('As datas foram gravadas nos originais confirmados.');
+    else notes.push(destination ? `As cópias estão na pasta “${destination}”.` : 'As cópias foram enviadas aos downloads do navegador.');
   }
-
-  const gpsRedactedCount = list.filter(r => r.gpsStatus === 'redacted' || r.protectedGps).length;
+  if (failList.length) notes.push('Veja os erros abaixo e use “Alterar configurações” para tentar novamente.');
+  if (protectedList.length) notes.push('Os originais protegidos não foram substituídos.');
+  where.textContent = notes.join(' ');
+  where.hidden = !notes.length;
+  const gpsRedactedCount = okList.filter(r => r.gpsStatus === 'redacted').length + protectedList.length;
 
   const stats = document.createElement('div');
   stats.className = 'stats';
@@ -4663,12 +4755,16 @@ function renderResult() {
       ? plural(okList.length, 'foto salva', 'fotos salvas')
       : plural(okList.length, 'foto atualizada', 'fotos atualizadas');
   stats.append(s1);
-  if (failList.length) {
-    const s2 = document.createElement('span');
-    s2.className = 'stat bad';
-    s2.textContent = plural(failList.length, 'erro', 'erros');
-    stats.append(s2);
-  }
+  const addStat = (value, style) => {
+    const badge = document.createElement('span');
+    badge.className = 'stat ' + style;
+    badge.textContent = value;
+    stats.append(badge);
+  };
+  if (pending.length) addStat(plural(pending.length, 'foto pendente', 'fotos pendentes'), 'warn');
+  if (cancelled.length) addStat(plural(cancelled.length, 'foto cancelada', 'fotos canceladas'), 'neutral');
+  if (interrupted.length) addStat(plural(interrupted.length, 'foto interrompida', 'fotos interrompidas'), 'neutral');
+  if (failList.length || partial) addStat(plural(failList.length, 'erro', 'erros'), failList.length ? 'bad' : 'neutral');
 
   const csvBtn = document.createElement('button');
   csvBtn.type = 'button';
@@ -4686,6 +4782,12 @@ function renderResult() {
   });
 
   card.append(icon, title, where, stats, csvBtn, diagnosticBtn);
+  const notices = document.createDocumentFragment();
+  appendIncomplete(notices, pending, 'Fotos pendentes por falta de créditos',
+    'Quando houver créditos, retome estas fotos sem repetir as que já foram salvas. Mantenha esta sessão aberta.', true);
+  appendIncomplete(notices, cancelled, 'Fotos canceladas', 'Você cancelou o processamento. Use “Alterar configurações” para tentar novamente.');
+  appendIncomplete(notices, interrupted, 'Processamento interrompido', interrupted[0]?.error || 'Verifique sua conexão e tente novamente.');
+  card.insertBefore(notices, csvBtn);
   if (gpsRedactedCount > 0) {
     const gpsWarning = document.createElement('p');
     gpsWarning.className = 'muted';
@@ -4700,7 +4802,7 @@ function renderResult() {
         : protectedList.length
           ? `${protectedList.length} ${protectedList.length === 1 ? 'foto apresentou' : 'fotos apresentaram'} dados GPS zerados/incompletos e foram protegidas contra substituição. ${platformNote}`
           : `${gpsRedactedCount} ${gpsRedactedCount === 1 ? 'original foi substituído' : 'originais foram substituídos'} após confirmação, embora os dados GPS estivessem zerados/incompletos. ${platformNote}`;
-    card.insertBefore(gpsWarning, stats);
+    card.insertBefore(gpsWarning, csvBtn);
   }
 
   if (protectedList.length) {
@@ -4712,7 +4814,7 @@ function renderResult() {
 
   if (failList.length) {
     const h = document.createElement('h4');
-    h.textContent = 'Fotos com problema';
+    h.textContent = 'Erros de processamento';
     const ul = document.createElement('ul');
     ul.className = 'result-list';
     for (const r of failList) {
@@ -4768,7 +4870,7 @@ function renderResult() {
 }
 
 async function downloadReport() {
-  const { list, mode } = state.results;
+  const { list } = state.results;
   const headers = ['Arquivo original', 'Arquivo salvo', 'Data anterior', 'Nova data', 'Data confirmada', 'GPS na importação', 'Situação', 'Observação'];
   const rows = list.map(r => [
     r.name,
@@ -4777,8 +4879,8 @@ async function downloadReport() {
     r.newDate,
     r.confirmed,
     r.gpsStatus === 'redacted' ? 'GPS zerado/incompleto na leitura' : r.gpsStatus === 'valid' ? 'GPS válido' : r.gpsStatus === 'absent' ? 'Sem GPS' : 'Não verificado',
-    r.protectedGps ? 'Protegida (não substituída)' : r.ok ? (mode === 'copy' ? 'Cópia salva' : 'Original atualizado') : 'Erro',
-    r.protectedGps ? 'Dados GPS zerados/incompletos na leitura; original não foi tocado.' : r.ok ? '' : friendlyError(r.error).text + ' | ' + r.error
+    outcomeLabel(r),
+    outcome(r) === 'error' ? friendlyError(r.error).text + ' | ' + r.error : r.error || ''
   ]);
   const csvContent = toCsv(headers, rows);
   const filename = `relatorio_organizador_${timestampForFile()}.csv`;

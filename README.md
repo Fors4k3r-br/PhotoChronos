@@ -2,6 +2,19 @@
 
 A versão e o build ficam em `changelog.js`. Os comandos `npm run check` e `npm run build` atualizam os caches do Service Worker a partir de APP_BUILD.
 
+## Atualização da 0.7.3 · Pendências
+
+Copie o conteúdo de PhotoKairos-main para a raiz do projeto, incluindo as pastas ocultas. Preserve o wrangler.toml local. Se a Etapa 3 já está em produção, atualize apenas o cliente pelo GitHub Pages e pelos workflows dos APKs. Não republique o Worker, não recrie o segredo e não reaplique migrações.
+
+A retomada vale para o lote aberto. Nova sessão descarta a fila. Mantenha o app aberto e a permissão da pasta até concluir. O botão Processar fotos pendentes considera apenas os itens sem créditos. Para erros, cancelamentos ou mudanças de configuração, use Alterar configurações. A numeração dos nomes é calculada sobre o lote original. O saldo na Revisão é uma consulta. O servidor autoriza novamente ao salvar.
+
+### Roteiro de verificação
+
+1. No APK Free com conta Free, confira cota, adicionais, fotos utilizadas, saldo e renovação. Selecione mais fotos do que o saldo, por exemplo 10 com 8 disponíveis. Use uma pasta vazia. Confira a previsão na Revisão.
+2. Aceite salvar 8. Confira 8 salvas, 2 pendentes e 0 erros. Exporte CSV e diagnóstico. Procure a coluna Situação e a seção exportResults do JSON. Os contadores nessa seção representam o lote, separados dos avisos técnicos.
+3. Toque em Processar fotos pendentes sem saldo. O aviso deve exibir apenas Entendi. Após a renovação ou liberação de créditos de teste, retome na mesma sessão. Verifique 10 arquivos distintos, incluindo os dois últimos com datas e nomes previstos, e apenas dois consumos adicionais.
+4. Em outro lote parcial, use Alterar configurações e avance à Revisão. Confira a quantidade pendente no botão e na lista. Confirme que o APK Pro e a Web continuam ilimitados.
+
 ## Etapa 3 · Licença e consumo
 
 No APK Free, é possível escolher e preparar fotos sem entrar. Para exportar, entre com Google e mantenha acesso à internet, inclusive com uma conta Pro. Para cópias, escolha uma pasta em Salvar. O aplicativo verifica a gravação antes de confirmar o consumo. O APK Pro e a Web continuam ilimitados, sem depender de login para exportar.

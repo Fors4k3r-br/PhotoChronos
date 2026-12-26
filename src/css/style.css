@@ -1127,3 +1127,20 @@ html.capacitor-android .action-inner .btn { min-height: 46px; }
 .account-panel #googleButton { max-width: 100%; }
 
 .account-panel .account-retry { order: 2; font-size: .8rem; background: transparent; border: 0; color: var(--muted); text-decoration: underline; }
+
+/* Saldo da conta, revisão e conclusão parcial */
+#accountBalance:not(:empty) { margin: 12px 0; }
+#accountBalance strong { color: var(--primary); }
+#accountBalance dl { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 0 8px; margin: 8px 0; padding: 6px 12px; background: var(--surface-2); border-radius: 12px; font-size: .9rem; }
+#accountBalance dt, #accountBalance dd { padding: 7px 0; margin: 0; }
+#accountBalance dt { font-weight: 400; color: var(--muted); }
+#accountBalance dd { text-align: right; font-variant-numeric: tabular-nums; }
+.review-quota { margin-bottom: 14px; padding: 14px 16px; color: var(--primary); background: var(--primary-weak); font-weight: 600; }
+.review-quota.short, .result .stat.warn, .result .incomplete-group { color: var(--warn-text); background: var(--warn-bg); }
+.stat.neutral { background: var(--surface-2); color: var(--muted); }
+.result .incomplete-group { text-align: left; padding: 16px; border-radius: 14px; margin: 14px 0; }
+.result .incomplete-group h4 { margin: 0; color: inherit; }
+.incomplete-group p { margin: 8px 0 12px; font-size: .92rem; }
+.incomplete-group summary { padding: 10px 0 0; cursor: pointer; }
+.incomplete-group .result-list { margin-top: 8px; color: var(--text); }
+#resumePending { width: 100%; height: auto; white-space: normal; }
