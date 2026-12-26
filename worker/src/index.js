@@ -140,53 +140,74 @@ async function handleGoogleLogin(request, env) {
   return json({ sessionToken: session, expiresIn: SESSION_TTL_SECONDS, user: { id: user.id, email: user.email, name: user.display_name, edition: user.edition } });
 }
 
+// Reservas ficam fora de used_photos até a confirmação de uma gravação.
+// O mesmo predicado protege a consulta, a reserva e o consumo direto.
+const live = "status='pending' AND created_at > datetime('now','-15 minutes')";
+const held = `(SELECT COALESCE(SUM(photo_count),0) FROM usage_events e
+  WHERE e.user_id=daily_quotas.user_id AND e.quota_date=daily_quotas.quota_date AND ${live})`;
+
 async function handleStatus(userId, env) {
-  const user = await env.DB.prepare('SELECT edition FROM users WHERE id=?').bind(userId).first();
-  if (!user) return json({ error: 'user-not-found' }, 404);
   const date = saoPauloDate();
   await ensureDailyQuota(env.DB, userId, date);
-  const quota = await env.DB.prepare('SELECT used_photos, bonus_photos, reward_count FROM daily_quotas WHERE user_id=? AND quota_date=?').bind(userId, date).first();
-  const pro = user.edition === 'pro';
-  const limit = 10 + Number(quota.bonus_photos || 0);
-  return json({ edition: user.edition, quotaDate: date, unlimited: pro, dailyLimit: pro ? null : limit, baseDailyLimit: 10, bonusPhotos: Number(quota.bonus_photos || 0), rewardCount: Number(quota.reward_count || 0), usedPhotos: Number(quota.used_photos || 0), remainingPhotos: pro ? null : Math.max(0, limit - Number(quota.used_photos || 0)) });
+  const row = await env.DB.prepare(`SELECT edition, used_photos, bonus_photos, reward_count, ${held} AS reserved
+    FROM daily_quotas JOIN users ON users.id=daily_quotas.user_id WHERE user_id=? AND quota_date=?`)
+    .bind(userId, date).first();
+  if (!row) return json({ error: 'user-not-found' }, 404);
+  const pro = row.edition === 'pro';
+  const limit = 10 + row.bonus_photos;
+  return json({ accountId: userId, edition: row.edition, quotaDate: date, unlimited: pro,
+    dailyLimit: pro ? null : limit, baseDailyLimit: 10, bonusPhotos: row.bonus_photos,
+    rewardCount: row.reward_count, usedPhotos: row.used_photos, reservedPhotos: row.reserved,
+    remainingPhotos: pro ? null : Math.max(0, limit - row.used_photos - row.reserved) });
 }
 
-async function handleConsume(userId, request, env) {
+async function handleConsume(userId, request, env, action) {
   const body = await request.json().catch(() => null);
-  const operationId = String(body?.operationId || request.headers.get('x-request-id') || '').trim();
-  const photoCount = Number(body?.photoCount);
-  if (!/^[A-Za-z0-9_-]{12,100}$/.test(operationId) || !Number.isSafeInteger(photoCount) || photoCount < 1 || photoCount > 10000) {
+  const operationId = body?.operationId ?? request.headers.get('x-request-id');
+  const count = action === 'consume' ? body?.photoCount : 1;
+  if (typeof operationId !== 'string' || !/^[A-Za-z0-9_-]{12,100}$/.test(operationId) ||
+      !Number.isSafeInteger(count) || count < 1 || count > 10000) {
     return json({ error: 'invalid-consumption-request' }, 400);
   }
-  const user = await env.DB.prepare('SELECT edition FROM users WHERE id=?').bind(userId).first();
-  if (!user) return json({ error: 'user-not-found' }, 404);
-  if (user.edition === 'pro') return json({ ok: true, unlimited: true, chargedPhotos: 0 });
   const date = saoPauloDate();
-  await ensureDailyQuota(env.DB, userId, date);
-  const existing = await env.DB.prepare('SELECT photo_count, status FROM usage_events WHERE operation_id=? AND user_id=?').bind(operationId, userId).first();
-  if (existing) {
-    if (Number(existing.photo_count) !== photoCount) return json({ error: 'operation-id-conflict' }, 409);
-    if (existing.status === 'completed') return json({ ok: true, idempotent: true, chargedPhotos: photoCount });
-    if (existing.status === 'rejected') return json({ error: 'daily-quota-exceeded' }, 409);
-    return json({ error: 'operation-in-progress' }, 409);
+  const query = (sql, ...args) => env.DB.prepare(sql).bind(...args);
+  const key = 'operation_id=? AND user_id=? AND photo_count=?';
+  const event = (sql) => query(sql, operationId, userId, count);
+  const ops = [];
+  if (action === 'reserve' || action === 'consume') {
+    const user = await query('SELECT edition FROM users WHERE id=?', userId).first();
+    if (!user) return json({ error: 'user-not-found' }, 404);
+    if (user.edition === 'pro') return json({ ok: true, unlimited: true, chargedPhotos: 0 });
+    await ensureDailyQuota(env.DB, userId, date);
+    // O lote do D1 mantém a verificação e a reserva na mesma transação.
+    ops.push(query(`INSERT OR IGNORE INTO usage_events (operation_id,user_id,quota_date,photo_count,status)
+      SELECT ?,user_id,quota_date,?,CASE WHEN used_photos+?+${held} <= 10+bonus_photos
+        THEN 'pending' ELSE 'rejected' END FROM daily_quotas WHERE user_id=? AND quota_date=?`,
+      operationId, count, count, userId, date));
   }
-
-  const statements = [
-    env.DB.prepare(`INSERT OR IGNORE INTO usage_events (operation_id, user_id, quota_date, photo_count, status, created_at)
-      VALUES (?, ?, ?, ?, 'pending', CURRENT_TIMESTAMP)`).bind(operationId, userId, date, photoCount),
-    env.DB.prepare(`UPDATE usage_events SET status='processing' WHERE operation_id=? AND user_id=? AND status='pending' AND photo_count=?`).bind(operationId, userId, photoCount),
-    env.DB.prepare(`UPDATE daily_quotas SET used_photos=used_photos+?, updated_at=CURRENT_TIMESTAMP
-      WHERE user_id=? AND quota_date=? AND used_photos+? <= 10+bonus_photos
-      AND EXISTS (SELECT 1 FROM usage_events WHERE operation_id=? AND user_id=? AND status='processing')`)
-      .bind(photoCount, userId, date, photoCount, operationId, userId),
-    env.DB.prepare(`UPDATE usage_events SET status=CASE WHEN changes()=1 THEN 'completed' ELSE 'rejected' END
-      WHERE operation_id=? AND user_id=? AND status='processing'`).bind(operationId, userId)
-  ];
-  const results = await env.DB.batch(statements);
-  const event = await env.DB.prepare('SELECT status FROM usage_events WHERE operation_id=? AND user_id=?').bind(operationId, userId).first();
-  if (event?.status === 'completed') return json({ ok: true, chargedPhotos: photoCount });
-  if (event?.status === 'rejected') return json({ error: 'daily-quota-exceeded', message: 'Créditos diários insuficientes.' }, 409);
-  return json({ error: 'consumption-not-confirmed', batchChanges: results?.map(r => r.meta?.changes ?? null) }, 409);
+  ops.push(event(`UPDATE usage_events SET status='rejected' WHERE ${key} AND status='pending'
+    AND created_at <= datetime('now','-15 minutes')`));
+  if (action === 'cancel') {
+    ops.push(event(`UPDATE usage_events SET status='rejected' WHERE ${key} AND status='pending'`));
+  } else if (action === 'commit' || action === 'consume') {
+    // Somente a primeira transição de pending para processing permite o débito.
+    ops.push(event(`UPDATE usage_events SET status='processing' WHERE ${key} AND status='pending'`),
+      query(`UPDATE daily_quotas SET used_photos=used_photos+?, updated_at=CURRENT_TIMESTAMP
+        WHERE user_id=? AND quota_date=(SELECT quota_date FROM usage_events WHERE ${key} AND status='processing')`,
+        count, userId, operationId, userId, count),
+      event(`UPDATE usage_events SET status='completed' WHERE ${key} AND status='processing'`));
+  }
+  ops.push(event(`SELECT status,quota_date FROM usage_events WHERE ${key}`));
+  const results = await env.DB.batch(ops);
+  const row = results.at(-1).results[0];
+  if (!row) return json({ error: 'operation-id-conflict' }, 409);
+  if (action === 'cancel' && row.status === 'rejected') return json({ ok: true, cancelled: true });
+  if (row.status === 'rejected') return json({ error: 'daily-quota-exceeded' }, 409);
+  if (action === 'reserve' && row.status === 'pending' && row.quota_date === date)
+    return json({ ok: true, reserved: true });
+  if (row.status === 'completed' && ['consume','commit'].includes(action))
+    return json({ ok: true, chargedPhotos: count });
+  return json({ error: 'operation-id-conflict' }, 409);
 }
 
 async function route(request, env) {
@@ -200,7 +221,8 @@ async function route(request, env) {
   const userId = await authenticate(request, env);
   if (!userId) return json({ error: 'unauthorized' }, 401);
   if (url.pathname === '/api/status' && request.method === 'GET') return handleStatus(userId, env);
-  if (url.pathname === '/api/consume' && request.method === 'POST') return handleConsume(userId, request, env);
+  const usage = url.pathname.match(/^\/api\/(consume|reserve|commit|cancel)$/);
+  if (usage && request.method === 'POST') return handleConsume(userId, request, env, usage[1]);
   return json({ error: 'not-found' }, 404);
 }
 

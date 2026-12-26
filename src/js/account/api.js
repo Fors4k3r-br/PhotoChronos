@@ -36,3 +36,16 @@ export async function getStatus(session) {
   }
   return data;
 }
+
+export async function usage(session, action, operationId) {
+  if (!['reserve','commit','cancel'].includes(action)) throw new Error('Operação inválida');
+  const response = await request('/api/' + action, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + session.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ operationId })
+  });
+  if (response.ok !== true || !(action === 'reserve' ? response.reserved === true || response.unlimited === true
+    : action === 'commit' ? response.chargedPhotos === 1 : response.cancelled === true)) {
+    throw new Error('Confirmação inválida');
+  }
+  return response;
+}

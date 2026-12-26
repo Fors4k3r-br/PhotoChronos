@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'photokairos-shell-v102';
-const ASSET_CACHE = 'photokairos-assets-v102';
+const SHELL_CACHE = 'photokairos-shell-v103';
+const ASSET_CACHE = 'photokairos-assets-v103';
 
 const SCOPE = new URL(self.registration.scope);
 const BASE_PATH = SCOPE.pathname.endsWith('/') ? SCOPE.pathname : `${SCOPE.pathname}/`;

@@ -1,6 +1,6 @@
 # PhotoKairos API (Cloudflare Workers + D1)
 
-Backend inicial para identidade Google, sessão própria e consulta/consumo de créditos diários.
+Backend para identidade Google, sessão própria e consulta/consumo de créditos diários.
 
 ## Recursos nesta etapa
 
@@ -10,7 +10,7 @@ Backend inicial para identidade Google, sessão própria e consulta/consumo de c
 - `GET /api/health`: verificação simples do serviço.
 - `POST /api/reward-ad`: permanece desabilitado (HTTP 501) até a validação criptográfica do callback SSV do AdMob ser implementada. O cliente nunca deve poder conceder créditos por conta própria.
 
-A edição Pro só pode ser concedida por configuração administrativa (`PRO_ADMIN_EMAILS`) nesta etapa. Não aceite `edition`, `userId` ou quantidade de bônus enviados pelo cliente como autoridade.
+A licença é administrada no D1 ou por PRO_ADMIN_EMAILS. Não aceite `edition`, `userId` ou quantidade de bônus enviados pelo cliente como autoridade.
 
 ## Preparação Cloudflare
 
@@ -33,11 +33,18 @@ Retorna `sessionToken`, `expiresIn` e `user` (`id`, `email`, `name`, `edition`).
 
 ### `GET /api/status`
 
-Retorna `edition`, `quotaDate`, `unlimited`, `baseDailyLimit`, `dailyLimit`, `bonusPhotos`, `rewardCount`, `usedPhotos` e `remainingPhotos`.
+Além da licença, data e contadores, retorna `accountId` e `reservedPhotos`. O saldo exclui reservas ativas. A virada do dia segue America/Sao_Paulo.
 
-### `POST /api/consume`
+### Reserva e confirmação por foto
 
-Body: `{ "operationId": "identificador-unico-por-exportacao", "photoCount": 3 }`. O identificador deve ser reutilizado em tentativas de sincronização da mesma exportação. A API só contabiliza fotos efetivamente salvas; a integração cliente deverá enviar o evento depois da confirmação de gravação.
+As rotas POST autenticadas abaixo recebem JSON com `operationId`, um UUID novo para cada tentativa de gravação. Repita o mesmo ID ao reenviar uma requisição sem resposta.
+
+- `/api/reserve` verifica a licença. Para Pro, devolve unlimited sem evento. Para Free, reserva uma foto por até 15 minutos. O lote transacional D1 impede que duas solicitações obtenham o último crédito.
+- `/api/commit` confirma uma reserva após a gravação validada, na data da reserva. Reenvios não repetem o débito.
+- `/api/cancel` encerra a reserva sem débito após erro ou cancelamento. Eventos vencidos deixam de contar automaticamente, mesmo se o registro continuar pending.
+- `/api/consume` continua aceitando operationId e photoCount para consumo direto, respeitando as reservas.
+
+Se faltar rede após a gravação, o app interrompe o lote e guarda a ação e o UUID por conta para sincronização. Reservas vencidas não são debitadas retroativamente. Uma interrupção entre a gravação e o registro local da confirmação pode deixar uma foto sem débito. O servidor não consegue verificar diretamente gravações locais em clientes modificados. Uma nova exportação deliberada cria outro evento.
 
 ## Observações de segurança e escopo
 
@@ -45,5 +52,4 @@ Body: `{ "operationId": "identificador-unico-por-exportacao", "photoCount": 3 }`
 - A sessão é assinada com `SESSION_SECRET`; rotacione-a com planejamento, pois a troca invalida sessões existentes.
 - A cota base é 10 fotos por dia. Bônus serão sempre registrados pelo servidor e associados à data de São Paulo.
 - A rota de recompensa está intencionalmente fechada até a integração SSV do AdMob. Não substitua essa validação por uma chamada autenticada do app.
-- A integração do cliente, login visual, sincronização offline e botão “Adicionar créditos” pertencem às etapas seguintes; esta etapa não altera seleção de fotos, GPS, SAF, permissões ou AdMob nativo.
 - Configure regras de rate limiting no Cloudflare antes de disponibilizar publicamente.

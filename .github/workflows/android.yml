@@ -61,6 +61,7 @@ jobs:
           VITE_APP_EDITION: pro
         run: |
           npm run check
+          npm run test:account
           npm run build
 
       - name: Configurar identificador Pro no Capacitor antes de gerar projeto Android

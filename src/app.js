@@ -1,20 +1,6 @@
 import { mountAccount } from './js/account/panel.js';
 import { APP_VERSION } from '../changelog.js';
-import {
-  FREE_DAILY_PHOTO_LIMIT,
-  FREE_REWARD_BONUS_PHOTOS,
-  getFreeDailyRemainingCount,
-  getFreeDailyUsedCount,
-  isFreeEdition,
-  isAppEditionConfigured,
-  assertFreeQuotaStorage,
-  isNativeAndroidApp,
-  recordFreePhotosProcessed,
-  showFreeRewardedAd,
-  hasRequiredPrivacyOptions,
-  initializeFreeAdConsent,
-  showAdMobPrivacyOptions
-} from './js/platform/admobFree.js';
+import { isFreeEdition, isAppEditionConfigured, isNativeAndroidApp } from './js/platform/admobFree.js';
 import {
   canPickDestinationFolder,
   describeFileAccessCapabilities,
@@ -116,7 +102,6 @@ const state = {
   results: null,
   retryBaseResults: null,
   retryIds: null,
-  freeQuotaBonus: 0,
   gpsReplaceExcludedIds: new Set()
 };
 let homeView = true;
@@ -210,23 +195,7 @@ function toast(message, kind = 'info', durationMs = null) {
 
 onEvent($('#toastClose'), 'click', hideToast);
 
-const privacyOptionsBtn = $('#privacyOptionsBtn');
-if (privacyOptionsBtn && isFreeEdition() && isNativeAndroidApp()) {
-  privacyOptionsBtn.hidden = true;
-  onEvent(privacyOptionsBtn, 'click', async () => {
-    try {
-      await showAdMobPrivacyOptions();
-      privacyOptionsBtn.hidden = !hasRequiredPrivacyOptions();
-    } catch (error) {
-      console.warn('[PhotoKairos][AdMob][UMP] Falha ao abrir opções de privacidade:', error);
-      toast('Não foi possível abrir as opções de privacidade dos anúncios.', 'warn');
-    }
-  });
-  initializeFreeAdConsent().finally(() => {
-    privacyOptionsBtn.hidden = !hasRequiredPrivacyOptions();
-  });
-}
-
+// As recompensas voltarão com a validação SSV. Não iniciar o SDK no login.
 function syncGalleryButtonVisibility() {
   const showGallery = Boolean(isAndroid);
   $$('.js-pick-gallery').forEach(el => {
@@ -502,7 +471,7 @@ function showHome() {
   pwaBackNavigation?.sync();
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
-if (homeNavButton) homeNavButton.onclick = showHome;
+if (homeNavButton) homeNavButton.onclick = () => { if (!preparingExport && !state.exporting) showHome(); };
 const startFromHome = $('#startFromHome');
 async function startFromHomeWithPermissions() {
   if (isNativeAndroid) {
@@ -536,7 +505,7 @@ if (startFromHome) startFromHome.onclick = () => { void startFromHomeWithPermiss
 $$('.stepper button[data-step]').forEach(button => {
   button.onclick = () => {
     const target = Number(button.dataset.step);
-    if (state.exporting || target > state.maxStep || target === state.step) return;
+    if (preparingExport || state.exporting || target > state.maxStep || target === state.step) return;
     goTo(target);
   };
 });
@@ -544,7 +513,7 @@ $$('.stepper button[data-step]').forEach(button => {
 const backBtn = $('#backBtn');
 if (backBtn) {
   backBtn.onclick = () => {
-    if (state.exporting) return;
+    if (preparingExport || state.exporting) return;
     lastExitBackAt = 0;
     if (state.step === 4 && state.results) {
       const allSucceeded = state.results.list.length > 0 && state.results.list.every(result => result.ok);
@@ -607,6 +576,7 @@ const EXIT_DOUBLE_TAP_MS = 1500;
 
 function handleBackNavigation({ nativeExit = false } = {}) {
   if (state.exporting || state.loading) return 'handled';
+  if (preparingExport) return 'handled';
 
   if (homeView || state.step === 1) {
     const now = Date.now();
@@ -3361,7 +3331,7 @@ function renderReview() {
       const destinationLine = document.createElement('p');
       destinationLine.textContent = destinationHandle
         ? `Destino: ${getDestinationLabelText(destinationHandle)}`
-        : 'Destino: downloads do navegador';
+        : isFreeEdition() && isNativeAndroidApp() ? 'Destino: escolha uma pasta em Salvar' : 'Destino: downloads do navegador';
       saveSummary.append(destinationLine);
       const settings = normalizeSettings(state.namingSettings);
       const namingLine = document.createElement('p');
@@ -3558,7 +3528,9 @@ function refreshSaveStep() {
     }
     if (destLabel && !destinationHandle) {
       destLabel.textContent = caps.androidSaf
-        ? 'Nenhuma pasta SAF escolhida. Escolha uma pasta no Android ou deixe para baixar/compartilhar.'
+        ? (isFreeEdition() && isNativeAndroidApp()
+          ? 'Escolha uma pasta no Android para confirmar a gravação das cópias.'
+          : 'Nenhuma pasta SAF escolhida. Escolha uma pasta no Android ou deixe para baixar/compartilhar.')
         : 'Nenhuma pasta escolhida. Por padrão, as cópias serão enviadas aos downloads do navegador.';
     }
   }
@@ -4254,17 +4226,28 @@ function upsertExportResult(results, result) {
   else results.push(result);
 }
 
-async function exportCopies(results, maxCount = null) {
+async function exportCopies(results, maxCount = null, quota = null) {
   const allPairs = getNamedExportPairs().filter(pair => !state.retryIds || state.retryIds.has(pair.item.id));
   const pairs = Number.isInteger(maxCount) && maxCount >= 0 ? allPairs.slice(0, maxCount) : allPairs;
   const total = pairs.length;
   let processed = 0;
+  let stopReason = '';
   const stages = destinationHandle
     ? { write: [0, 'gravando a data'], verify: [0.4, 'verificando'], save: [0.65, 'salvando na pasta'], check: [0.85, 'conferindo a cópia'] }
     : { write: [0, 'gravando a data'], verify: [0.5, 'verificando'], save: [0.9, 'enviando para download'] };
 
   for (let i = 0; i < total; i++) {
     if (exportCancelRequested) break;
+    let reservation = null;
+    if (quota) {
+      try { reservation = await quota.reserve(); }
+      catch (error) { stopReason = error.message; toast(stopReason, 'warn'); break; }
+      if (exportCancelRequested) {
+        await quota.finish(reservation, false).catch(() => toast('Liberação de saldo pendente.', 'warn'));
+        break;
+      }
+    }
+    let saved = false;
     const { item, date } = pairs[i];
     const onStage = stage => {
       const [fraction, text] = stages[stage] || [0, stage];
@@ -4275,15 +4258,24 @@ async function exportCopies(results, maxCount = null) {
     try {
       const out = destinationHandle ? await saveCopyToDirectory(item, date, pairs[i].output, onStage) : await downloadCopy(item, date, pairs[i].output, onStage);
       upsertExportResult(results, { ...row, ok: true, savedAs: out.savedAs, confirmed: formatExifDate(out.confirmed, true) || row.newDate, error: '' });
-      if (isFreeEdition() && isNativeAndroidApp()) recordFreePhotosProcessed(1);
+      saved = true;
     } catch (err) {
       upsertExportResult(results, { ...row, ok: false, savedAs: '', confirmed: '', error: err.message });
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
     processed = i + 1;
+    // Uma falha de rede após a gravação nunca dispara restauração do arquivo.
+    if (reservation) {
+      try { await quota.finish(reservation, saved); }
+      catch {
+        stopReason = 'Sincronização pendente. Reconecte-se e atualize Minha conta.';
+        toast(stopReason, 'warn');
+        break;
+      }
+    }
   }
   for (const { item, date } of allPairs.slice(processed)) {
-    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : 'Foto não processada nesta execução por limite de cota.' });
+    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : stopReason || 'Foto não processada nesta execução por limite de cota.' });
   }
 }
 
@@ -4370,14 +4362,25 @@ function recordSaveIntegrityDiagnostic(item, expected, actual, integrity, target
   renderThumbDiagnosticPanel();
 }
 
-async function exportReplace(results, maxCount = null) {
+async function exportReplace(results, maxCount = null, quota = null) {
   const allPairs = getOrderedExportPairs().filter(pair => (!state.retryIds || state.retryIds.has(pair.item.id)) && !state.gpsReplaceExcludedIds.has(pair.item.id));
   const pairs = Number.isInteger(maxCount) && maxCount >= 0 ? allPairs.slice(0, maxCount) : allPairs;
   const total = pairs.length;
   let processed = 0;
+  let stopReason = '';
   const preserveLastModified = getPreserveLastModified();
   for (let i = 0; i < total; i++) {
     if (exportCancelRequested) break;
+    let reservation = null;
+    if (quota) {
+      try { reservation = await quota.reserve(); }
+      catch (error) { stopReason = error.message; toast(stopReason, 'warn'); break; }
+      if (exportCancelRequested) {
+        await quota.finish(reservation, false).catch(() => toast('Liberação de saldo pendente.', 'warn'));
+        break;
+      }
+    }
+    let saved = false;
     const { item, date } = pairs[i];
     const row = { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked' };
     let backup = null;
@@ -4422,7 +4425,7 @@ async function exportReplace(results, maxCount = null) {
       try { await deleteBackup(recoveryId); }
       catch (cleanupErr) { console.warn('Substituição validada; backup confirmado será limpo na próxima abertura:', cleanupErr); }
       upsertExportResult(results, { ...row, ok: true, savedAs: item.file.name, confirmed: formatExifDate(check.date, true) || row.newDate, error: '' });
-      if (isFreeEdition() && isNativeAndroidApp()) recordFreePhotosProcessed(1);
+      saved = true;
     } catch (err) {
       let message = `${err.message} (original restaurado)`;
       try {
@@ -4447,27 +4450,34 @@ async function exportReplace(results, maxCount = null) {
     }
     saveProgress.set((i + 1) / total, `Foto ${i + 1} de ${total} · ${item.file.name} — concluída`);
     processed = i + 1;
+    // Uma falha de rede após a gravação nunca dispara restauração do arquivo.
+    if (reservation) {
+      try { await quota.finish(reservation, saved); }
+      catch {
+        stopReason = 'Sincronização pendente. Reconecte-se e atualize Minha conta.';
+        toast(stopReason, 'warn');
+        break;
+      }
+    }
   }
   for (const { item, date } of allPairs.slice(processed)) {
-    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : 'Foto não processada nesta execução por limite de cota.' });
+    upsertExportResult(results, { id: item.id, name: item.file.name, oldDate: formatExifDate(item.metadataDate, true) || '', newDate: formatDate(date, true), gpsStatus: item.gpsStatus || 'not_checked', ok: false, savedAs: '', confirmed: '', error: exportCancelRequested ? 'Processamento cancelado antes desta foto.' : stopReason || 'Foto não processada nesta execução por limite de cota.' });
   }
 }
 
+let preparingExport = false;
 async function startExport() {
-  if (state.exporting) return;
+  if (preparingExport || state.exporting) return;
+  preparingExport = true;
+  try { await runExport(); }
+  finally { preparingExport = false; }
+}
+
+async function runExport() {
   if (!isAppEditionConfigured()) {
     toast('A edição deste aplicativo não foi identificada. A conversão foi bloqueada por segurança. Atualize o aplicativo ou reinstale a versão correta.', 'error');
     console.error('[PhotoKairos] Edição ausente ou inválida; exportação bloqueada.');
     return;
-  }
-  if (isFreeEdition() && isNativeAndroidApp()) {
-    try {
-      assertFreeQuotaStorage();
-    } catch (error) {
-      console.error('[PhotoKairos][Quota Free] Armazenamento indisponível:', error);
-      toast(error.message, 'error');
-      return;
-    }
   }
   if (state.mode === 'copy') {
     collectNamingSettings();
@@ -4498,113 +4508,39 @@ async function startExport() {
   const pendingItems = state.items.filter(item => !state.retryIds || state.retryIds.has(item.id));
   const pendingCount = pendingItems.filter(item => !state.gpsReplaceExcludedIds.has(item.id)).length;
   let allowedBatchCount = pendingCount;
-  state.freeQuotaBonus = 0;
-
-  if (isFreeEdition() && isNativeAndroidApp()) {
-    const usedToday = getFreeDailyUsedCount();
-    const baseRemaining = getFreeDailyRemainingCount(FREE_DAILY_PHOTO_LIMIT);
-    const isOnline = typeof navigator === 'undefined' ? true : Boolean(navigator.onLine);
-
-    if (pendingCount > baseRemaining) {
-      if (!isNativeAndroidApp()) {
-        if (baseRemaining <= 0) {
-          await confirmDialog({
-            title: 'Limite diário gratuito atingido',
-            text: `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. A cota será renovada amanhã.`,
-            okLabel: 'Entendi',
-          });
-          return;
-        }
-        const onlyRemaining = await confirmDialog({
-          title: `Limite diário Free: ${baseRemaining} fotos restantes`,
-          text: `Este lote tem ${pendingCount} fotos. No PWA, a cota é de ${FREE_DAILY_PHOTO_LIMIT} fotos por dia e não há anúncio premiado. Você pode salvar apenas as ${baseRemaining} primeiras fotos.`,
-          okLabel: `Salvar ${baseRemaining}`
-        });
-        if (!onlyRemaining) return;
-        allowedBatchCount = baseRemaining;
-      } else if (!isOnline) {
-        if (baseRemaining <= 0) {
-          await confirmDialog({
-            title: 'Sem conexão com a internet',
-            text: `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. Você precisa estar online para assistir a um anúncio e liberar mais fotos.`,
-            okLabel: 'Entendi'
-          });
-          return;
-        }
-        const onlyRemaining = await confirmDialog({
-          title: `Modo offline: ${baseRemaining} de ${FREE_DAILY_PHOTO_LIMIT} fotos restantes`,
-          text: `Este lote tem ${pendingCount} fotos. Sem internet, apenas as ${baseRemaining} fotos restantes da cota gratuita podem ser processadas hoje. Você precisa estar online para assistir a anúncios e liberar o restante.`,
-          okLabel: `Salvar ${baseRemaining}`
-        });
-        if (!onlyRemaining) return;
-        allowedBatchCount = baseRemaining;
-      } else {
-        let currentCapacity = baseRemaining;
-        let sessionBonus = 0;
-
-        while (pendingCount > currentCapacity) {
-          const missingPhotos = pendingCount - currentCapacity;
-          const wantAd = await confirmDialog({
-            title: currentCapacity <= 0
-              ? 'Limite diário gratuito atingido'
-              : `Liberar mais fotos (${currentCapacity} de ${pendingCount} liberadas)`,
-            text: currentCapacity <= 0
-              ? `Você já utilizou ${usedToday} de ${FREE_DAILY_PHOTO_LIMIT} fotos gratuitas hoje. Assista a um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos neste lote (faltam ${missingPhotos} fotos).`
-              : `Foram liberadas ${currentCapacity} de ${state.items.length} fotos neste lote. Assista a mais um anúncio premiado para liberar até +${FREE_REWARD_BONUS_PHOTOS} fotos (faltam ${missingPhotos} fotos), ou salve apenas as ${currentCapacity} liberadas agora.`,
-            okLabel: 'Assistir anúncio'
-          });
-
-          if (!wantAd) {
-            if (currentCapacity <= 0) return;
-            const onlyCurrent = await confirmDialog({
-              title: `Processar apenas ${currentCapacity} ${currentCapacity === 1 ? 'foto' : 'fotos'}?`,
-              text: `Serão processadas apenas as ${currentCapacity} fotos liberadas até o momento (sem acúmulo de bônus para próximos lotes).`,
-              okLabel: `Salvar ${currentCapacity}`
-            });
-            if (!onlyCurrent) return;
-            break;
-          }
-
-          const adRes = await showFreeRewardedAd();
-          if (adRes.rewarded === true) {
-            sessionBonus += FREE_REWARD_BONUS_PHOTOS;
-            currentCapacity = baseRemaining + sessionBonus;
-            toast(`Recompensa confirmada! Capacidade atual deste lote: ${Math.min(pendingCount, currentCapacity)} fotos.`, 'info');
-          } else {
-            const diagnostic = adRes.diagnostic;
-            const diagnosticText = diagnostic
-              ? [
-                  `Etapa: ${diagnostic.stage || 'não identificada'}`,
-                  `Código: ${diagnostic.code ?? 'não informado'}`,
-                  `Tipo: ${diagnostic.name || 'não informado'}`,
-                  `Mensagem: ${diagnostic.message || 'O SDK não informou detalhes.'}`
-                ].join('\n')
-              : `Motivo: ${adRes.reason || 'anúncio fechado sem recompensa confirmada'}`;
-            console.warn('[PhotoKairos][AdMob] Diagnóstico apresentado ao usuário:', {
-              reason: adRes.reason || null,
-              diagnostic: diagnostic || null
-            });
-            toast('Anúncio não concluído ou indisponível. Consulte os detalhes para identificar a causa.', 'warn');
-            await confirmDialog({
-              title: 'Diagnóstico do anúncio',
-              text: `${diagnosticText}\n\nNenhuma foto extra foi liberada. A cota gratuita permanece protegida.`,
-              okLabel: 'Fechar'
-            });
-            if (currentCapacity > 0) break;
-            return;
-          }
-        }
-
-        state.freeQuotaBonus = sessionBonus;
-        allowedBatchCount = Math.min(pendingCount, currentCapacity);
-      }
+  let quota = null;
+  if (pendingCount && isFreeEdition() && isNativeAndroidApp()) {
+    try { quota = await account.authorize(); }
+    catch (error) {
+      toast(error.message, 'error');
+      return;
+    }
+    if (state.mode === 'copy' && !destinationHandle) {
+      toast('Em Salvar, escolha uma pasta para que o aplicativo possa verificar cada cópia.', 'warn');
+      goTo(3);
+      return;
+    }
+    if (quota.remaining === 0) {
+      await confirmDialog({ title: 'Saldo diário esgotado',
+        text: 'Sem fotos disponíveis. Confira o saldo em Minha conta. A cota diária é renovada à meia-noite de Brasília.',
+        okLabel: 'Entendi' });
+      return;
+    }
+    if (pendingCount > quota.remaining) {
+      allowedBatchCount = quota.remaining;
+      const accepted = await confirmDialog({
+        title: 'Saldo insuficiente para todo o lote',
+        text: `Você selecionou ${pendingCount} fotos. Deseja salvar apenas as primeiras ${allowedBatchCount}? As demais ficarão pendentes.`,
+        okLabel: `Salvar ${allowedBatchCount}`
+      });
+      if (!accepted) return;
     }
   }
 
   if (state.mode === 'replace') {
     if (!gpsReplacementConfirmed) {
       const ok = await confirmDialog({
-        title: `Substituir ${plural(pendingCount, 'original', 'originais')}?`,
+        title: `Substituir ${plural(allowedBatchCount, 'original', 'originais')}?`,
         text: 'Antes de alterar cada original, o aplicativo salva um backup persistente. Se a gravação falhar, tenta restaurá-lo automaticamente; se o aplicativo for encerrado inesperadamente, oferecerá a recuperação na próxima abertura.',
         okLabel: 'Substituir originais'
       });
@@ -4643,8 +4579,8 @@ async function startExport() {
   }
   const wasCancelled = () => exportCancelRequested;
   try {
-    if (state.mode === 'replace') await exportReplace(results, allowedBatchCount);
-    else await exportCopies(results, allowedBatchCount);
+    if (state.mode === 'replace') await exportReplace(results, allowedBatchCount, quota);
+    else await exportCopies(results, allowedBatchCount, quota);
   } catch (err) {
     toast(`Erro inesperado: ${err.message}`, 'error');
   } finally {
@@ -4654,7 +4590,6 @@ async function startExport() {
       cancelSaveBtn.hidden = true;
       cancelSaveBtn.disabled = false;
     }
-    state.freeQuotaBonus = 0;
     exportCancelRequested = false;
     await setKeepScreenOn(false);
     if (cancelled) {
@@ -4666,6 +4601,7 @@ async function startExport() {
   state.retryIds = null;
   saveProgress.hide();
   renderResult();
+  if (quota) void account.sync();
   updateChrome();
   const resultCard = $('#resultCard');
   if (resultCard) {
@@ -4914,7 +4850,6 @@ async function resetSession() {
     cancelSaveBtn.hidden = true;
     cancelSaveBtn.disabled = false;
   }
-  state.freeQuotaBonus = 0;
   await setKeepScreenOn(false);
   await clearAllStagedGalleryFiles();
   const defs = defaultDateParts();
@@ -5036,8 +4971,7 @@ else showHome();
 installBackNavigation();
 window.__appReady = true;
 setTimeout(() => offerPendingOriginalRecovery(), 0);
-mountAccount({
+const account = mountAccount({
   android: isNativeAndroidApp(),
-  free: isFreeEdition(),
-  localRemaining: () => getFreeDailyRemainingCount(FREE_DAILY_PHOTO_LIMIT)
+  free: isFreeEdition()
 });

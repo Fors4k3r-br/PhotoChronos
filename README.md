@@ -2,27 +2,42 @@
 
 A versão e o build ficam em `changelog.js`. Os comandos `npm run check` e `npm run build` atualizam os caches do Service Worker a partir de APP_BUILD.
 
-## Minha conta · Etapa 2
+## Etapa 3 · Licença e consumo
 
-O login é opcional. Na tela inicial, escolha a conta para consultar o saldo do servidor. O login envia a credencial Google ao Worker, que registra nome, e-mail e identificador da conta. A integração não envia fotos. O app guarda apenas a sessão do PhotoKairos e dados de exibição cifrados no IndexedDB. A chave não exportável fica na mesma origem. Proteja todos os sites compartilhando essa origem contra scripts não confiáveis. Se o armazenamento falhar, a sessão fica temporária. Sair remove a sessão local, sem revogar tokens já emitidos no servidor.
+No APK Free, é possível escolher e preparar fotos sem entrar. Para exportar, entre com Google e mantenha acesso à internet, inclusive com uma conta Pro. Para cópias, escolha uma pasta em Salvar. O aplicativo verifica a gravação antes de confirmar o consumo. O APK Pro e a Web continuam ilimitados, sem depender de login para exportar.
 
-A conta inicia como Free por padrão, inclusive no APK Pro. A edição instalada não concede licença no D1. O saldo da conta é informativo nesta etapa. O APK Free mantém cotas e recompensas locais, o APK Pro segue ilimitado e a Web continua ilimitada em testes. Não há cobrança no D1 nem concessão de créditos remotos por anúncios. Nunca inclua SESSION_SECRET, senhas ou keystores no cliente.
+O servidor concede à conta Free dez fotos por dia de Brasília, mais bônus existentes no dia. A cota anterior do aparelho não é importada. A conta Pro dispensa a cota mesmo no APK Free. Instalar o APK Pro não promove a conta. Os anúncios premiados estão pausados até a validação SSV.
 
-### Instalação e testes
+O app envia ao Worker a credencial Google durante o login. A sessão do PhotoKairos e os dados de exibição são cifrados no IndexedDB. Proteja todos os sites na mesma origem contra scripts não confiáveis. Sair remove a sessão local. Os eventos de cota não levam imagens, nomes ou coordenadas. Nunca inclua SESSION_SECRET, senhas ou keystores no repositório.
 
-1. Copie os arquivos da pasta do projeto, incluindo .github, para a raiz do repositório. Preserve worker/wrangler.toml local. O Worker da etapa 1 e as migrações permanecem iguais.
-2. Execute `npm ci`, `npm run check` e `npm run build`. Com Node 22.13 ou superior, rode também `node scripts/test-account-integration.mjs` para testar a sessão com chaves temporárias e SQLite em memória.
-3. Publique pelo workflow do GitHub Pages. Em https://fors4k3r-br.github.io/PhotoKairos/ escolha Conectar conta Google e use o botão oficial. Confira nome, e-mail e saldo. Recarregue a página, teste Atualizar sem conexão e reconecte. Saia e recarregue novamente. Confirme que Começar ainda funciona sem login.
-4. Gere Free e Pro com os workflows Android atualizados. No Free assinado com anúncios de teste, habilite permitir_ids_teste_apk_assinado apenas para teste interno. Cada cliente Android precisa corresponder ao pacote (br.com.photokairos.app.free ou br.com.photokairos.app.pro) e SHA-1 do certificado que assina a instalação. O Credential Manager usa o ID Web como destinatário do token.
-5. Entre com a mesma conta nos dois APKs. Confira que o saldo remoto coincide com a Web. No console D1, use `SELECT edition, COUNT(*) FROM users WHERE google_sub IS NOT NULL GROUP BY edition;` para conferir os totais sem expor dados pessoais. Teste Voltar, galeria, GPS e exportação. A saída em um aparelho preserva as sessões independentes nos outros.
-6. Para testar em outra origem, configure-a no OAuth Web e no CORS do Worker. O ambiente local não está autorizado por padrão. Não publique arquivos de configuração privada.
+### Atualização a partir da Etapa 2
 
-Aplicativo local para ajustar datas e horários de fotos, com edições Free e Pro.
+1. Copie o conteúdo de PhotoKairos-main para a raiz do projeto, incluindo .github. Preserve worker/wrangler.toml local e os segredos já configurados. Não há migração nova.
+2. Na raiz, com Node 22.13 ou superior, execute `npm ci`, `npm run check`, `npm run test:account` e `npm run build`. O teste de integração usa SQLite em memória e credenciais simuladas.
+3. Publique primeiro a nova API. Em PowerShell, a partir da raiz do projeto, faça a verificação e o envio da versão sem mudar o tráfego.
 
+```powershell
+Set-Location .\worker
+npx.cmd wrangler deploy --dry-run
+npx.cmd wrangler versions upload --message "PhotoKairos Etapa 3 - cotas"
+npx.cmd wrangler versions list
+```
 
-## Backend de contas e créditos (Etapa 1)
+Confira com `npx.cmd wrangler versions view ID_DA_VERSAO` a presença de SESSION_SECRET, DB, CORS_ORIGINS e dos três clientes Google. Substitua ID_DA_VERSAO pelo identificador recebido. Em seguida use `npx.cmd wrangler versions deploy`, selecione a versão enviada e destine 100% do tráfego. Confirme com `npx.cmd wrangler deployments status`. Não recrie o segredo. Sem a API atualizada, o novo APK Free bloqueia a exportação.
+4. Atualize o GitHub Pages e gere os APKs nos dois workflows. No Free assinado com IDs AdMob de teste, use a opção permitir_ids_teste_apk_assinado somente para teste interno. Preserve as chaves de assinatura atuais.
+5. Não distribua APKs antigos como clientes da cota compartilhada. Eles ainda usam a regra local.
 
-A estrutura inicial do backend Cloudflare Workers + D1 está em `worker/`. Consulte `worker/README.md` para configuração do Worker, banco, autenticação Google, sessões e endpoints de cota. A rota de recompensa por anúncio permanece intencionalmente desabilitada até a validação SSV do AdMob; o app não pode conceder créditos por conta própria.
+### Teste com fotos descartáveis
+
+- APK Free desconectado da conta ou sem internet deve impedir a exportação. Entre, escolha uma pasta vazia e salve duas cópias com uma conta Free de saldo 10. Atualize o painel no Desktop e confira 8 disponíveis. Atualizar de novo não muda o valor.
+- Cancele antes de gravar ou negue a permissão e confirme que o consumo não sobe. Teste um lote maior que o saldo e aceite apenas as fotos disponíveis. Ao repetir, os sucessos anteriores ficam fora da tentativa.
+- Promova a conta de teste para Pro no D1 e clique em Atualizar. No APK Free, confirme exportação sem débito. Volte para Free e confira a retomada do saldo anterior. Web e APK Pro não debitam.
+- Em caso de queda após salvar, reconecte e toque em Atualizar no mesmo APK Free. Não repita a gravação já concluída. Veja os limites de recuperação em worker/README.md.
+
+```sql
+SELECT quota_date, used_photos, bonus_photos, reward_count
+FROM daily_quotas ORDER BY quota_date DESC LIMIT 10;
+```
 
 ## Identidade visual
 

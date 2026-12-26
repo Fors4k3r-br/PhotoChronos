@@ -81,6 +81,7 @@ jobs:
             fi
           fi
           npm run check
+          npm run test:account
           npm run build
 
       - name: Configurar identificador Free no Capacitor antes de gerar projeto Android

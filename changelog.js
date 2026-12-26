@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.7.2';
-export const APP_BUILD = 102;
+export const APP_VERSION = '0.7.3';
+export const APP_BUILD = 103;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.3',
+    build: 103,
+    date: '2026-12-26',
+    changes: [
+      'O APK Free exige login e internet ao exportar. A cota diária é compartilhada entre aparelhos pela conta Google.',
+      'A conta Pro permite exportar sem limite no APK Free. O APK Pro e a versão Web continuam ilimitados.',
+      'Reserva de saldo por foto, confirmação após salvar e retomada de confirmações pendentes sem débito duplicado.',
+      'Anúncios premiados pausados até a validação de recompensas pelo servidor.'
+    ]
+  },
   {
     version: '0.7.2',
     build: 102,

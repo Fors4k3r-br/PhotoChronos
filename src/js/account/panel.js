@@ -1,8 +1,9 @@
+import { exportQuota, syncQuota } from './quota.js';
 import { exchange, getStatus } from './api.js';
 import { saveSession, readSession, clearSession } from './storage.js';
 import { showGoogleButton, signInAndroid, signOutAndroid } from './google.js';
 
-export function mountAccount({ android, free, localRemaining }) {
+export function mountAccount({ android, free }) {
   const el = id => document.getElementById(id);
   const login = el('accountLogin'), logout = el('accountLogout'), refresh = el('accountRefresh');
   const button = el('googleButton'), profile = el('accountProfile'), balance = el('accountBalance');
@@ -21,10 +22,8 @@ export function mountAccount({ android, free, localRemaining }) {
     if (!session) balance.textContent = '';
     mode.textContent = !android ? 'Neste dispositivo, o uso da versão web é ilimitado durante os testes.'
       : !free ? 'APK Pro · Uso ilimitado neste aparelho.'
-      : 'APK Free · A exportação ainda usa a cota local. O saldo da conta é apenas para consulta.';
-    if (android && free) {
-      try { mode.textContent += ' Restam ' + localRemaining() + ' fotos da cota básica local.'; } catch {}
-    }
+      : session ? 'APK Free · A exportação usa a licença e o saldo da conta. É preciso estar online.'
+      : 'APK Free · Entre com Google e conecte-se à internet para exportar fotos.';
   }
 
   function schedule() {
@@ -69,19 +68,20 @@ export function mountAccount({ android, free, localRemaining }) {
     balance.textContent = '';
     render('Consultando a conta…');
     try {
-      const result = await getStatus(session);
+      const result = await (android && free ? syncQuota(session) : getStatus(session));
       if (run !== generation) return;
       lastSync = Date.now();
       balance.textContent = result.unlimited ? 'Conta Pro · Fotos ilimitadas'
         : 'Conta Free · ' + result.remainingPhotos + ' de ' + result.dailyLimit + ' fotos disponíveis · Bônus: ' +
-          result.bonusPhotos + ' · ' + result.quotaDate.split('-').reverse().join('/') + ' (Brasília)';
+          result.bonusPhotos + ' · ' + result.quotaDate.split('-').reverse().join('/') + ' (Brasília)' +
+          (result.reservedPhotos ? ' · Em processamento: ' + result.reservedPhotos : '');
       busy = false;
       render();
     } catch (error) {
       if (run !== generation) return;
       if ([401, 404].includes(error.status)) return leave(true);
       busy = false;
-      render('Saldo indisponível. Verifique sua conexão e toque em Atualizar.');
+      render(error.code === 'UPDATE_API' ? error.message : 'Saldo indisponível. Verifique sua conexão e toque em Atualizar.');
     }
   }
 
@@ -163,5 +163,25 @@ export function mountAccount({ android, free, localRemaining }) {
   new MutationObserver(() => {
     if (!el('homeSection').hidden && session) sync();
   }).observe(el('homeSection'), { attributes: true, attributeFilter: ['hidden'] });
-  restore();
+  const ready = restore();
+  return {
+    sync,
+    async authorize() {
+      await ready;
+      if (!session) throw new Error('Entre com Google em Início → Minha conta para exportar.');
+      const run = generation;
+      const current = session;
+      try {
+        const status = await syncQuota(current);
+        if (run !== generation) throw new Error();
+        return exportQuota(current, status, () => run === generation && session === current);
+      } catch (error) {
+        if (error.status === 401 && run === generation) {
+          await leave(true);
+          throw new Error('Sessão expirada. Entre novamente em Minha conta.');
+        }
+        throw new Error('Não foi possível consultar a cota. Verifique a conexão e atualize Minha conta.');
+      }
+    }
+  };
 }
