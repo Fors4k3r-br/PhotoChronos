@@ -5,13 +5,13 @@ compatibility_date = "2026-12-26"
 [[d1_databases]]
 binding = "DB"
 database_name = "photokairos-db"
-database_id = "PREENCHER_COM_O_DATABASE_ID_DO_D1"
+database_id = "748face2-f9f3-477c-b04e-d2a4325958f4"
 migrations_dir = "migrations"
 
 [vars]
-# Inclua as origens reais do PWA, separadas por vírgula.
-CORS_ORIGINS = "https://fors4k3r-br.github.io"
-# IDs OAuth Web e Android autorizados, separados por vírgula.
-GOOGLE_CLIENT_IDS = "PREENCHER_CLIENT_IDS_GOOGLE"
+CORS_ORIGINS = "https://fors4k3r-br.github.io,https://localhost"
+GOOGLE_CLIENT_ID_FREE = "464326940227-uikkr29jrja1fsgff58ujbg0kgb1kkhp.apps.googleusercontent.com"
+GOOGLE_CLIENT_ID_PRO = "464326940227-elc4pbbf6v97je8mhqludqikkvus6e04.apps.googleusercontent.com"
+GOOGLE_CLIENT_ID_WEB = "464326940227-uqb8vnaelk3kvo4vkakbf1mklraf8tdr.apps.googleusercontent.com"
 # Opcional: e-mails explicitamente autorizados como Pro pelo administrador.
 PRO_ADMIN_EMAILS = ""

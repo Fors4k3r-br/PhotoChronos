@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.7.0';
-export const APP_BUILD = 100;
+export const APP_VERSION = '0.7.1';
+export const APP_BUILD = 101;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.1',
+    build: 101,
+    date: '2026-12-26',
+    changes: [
+      'Worker: aceita os três Client IDs Google cadastrados separadamente no Cloudflare e valida também o aplicativo solicitante (azp) e os tempos obrigatórios do token.',
+      'D1: separa o esquema legado já existente das novas colunas de identidade Google e das tabelas idempotentes de uso/recompensa por meio de migração incremental.',
+      'Testes de importação PWA e política de toast importam APP_VERSION, APP_BUILD e CHANGELOG diretamente de changelog.js; a validação dos caches usa APP_BUILD, sem versões fixas.',
+      'Mantém a recompensa Rewarded desabilitada até a validação SSV do AdMob e preserva os fluxos nativos do APK, GPS, SAF, permissões e funcionamento offline.'
+    ]
+  },
   {
     version: '0.7.0',
     build: 100,

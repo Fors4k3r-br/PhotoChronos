@@ -59,10 +59,16 @@ async function verifyGoogleIdToken(token, env) {
   const validSignature = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, base64UrlDecode(parts[2]), signedData);
   if (!validSignature) throw new Error('Assinatura do token Google inválida.');
   const now = Math.floor(Date.now() / 1000);
-  const allowedAudiences = String(env.GOOGLE_CLIENT_IDS || '').split(',').map(v => v.trim()).filter(Boolean);
+  const allowedAudiences = [
+    env.GOOGLE_CLIENT_ID_FREE,
+    env.GOOGLE_CLIENT_ID_PRO,
+    env.GOOGLE_CLIENT_ID_WEB,
+    ...String(env.GOOGLE_CLIENT_IDS || '').split(',')
+  ].map(value => String(value || '').trim()).filter(Boolean);
   if (!allowedAudiences.length || !allowedAudiences.includes(claims.aud)) throw new Error('Cliente Google não autorizado.');
+  if (claims.azp && !allowedAudiences.includes(claims.azp)) throw new Error('Aplicativo solicitante do token Google não autorizado.');
   if (!['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss)) throw new Error('Emissor do token Google inválido.');
-  if (!Number.isFinite(claims.exp) || claims.exp <= now || claims.iat > now + 60) throw new Error('Token Google expirado ou com data inválida.');
+  if (!Number.isFinite(claims.exp) || claims.exp <= now || !Number.isFinite(claims.iat) || claims.iat > now + 60 || (Number.isFinite(claims.nbf) && claims.nbf > now + 60)) throw new Error('Token Google expirado ou com data inválida.');
   if (!claims.sub || !claims.email || claims.email_verified !== true) throw new Error('A conta Google precisa ter e-mail verificado.');
   return { googleSub: String(claims.sub), email: String(claims.email).toLowerCase(), name: String(claims.name || '').slice(0, 160) };
 }
@@ -89,7 +95,8 @@ async function authenticate(request, env) {
   if (parts.length !== 3) return null;
   try {
     const payload = decodeJsonPart(parts[1]);
-    if (payload.iss !== SESSION_ISSUER || !payload.sub || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.iss !== SESSION_ISSUER || typeof payload.sub !== 'string' || !payload.sub || !Number.isFinite(payload.iat) || !Number.isFinite(payload.exp) || payload.iat > now + 60 || payload.exp <= now || payload.exp <= payload.iat) return null;
     const valid = await crypto.subtle.verify('HMAC', await hmacKey(env.SESSION_SECRET), base64UrlDecode(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
     return valid ? String(payload.sub) : null;
   } catch { return null; }

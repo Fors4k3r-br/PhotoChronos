@@ -16,9 +16,9 @@ A edição Pro só pode ser concedida por configuração administrativa (`PRO_AD
 
 1. Crie o Worker `photokairos-api` e o banco D1 `photokairos-db`.
 2. Copie `wrangler.toml.example` para `wrangler.toml` e preencha o `database_id` real.
-3. Configure `GOOGLE_CLIENT_IDS`, `CORS_ORIGINS` e, opcionalmente, `PRO_ADMIN_EMAILS` em `[vars]`/configuração do Worker.
+3. Configure `GOOGLE_CLIENT_ID_FREE`, `GOOGLE_CLIENT_ID_PRO`, `GOOGLE_CLIENT_ID_WEB` e `CORS_ORIGINS` como variáveis de texto. Use `https://fors4k3r-br.github.io,https://localhost` para permitir o PWA publicado e o WebView Android do Capacitor. Opcionalmente, configure `PRO_ADMIN_EMAILS` para contas administrativas Pro. Os três Client IDs são públicos; não os cadastre como secrets.
 4. Cadastre o segredo `SESSION_SECRET` com pelo menos 32 caracteres aleatórios usando `wrangler secret put SESSION_SECRET`.
-5. Aplique `npx wrangler d1 migrations apply photokairos-db --remote`.
+5. Confira o histórico com `npx wrangler d1 migrations list photokairos-db --remote` e, após confirmar que `0001_initial.sql` ainda não foi aplicado, aplique `npx wrangler d1 migrations apply photokairos-db --remote`. A migração `0002` acrescenta os campos Google e as tabelas de eventos ao esquema-base legado.
 6. Publique com `npx wrangler deploy`.
 
 Não commite `wrangler.toml` com segredos. Mantenha `wrangler.toml.example` como modelo.
