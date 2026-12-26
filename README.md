@@ -1,6 +1,11 @@
-# PhotoKairos v0.6.86
+# PhotoKairos v0.7.0
 
 Aplicativo local para ajustar datas e horários de fotos, com edições Free e Pro.
+
+
+## Backend de contas e créditos (Etapa 1)
+
+A estrutura inicial do backend Cloudflare Workers + D1 está em `worker/`. Consulte `worker/README.md` para configuração do Worker, banco, autenticação Google, sessões e endpoints de cota. A rota de recompensa por anúncio permanece intencionalmente desabilitada até a validação SSV do AdMob; o app não pode conceder créditos por conta própria.
 
 ## Identidade visual
 

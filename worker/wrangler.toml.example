@@ -1,0 +1,17 @@
+name = "photokairos-api"
+main = "src/index.js"
+compatibility_date = "2026-12-26"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "photokairos-db"
+database_id = "PREENCHER_COM_O_DATABASE_ID_DO_D1"
+migrations_dir = "migrations"
+
+[vars]
+# Inclua as origens reais do PWA, separadas por vírgula.
+CORS_ORIGINS = "https://fors4k3r-br.github.io"
+# IDs OAuth Web e Android autorizados, separados por vírgula.
+GOOGLE_CLIENT_IDS = "PREENCHER_CLIENT_IDS_GOOGLE"
+# Opcional: e-mails explicitamente autorizados como Pro pelo administrador.
+PRO_ADMIN_EMAILS = ""

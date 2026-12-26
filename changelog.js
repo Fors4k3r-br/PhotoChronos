@@ -1,7 +1,18 @@
-export const APP_VERSION = '0.6.99';
-export const APP_BUILD = 99;
+export const APP_VERSION = '0.7.0';
+export const APP_BUILD = 100;
 
 export const CHANGELOG = [
+  {
+    version: '0.7.0',
+    build: 100,
+    date: '2026-12-26',
+    changes: [
+      'Adiciona a estrutura inicial do backend Cloudflare Workers + D1 para contas Google, sessões autenticadas e cotas diárias.',
+      'Implementa consulta de saldo e consumo idempotente de fotos no servidor, com data baseada em America/Sao_Paulo.',
+      'Mantém a concessão de créditos por anúncio desabilitada até a validação SSV do AdMob; nenhuma recompensa pode ser criada pelo cliente.',
+      'Não altera os fluxos nativos do APK, seleção de fotos, GPS, SAF, permissões ou funcionamento offline.'
+    ]
+  },
   {
     version: '0.6.99',
     build: 99,
